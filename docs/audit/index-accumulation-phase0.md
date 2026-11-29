@@ -1,0 +1,857 @@
+# AUDIT — Index Accumulation + Cashflow Game (Phase 0)
+
+**Scope.** This is the written audit the index-accumulation prompt asks for before
+any implementation. **No implementation code was written.** Each claim carries a
+`file:line` citation. Paths are relative to `backend/` unless they start with
+`frontend/` or sit at the repo root. Where the repo does not answer a question, the
+answer says so rather than guessing.
+
+**Baseline.** `python -m pytest backend -q` → **2363 passed, 1 skipped** on
+`claude/funny-cori-cw4qvf` (HEAD `bf7dfaa`). Getting there needed `flask` and the
+other deps installed with `--ignore-installed blinker` and without `pywebpush`, whose
+`http-ece` sub-dependency does not build here. That failure is expected per
+CLAUDE.md. Nothing in the tree was modified.
+
+---
+
+## Headline findings (read these first)
+
+These change the shape of Phase 1 relative to the prompt's assumptions.
+
+1. **The GDDY Aug 21 fixture does not exist.** The tests use
+   `fixtures/structure/early_advance_low_juice.parquet` as "the repo's canonical
+   stand-in for the 'GDDY Aug 21' artifact, which does not exist in this tree"
+   (`test_scan_verdict.py:397-398`; the same note is at
+   `test_gate_telemetry.py:116-117` and `test_juice_capacity.py:710-711`). The
+   "byte-identical" regression for GDDY can only mean that stand-in. → §9.
+
+2. **"Levels 1–5" now exist only as names.** Levels 1–4 were collapsed into one
+   flat veto list in `scan_verdict.evaluate` (`scan_verdict.py:75-89`). Only Level 5
+   (`account_gate.evaluate`, `account_gate.py:339`) is still a distinct gate.
+   Sector strength (L2) is no longer a gate at all:
+   `screening.py:624` `sector_strong=True,   # no longer a gate leg`. So "bypass
+   Levels 2–4" really means bypassing specific vetoes: `rs3m_vs_spy`,
+   `close_below_ma50`, `close_below_ma200` and `line_in_the_sand`. → §1.
+
+3. **Unattended execution already exists, which conflicts with the `[EXISTING]` "no
+   auto-execution" premise.**
+   - The circuit-breaker **auto-exit** calls `executor.exit_position` with nobody
+     watching (`recommendation_runner.py:649`, `:701`).
+   - **Roll/defend auto-execute** also exists (`recommendation_runner.py:757`,
+     `:823-839`).
+   - Both sit behind the autopilot master switch, which **defaults ON when never
+     set** (`autopilot.py:24-27`).
+
+   INDEX mode must make the auto-exit structurally unreachable, and Travis must decide
+   what happens to roll auto-execute. → Risks R1, R2.
+
+4. **Several limits would stop index accumulation outright, and some are not in the
+   prompt's bypass list.**
+
+   | Constant | Value | Defined | Enforced | Tag |
+   |---|---|---|---|---|
+   | `MAX_CFM_POSITIONS` | 2 | `config.py:1733-1735` | `account_gate.py:429-432` | **HARD_CFM_RULE** |
+   | `MAX_POSITIONS_PER_SECTOR` | 1 | `config.py:1742` | `account_gate.py:461-468` | PROPOSED_DEFAULT |
+   | `PER_POSITION_CAP_USD` | $15,000 | `config.py:560` | `account_gate.py:449-457` (round-lot size-block) | PROPOSED_DEFAULT |
+   | `MAX_DEPLOYED_CAPITAL` | $38,000 | `config.py:1738` | `account_gate.py:437-441` | PROPOSED_DEFAULT |
+   | `SHARE_CAP` | 500 ("accumulate to 500 shares per stock, then rotate") | `config.py:549` | `position_manager.can_add_shares` (`position_manager.py:1118`, test-only caller) | — |
+
+   - A single SPY block (~$60k) or QQQ block (~$50k) is **size-blocked** by the
+     $15k per-position cap and is over the $38k book-wide cap. IWM sits just under
+     $15k. SPYM fits.
+   - `MAX_CFM_POSITIONS` is tagged HARD_CFM_RULE, and the prompt's DO-NOT list
+     forbids retuning HARD_CFM_RULE constants. The resolution is to bypass it by mode
+     and leave the constant unchanged. → Q5.
+
+5. **There is no contribution event, no TTM dividend series, no rollup reserve, and
+   no Martingale guard on call rolls.**
+   - Transfers are dropped at ingest: `transaction_ingest.py:156-157` `# Non-trade
+     activity (dividends, transfers, fees) — not an execution.`
+   - The only dividend figures are the provider's quoted yield and the next event
+     (`juice_capacity.py:101-103`).
+   - An earlier accrual/lot-builder ledger, which excluded roll-down credits "by
+     construction", was **deleted** (commit `691842b`; `logging_handler.py:1284-1286`
+     `state.pop("accrual_ledger", None)`; CHANGELOG.md:540-542).
+
+   This matters for Phase 1: Step 2/4 will reintroduce a concept that was removed
+   once. → Q9.
+
+6. **Positions are a mirror, not a replay.** `recompute_derived()` rebuilds the
+   ledgers but not `positions`. Those are updated per trade and healed from the log
+   only when the broker confirms (`position_heal.py:4`; `executor.py:5697-5698`).
+   Step 3's "replayable" block metrics must therefore be computed from
+   `derived_executions`, not read off `position["shares"]["count"]`. → §2, §3.
+
+---
+
+## 1. Gate stack wiring
+
+### 1.1 Where each "Level" lives today
+
+| Level | Where | What it checks | Authority |
+|---|---|---|---|
+| L1 market regime | `screening.py:264-266` `regime()` → `_compute_regime` → `regime_genius.compute_trace` (`screening.py:303`) | A vote of four SPY lights (`regime_genius.py:56`) plus a YELLOW hold of `GENIUS_YELLOW_DWELL_DAYS = 3` (`config.py:206`, `regime_genius.py:98`). Breadth and VIX are informational only (`regime_genius.py:166`). | Veto only via `scan_verdict.py:139` (RED) |
+| L2 sector | `screening.py:317-373` | 1-month RS < 0 (`:358`), breadth below `SECTOR_BREADTH_COLLAPSE` (`:360`, `config.py:241`), ETF in distribution (`:362`) | **None**: `screening.py:624`; sizing advisory only (`account_gate.py:197`) |
+| L3/L4 stock + right spot | `screening.py:382`, `stock_lights.compute` (`:429`); `chart_structure.py` | Lights, ATR/IVR veto, extension | Display only (`stock_lights.py:210`; `chart_structure.py:14` "ZERO AUTHORITY") |
+| **Composed entry verdict** | `scan_verdict.evaluate` / `compose` (`scan_verdict.py:75-89`, `:187-200`), called from `screening.entry_gate` (`screening.py:589`, `:648`, `:661`) | See the veto list below | **The real entry gate** |
+| L5 account + juice | `account_gate.evaluate` (`account_gate.py:339`) | See the L5 checks below | Blocking at the executor |
+
+**Vetoes in `scan_verdict.evaluate`:**
+- `regime_red` (`:139`)
+- `rs3m_vs_spy < 0` (`:143`), the entry mirror of the kill switch
+- `close_below_ma50` (`:145`)
+- `close_below_ma200` (`:147`)
+- `line_in_the_sand` (`:153-156`)
+- `no_weeklies` (`:161`)
+- `untradeable_spread` (`:163`)
+- `stale_inputs` (`:170`)
+- account and earnings vetoes (`:177-182`)
+
+**Level 5 checks in `account_gate.evaluate`:**
+- `cash_reserve` (`:416-425`)
+- `position_limit` (`:429-432`)
+- `capital_limit` (`:437-441`)
+- `round_lot_size` (`:449-457`)
+- `sector_concentration` (`:461-468`)
+- `juice_adequacy`: shadow in shares mode (`:512`)
+- `juice_rich`: warning only (`:533-539`)
+- `earnings_in_cycle`: blocking (`:552-554`)
+- `ex_div_in_cycle`: warning only (`:580-583`)
+- overall pass = `not blocking_failures` (`:591`)
+
+**Where Level 5 is enforced:**
+- `executor.py:891-894`:
+  - `buy_leap` / `open_position_atomic` → `_enforce_account_gate`
+  - `buy_shares` / `buy_write` → `_enforce_shares_account_gate` (`:3057`)
+- It raises at `executor.py:3018`, and a typed `override_reason` bypasses it
+  (`:3012-3013`).
+- It is also layered onto the scan rows (`blueprints/scan_bp.py:181`, `:212`) and onto
+  recommendation candidates (`recommendation_runner.py:168`).
+- `sell_short` is never account-gated.
+
+**Note:** `compose_row_verdict`, named in CLAUDE.md as "the `blocks` list that
+carries verdict authority", no longer exists as a function. It survives only in
+comments (`chart_structure.py:17`, `juice_capacity.py:23`, `gate_telemetry.py:24`,
+`scan_triggers.py:8`, `:183`). The authoritative list is now `blocks` inside
+`scan_verdict.evaluate`. CLAUDE.md is stale on this point.
+
+### 1.2 Kill switch
+
+- **Rule:** `kill_switch.py:60` `if rs_vs_spy is not None and rs_vs_spy < 0:` →
+  red, "Exit {ticker} within 1-2 days" (`:63`). It turns yellow below
+  `STOCK_RS_VS_SPY_MIN = 5.0` (`config.py:249`).
+- It never acts on its own (`kill_switch.py:110`). Its exit code is
+  `KILL_SWITCH_SPY` (`:120`).
+- **Where it is evaluated:**
+  - `recommendation_engine.py:475-480` → `KILL_RS_SPY_CONFIRMED`, an EXIT trigger
+  - `alerts.py:206`, `:213` → the KILL_SWITCH_SPY alert
+  - `scan_verdict.py:143`, as an entry veto
+  - `position_manager.py:807` (put re-gate)
+  - `executor.py:3392` (put ticket)
+  - `position_manager.py:1109`, an add-shares guard behind
+    `BLOCK_ACCUMULATION_ON_RS_DETERIORATION = False` (`config.py:1856`)
+
+### 1.3 Circuit breakers
+
+- **Config defines three:**
+  - drawdown `CIRCUIT_BREAKER_DROP_PCT = 0.15` (`config.py:1831-1836`)
+  - fast MA `CIRCUIT_BREAKER_MA_FAST = 50` with `_CLOSES = 3` (`:1837-1838`)
+  - slow MA `CIRCUIT_BREAKER_MA_SLOW = 200` (`:1848`)
+  - live-price first level `CIRCUIT_BREAKER_FIRST_LEVEL_LIVE`, default on (`:1846`)
+- **`circuit_breaker.evaluate` actually checks four conditions:** drawdown
+  (`circuit_breaker.py:120-126`), fast (`:131-139`), slow (`:143-148`) and a **manual
+  line** (`:152-157`), collected at `:159`.
+- It emits `"EXIT {ticker} — ..."` (`:216`) and exit codes at `:271-276`.
+- **Inconsistency:** the drawdown is measured from the *highest close since entry*
+  (`circuit_breaker.py:116` `indicators.high_close_since`). The config comment says
+  "from the price it was entered at" (`config.py:1831-1832`), and so does
+  `exit_reasons.py:36`.
+- **Auto-exit:**
+  - Allowed conditions: `AUTO_EXIT_CONDITIONS = ("drawdown", "ma_fast", "ma_slow")`
+    (`circuit_breaker.py:314`). Grants are stored in metadata (`:318`, `:326`).
+  - Caller: `recommendation_runner.py:649` `_check_circuit_breaker_auto_exit`,
+    behind `autopilot.enabled` (`:676`). It acts on the level nearest to price only
+    (`:688-694`), then calls `executor.exit_position` (`:701`).
+
+### 1.4 Every call site that can produce an EXIT
+
+1. `recommendation_engine.py:50-61`, the EXIT priority list. `_dominant`
+   (`:644-646`) returns EXIT for:
+   - `CIRCUIT_BREAKER` (`:491-497`)
+   - `WHIPSAW_GUARD` (`:500-502`)
+   - `KILL_RS_SPY_CONFIRMED` (`:476-480`)
+   - `DELTA_COVERAGE_FLOOR` (`:505-507`)
+   - `DTE_PLANNED_EXIT` (`:512-513`)
+   - `JUICE_HURDLE_FAIL` (`:519-520`)
+
+   The ticket comes from `_exit_ticket` (`:286`): `sell_shares` (`:266`) or
+   `close_position` (`:322`). Enums are at `rec_types.py:22`, `:51-61`.
+2. **Unattended auto-exit:** `recommendation_runner.py:701`.
+3. **Manual exit:** `blueprints/positions_bp.py:94` → `:109`
+   `executor.exit_position` (`executor.py:4534`, unwind at `:4599`).
+4. **Alerts:**
+   - `KILL_SWITCH_SPY` (`alerts.py:213`)
+   - `WHIPSAW_EXIT` (`:430`)
+   - `CIRCUIT_BREAKER` (`:454`)
+   - `PUT_GATE_FAILURE` (`:1266`)
+5. **Put close advice:** `scan_verdict.py:455` via `position_manager.put_regate`
+   (`:767`, `:815`).
+6. **Option-chain modal on RED:** `option_chain.py:263-268` suggests
+   `close_short` / `close_leap`.
+
+### 1.5 Every call site that can produce a BLOCK
+
+- **Scan verdict:**
+  - `scan_verdict.evaluate` `blocks.append` at `:140, 144, 146, 148, 155, 162, 165,
+    171, 182`; put blocks at `:378-384`
+  - consumed by `screening.py:648`
+  - `metrics/scorecard.py:583`, `:711-712` (BLOCKED → `suitability = "AVOID"`)
+  - `blueprints/scan_bp.py:212`
+- **Recommendation engine:** `_entry_blocked` (`recommendation_engine.py:802-829`,
+  used at `:925`).
+- **Executor:**
+  - legacy LEAP block (`:797-798`)
+  - reconciliation freeze (`:803-804`)
+  - Level 5 (`:891-894`, `:3018`)
+  - naked-short guard on `close_leap` (`:904-908`)
+  - round-lot rule (`:3049`)
+  - put veto (`:3408-3412`)
+  - time-of-day settle gate (`:370-371`, only when `CFM_MARKET_SETTLE_GATE` is set,
+    `config.py:128`)
+- **Option chain:** `option_chain.py:696` `RegimeBlocked` → HTTP 403
+  (`blueprints/gate_bp.py:79-80`, `:175-176`).
+- **Recommendation pass freeze:** `recommendation_runner.py:595-609`.
+
+---
+
+## 2. Position model
+
+- **Shape.** `executor._ensure_position` (`executor.py:739-766`) creates:
+  - `ticker` (`:744`)
+  - `sector` (`:745`), which is what the sector gate reads
+  - `position_type` (`:751`)
+  - legacy `leap` / `leap_legs` (`:757-758`)
+  - `shares = {count, cost_basis_per_share, cap: SHARE_CAP, pct_to_cap,
+    acquisition_records}` (`:759-760`)
+  - `short_calls: []` (`:761`)
+  - plus `kill_switch`, `thesis`, `income_profile` and others (`:746-765`)
+
+  **Short-call legs** (`executor.py:5617-5623`) carry `strike`, `contracts`,
+  `open_date`, `expiration`, `dte`, `entry_extrinsic_per_share`,
+  `entry_premium_total`, `current_bid` and `current_cost`.
+
+  **Position types:** `LEAP_PMCC_LEGACY | SHARES | CASH_SECURED_PUT`
+  (`position_types.py:41-43`). Untagged positions count as legacy (`:61`).
+- **One position per ticker.** `find_position` returns the first ticker match
+  (`logging_handler.py:400-404`). `_ensure_position` reuses it (`executor.py:740-742`),
+  and the comment at `executor.py:5624-5629` confirms it.
+- **Multiple lots of one symbol: supported, but aggregated.**
+  - Shares are one count with a **weighted-average** basis (`executor.py:5778-5782`).
+  - `acquisition_records` (`:5786`) is informational, not per-lot basis.
+  - Buys must be whole lots: `executor.py:3049` `qty % config.SHARES_PER_LOT`.
+  - `short_calls` is a list. Each leg has `contracts`, so 300 shares + 3 calls works
+    (`executor.py:5617` `.append`).
+  - `covered_lots` = `n // SHARES_PER_LOT` (`position_manager.py:894`).
+  - Cap: `SHARE_CAP = 500` (`config.py:549`).
+- **Per-block cost basis does not exist.** Step 7's block cards ("cost basis
+  (small text)") and Step 5's strike floor ("the block's cost basis") need either
+  per-lot basis derived FIFO from `buy_shares` events, or a decision to use the
+  position average. → Q7.
+- **Max 2 concurrent.** Defined at `config.py:1735` (HARD_CFM_RULE comment at
+  `:1733`) and enforced at `account_gate.py:429-432`.
+  - Same-ticker adds are excluded from the count (`account_gate.py:375`), so adding to
+    a held name never hits the limit.
+  - Only open positions count (`:290`).
+  - Display uses: `position_manager.py:956`, `queue_state.py:37`.
+- **One per sector.** Defined at `config.py:1742` and enforced at
+  `account_gate.py:461-468`. Unknown sectors (`""`) all share one bucket.
+  - SPY, QQQ, IWM and DIA all sit under "Broad Market" (`tickers_by_sector.txt:34-35`),
+    so this rule would block a second index fund, though not a second SPY block.
+- `portfolio_risk.py` only warns (`:137-138`, `:204`, `:239-265`). It enforces
+  nothing.
+- **Same-symbol coverage today.** Shares and calls live on the same per-ticker dict,
+  so coverage is same-symbol **by construction**. There is no cross-symbol path
+  because no structure can express one. However:
+  - **No pre-trade guard stops a naked `sell_short`.** `_sell_short`
+    (`executor.py:5589-5631`) appends the leg unchecked.
+  - Naked-ness is only *detected*: `position_manager.delta_coverage`
+    (`position_manager.py:396-415`, `naked_short` at `:414`), surfaced by
+    `alerts.check_delta_uncovered` (`alerts.py:219`, `:248-249`) and the
+    `DELTA_COVERAGE_FLOOR` trigger (`recommendation_engine.py:505-507`).
+  - `sell_shares` has no guard against leaving calls naked (`executor.py:5813-5846`).
+  - Correct structural sizing exists for `buy_write` (`executor.py:3983-3984`) and
+    `unwind_covered` (`:4018`).
+
+  The new invariant ("impossible to recommend") needs a recommendation-side guard,
+  and ideally an executor-side guard too. → Phase 1 list.
+
+---
+
+## 3. Event types and cost basis
+
+**`VALID_ACTIONS`** (`executor.py:31-49`), dispatched at `:808-964`. Actions that land
+on the log:
+
+| action | written at | notes |
+|---|---|---|
+| `buy_shares` | `executor.py:5725` | **share buys already exist** |
+| `sell_shares` | `executor.py:5836` | |
+| `close_shares_assigned` | `executor.py:5867` | called away; paired `close_short` reason `assigned` (`:3304`) |
+| `sell_short` / `close_short` | `executor.py:5595` / `:5656` | expiry = $0 close, `reason="expired_worthless"` (`:1136`) |
+| `roll_short` (ticket) | `executor.py:6528-6545` | books a `close_short` + `sell_short` pair sharing `roll_id`; **no `roll` event type** |
+| `buy_write` / `unwind_covered` (ticket) | `executor.py:4108` | legs linked by `covered_group_id` |
+| `buy_leap` / `close_leap` | legacy | opening blocked (`executor.py:67`) |
+| `put_opened` / `put_closed` / `put_assigned` | `executor.py:3434`, `:3515`, `:3580` | |
+| `dividend_income` | `executor.py:3206-3228` | **dividends already exist**: amount, shares, per_share, ex_date, pay_date, source |
+| `adjustment` | `executor.py:1046-1050`, `:1088` | **compensating event** (append-only) |
+| `txn_correction` | `logging_handler.py:889`; appended `executor.py:2091`, `:2242` | field-edit overlay |
+| `adoption_reversal` | `executor.py:2205`, `:2545` | undo of an adoption |
+| `position_rebuild`, `position_cleared` | `executor.py:1691…2153`, `:3700` | audit markers |
+
+- **External deposits / contributions: not an event.**
+  - Ingest drops transfers (`transaction_ingest.py:156-157`).
+  - Cash is a scalar, `metadata.operating_cash` (`logging_handler.py:46`), or the live
+    Schwab balance (`account_gate.resolve_operating_cash`).
+  - `state["payouts"]["records"]` (`logging_handler.py:61`) records withdrawals and
+    is not an execution.
+- **Dividend ingest** proposes and never auto-books:
+  - `DIVIDEND_TYPES` (`transaction_ingest.py:204-205`, LIVE_VERIFY at `:200`)
+  - → `dividend_proposals` (`:398`, `:406`)
+  - → derived `dividend_ledger` (`logging_handler.py:1268-1282`, bucketed by
+    `pay_date[:7]`)
+- **Void flag.** `e["excluded"] = True` (`executor.py:2713`) **mutates a record in
+  place**. It is the one non-append-only undo path. `derived_executions` filters
+  it out (`logging_handler.py:925-927`).
+- **Cost basis: weighted average everywhere.**
+  - Live mirror: `executor.py:5780-5781`.
+  - Sale leaves the per-share basis unchanged (`:5696`); it resets at 0 shares
+    (`:5706-5707`).
+  - History re-derivation in `logging_handler._derive_from_history` (`:956`):
+    accumulate on `buy_shares` (`:1024-1027`), reprice sales at the average
+    (`:1033-1038`); a `txn_correction` wins (`:1034`).
+  - **Premium never reduces basis:** "PREMIUM IS NOT NETTED INTO COST BASIS ANYWHERE
+    [HARD_CFM_RULE]" (`logging_handler.py:1294-1295`). A put-assigned basis is the
+    strike (`executor.py:3614`).
+- **Latent replay gap** (from reading the code, not tested): `put_assigned` adds
+  shares to the mirror (`executor.py:3643-3647`), but both `_SHARE_ACTIONS`
+  (`executor.py:1841`) and `_derive_from_history` (`logging_handler.py:1024`,
+  `buy_shares` only) ignore it. A replay of a put-assigned book under-counts shares.
+  Step 3's replayed `blocks_owned` would inherit this bug. → R6.
+
+---
+
+## 4. Juice capacity metric
+
+- **Location.**
+  - The metric is `juice_capacity.juice_capacity_wk_pct` (`juice_capacity.py:304`):
+    the median of `combined_wk_pct` (`:326`) over the newest `window` observations
+    (`:332`). It returns INSUFFICIENT below `floor_n` (`:333-335`).
+  - Display shape: `capacity()` (`:338`), with keys `capacity_wk_pct`, `obs`,
+    `"shadow": True, "blocking": False` (`:369-384`).
+- **Constants.**
+  - `CAPACITY_WINDOW_DAYS = 252` (`config.py:984`). This counts *observations*, not
+    calendar days.
+  - `CAPACITY_MIN_OBS = 20` (`:989`)
+  - `CAPACITY_RETENTION_DAYS = 280` (`:993`)
+  - `CAPACITY_STRIKE_ATR_MULT = SHORT_ATR_MULT` = 1.5 (`:1005`, `:547`)
+- **Inputs: daily bars only.** There is no option chain and no IV. Each observation
+  is a scan row's `juice_weekly_pct` from `account_gate.juice_estimate`
+  (`account_gate.py:53`):
+  - BSM at 20-day realized vol (`:78`)
+  - a flat spot − 1.5×ATR strike (`:91`)
+  - T = 7/365 (`:93`)
+  - yield = extrinsic / spot (`:136`)
+
+  The dividend leg is `annual_div_pct / 52` (`scan_triggers.py:96`, `:117`).
+- **Storage.** Standalone `DATA_DIR/juice_capacity.json` (`juice_capacity.py:72`).
+  - Writers: `metrics/scorecard.py:953-954` (every sweep) and `maintenance.py:294-295`
+    (nightly).
+  - Backfill replays bars (`juice_capacity.py:461-479`), exposed at
+    `blueprints/scan_bp.py:427`, `:456`.
+- **Surfaced at:**
+  - `metrics/scorecard.py:518`
+  - `/api/scan/ready` (`blueprints/scan_bp.py:226`)
+  - `frontend/src/components/ReadyToEnter.jsx:49`, `:189`
+  - `frontend/src/components/ShadowCalibration.jsx:160`
+- **Per symbol for SPY/IWM/QQQ/SPYM.**
+  - **SPY, QQQ, IWM: yes.** They are already in the universe (`tickers_by_sector.txt:34-35`,
+    via `sector_data.all_tickers`, `sector_data.py:305`) and accrue observations
+    today.
+  - **SPYM: not yet.** "SPYM" and "SPLG" appear nowhere in the repo. Add it with
+    `sector_data.add_ticker` (`sector_data.py:192`, `blueprints/universe_bp.py:42`).
+  - **Monthly-only chain:** capacity still computes, because it prices a theoretical
+    7-day option from bars and never reads `has_weeklies` (`weeklies.py:115-119`).
+    But SPYM would be **BLOCKED** by `no_weeklies` (`scan_verdict.py:161-162`) and
+    dropped from recommendations (`recommendation_runner.py:165`). For SPYM the
+    metric therefore *overstates* achievable juice: weekly juice can't be harvested
+    on a monthly chain. → R7.
+- **Latent bug.** `metrics/scorecard.py:696` reads
+  `(row.get("juice_capacity") or {}).get("capacity_pct")`, but `capacity()` returns
+  `capacity_wk_pct` (`juice_capacity.py:369`). The score input is therefore always
+  None (`scan_score.py:216`). It has no authority, but Step 3 must read the right key.
+- **It is not the "conservative" figure the prompt assumes.** It is a model value
+  (realized-vol BSM at a 1.5×ATR strike), **not achieved fills**, and it already
+  *includes* dividends (`combined_wk_pct`). Using it in
+  `conservative_monthly_passive` and then adding `monthly_dividend_per_block` would
+  **double-count dividends**. → R4, Q8.
+
+---
+
+## 5. Dividend data
+
+- **Annual yield (`q`).**
+  - Schwab first: `dividends.py:107-108` `get_instrument_fundamental(...).get("divYield")`
+    (`schwab_api.py:722`, `:727`).
+  - Then Alpha Vantage OVERVIEW (`dividends.py:115`).
+  - The AV **DIVIDENDS endpoint is not used**. `alpha_vantage.py` wraps only daily
+    bars, EARNINGS_CALENDAR, OVERVIEW and GLOBAL_QUOTE (`:166-169`).
+- **Next event (ex-date, amount).** `dividends._fetch_event` (`dividends.py:232`):
+  - Tries Schwab keys flagged **LIVE_VERIFY / unconfirmed** (`:240`, `:246`, `:248`).
+  - Then falls back to `dividend_calendar.next_dividend` (`:267`), which uses AV
+    OVERVIEW `ExDividendDate` and `DividendPerShare / 4` (`dividend_calendar.py:197-198`).
+  - That ÷4 is **wrong for monthly payers**. SPY, QQQ, IWM and SPYM are quarterly,
+    so it is fine for this universe.
+  - `dividend_calendar.schwab_adapter` is unimplemented (`:204-211`).
+- **Cache.**
+  - `DATA_DIR/dividends_cache.json` (`dividends.py:28`), TTL 24h (`:29`).
+  - Yields are stored under `cache[TICKER]` (`:143`), events under `cache["events"]`
+    (`:298`).
+  - Read-only accessors: `cached_annual_yield_pct` (`:179`), `cached_dividend` (`:304`).
+  - The nightly refresh covers **open tickers only** (`maintenance.py:170`).
+- **TTM dividends/share: does not exist** (`juice_capacity.py:101-103`). Options:
+  - (a) derive from booked `dividend_income` events, but only once a fund has a full
+    year of history;
+  - (b) add an AV `DIVIDENDS` fetch (new endpoint, cached alongside); or
+  - (c) yield × spot as a proxy.
+
+  Recommendation: (b) for the per-block rate, cross-checked against (a) once it
+  exists. → Q10.
+- **Received dividends.** `dividend_income` events → `dividend_ledger`
+  (`logging_handler.py:1279`). They also show in `pnl_breakdown.py:112-113`. Ingest
+  only *proposes* them (`transaction_ingest.py:754-756`).
+
+---
+
+## 6. Roll engine
+
+- **Producers.**
+  - Triggers: `recommendation_engine._evaluate_position` (`recommendation_engine.py:457`),
+    with roll priority at `:62-72`:
+    - DEFEND_BELOW_STRIKE (`:532`)
+    - DEFEND_APPROACHING_STRIKE (`:552-558`)
+    - EARNINGS_WINDOW
+    - DIVIDEND_ASSIGNMENT_RISK
+    - ROLL_75PCT (`:570`)
+    - ROLL_SCHEDULED_WEEKLY (`:574`)
+    - ROLL_EXTRINSIC_CAPTURED (`:586-590`)
+  - Ticket: `_build_action_rec` (`:675`) → `strike_policy.suggest_strike` (`:700`) →
+    `_roll_ticket` (`:177`, net at `:186`, BSM new-leg via `_bs_premium` `:116`).
+  - Direction comes from `roll_advisor.roll_direction` (`roll_advisor.py:129`, `:145`).
+    Roll-down uses `"ROLL_DOWN_AND_OUT" if out_ else "ROLL_DOWN"`
+    (`recommendation_engine.py:725`).
+  - **The direction label can mislead.** The strike always comes from `suggest_strike`,
+    so a "ROLL_UP" can land lower.
+- **Other roll paths.**
+  - Dialog: `option_chain.roll_options` (`option_chain.py:282`, `:354`).
+  - Executor: `defend_recommendation` (`executor.py:7118`; `"cost_basis_effect"` at
+    `:7199` is a label only).
+  - Autopilot strike pick: `recommendation_auto_execute.pick_strike_in_juice_band`
+    (`recommendation_auto_execute.py:141`, filters at `:160-162`) via
+    `recommendation_runner.py:823-839`.
+- **Thresholds.**
+  - `BUYBACK_DECAY_PCT = 0.75` (`config.py:1150`)
+  - `ROLL_READY_DECAY_PCT = 80.0` (`:1158`)
+  - `ROLL_EXTRINSIC_CAPTURED_PCT` (`:1170`), tunable per book
+    (`autopilot_params.py:32-34`)
+  - `ROLL_TARGET_DEADBAND_ATR_MULT = 0.25` (`config.py:1085`) → `strike_policy.apply_deadband`
+    (`strike_policy.py:110`, `:126`), used for the dialog default only
+    (`option_chain.py:364`)
+- **Juice/week ranking.** `roll_advisor.juice_per_week` (`roll_advisor.py:73`, `:91`:
+  `(extrinsic/spot)*(7/dte)*100`) and `rank_weeks_by_juice` (`:101`).
+  - **No production backend caller.** Only tests call it. The dialog re-implements
+    the ranking (`frontend/src/components/RollModal.jsx:199-221`).
+  - The engine uses a fixed same-week or +7 (`recommendation_engine.py:716-729`).
+- **Strike-floor hook points** (no cost-basis floor exists today), best first:
+  1. **`recommendation_engine._build_action_rec`, right after `suggest_strike`**
+     (`:697-702`). It is the single choke point for advisory roll tickets, the
+     position (with `shares.cost_basis_per_share`) is in scope, and
+     DEFEND_APPROACHING (`:555-557`) reuses this value.
+  2. `recommendation_auto_execute.pick_strike_in_juice_band` (`:141`): add a lower
+     bound beside `:160-162`. Its caller `select_band_strike` (`:181`) has to pass the
+     basis in.
+  3. `option_chain.roll_options` candidate list (`:450-466`; position at `:301`).
+  4. `executor.defend_recommendation` (`:7157-7159`).
+
+  `strike_policy.*` (`:47`, `:55`, `:68`) is pure and shared with entry. **Do not**
+  put the floor there.
+- **Intrinsic vs extrinsic split today.**
+  - **Per leg:**
+    - At sale, `_sell_short` (`executor.py:5592-5593`) computes
+      `intrinsic = max(stock − strike, 0)` and `entry_extrinsic = premium − intrinsic`.
+    - At close, `_close_short` (`:5637-5638`, `:5653`) computes `extrinsic_paid_back`
+      and `net_juice`.
+    - The theta ledger re-derives this via `close_economics` (`logging_handler.py:729-749`)
+      and carries `intrinsic_covered` (`:752`, `:1094-1105`,
+      `net_juice_after_intrinsic` at `:1125`).
+  - **Per roll:** one cash `net_credit` (`executor.py:6597`) and roll-ledger `net`
+    (`logging_handler.py:1359`, drag at `:1365`). **No intrinsic/extrinsic split of
+    the roll credit.**
+  - Roll cash never reaches the theta ledger; this is pinned by
+    `test_roll_dialog_spcx_fixture.py:221`.
+- **The Step 4 split is mostly derivable today.**
+  - The new ITM call's `sell_short` already stores its intrinsic at sale (stock −
+    new strike).
+  - The old leg's buyback intrinsic is computable the same way at its close.
+  - The roll's "intrinsic portion" is the change in intrinsic between the two legs.
+  - What is missing is the *ledger* (`rollup_reserve`) and the *exposure* model.
+
+  **Note:** in the prompt's own fixture (95→75 strike, price 80), the new leg's
+  intrinsic is $5/sh and the old leg's is $0, so the credit's intrinsic is $5/sh. The
+  "exposure ≈ $2,000/block" on recovery to 100 is (100−75)−(100−95) = $20/sh × 100,
+  which is a different number from the reserve. That is intended (reserve vs exposure),
+  but the test should assert both. → Q11.
+- **Martingale guard.** It does not exist for calls. "Martingale" appears only as the
+  reason put rolls are refused (`executor.py:3522`, `scan_verdict.py:444`,
+  `alerts.py:54`). The nearest analog is the whipsaw guard
+  (`recommendation_engine.py:500`), which is an EXIT trigger.
+
+---
+
+## 7. Regime
+
+| # | Site | Blocks share buy? | Blocks short call / roll? | Notes |
+|---|---|---|---|---|
+| 1 | `scan_verdict.py:139` | **RED yes**; YELLOW no (`:136`) | — | scan/scorecard BLOCKED |
+| 2 | `scan_verdict.py:272`, `:279` | RED: no route | YELLOW stops put route | entry routing |
+| 3 | `recommendation_engine.py:813-814` | **RED and YELLOW** | — | contradicts #1 |
+| 4 | `metrics/scorecard.py:711-713` → `recommendation_runner.py:165` | RED (AVOID) | — | |
+| 5 | `executor.py:3396-3412` | CSP only | — | off by default (`config.py:662`) |
+| 6 | `option_chain.py:693-696`, `:263-268` | **RED yes** (403 with no position) | **RED: management-only**, close/roll only | |
+| 7 | `strike_policy.py:94` via `option_chain.py:354-359` | — | **RED caps roll-up** at current strike | |
+| 8 | `strike_policy.py:42`, `config.py:1038-1042`, `:1065-1066` | strike depth only | strike depth (1.5×/2.0× ATR) | never blocks |
+| 9 | `frontend/src/components/OptionChainModal.jsx:141-146` | **RED hides `buy_write`/`buy_shares`** | **RED hides `sell_short` on held shares** | UI |
+| 10 | `frontend/src/components/ExecuteTab.jsx:233`, `frontend/src/components/RollModal.jsx:399` | label | roll-up note | display only |
+| 11 | `alerts.py:1107` | message | — | text only |
+
+- The **executor** does not read regime for `buy_shares`, `buy_write`, `sell_short`
+  or `roll_short`. It reads regime only for puts (`executor.py:3396-3397`).
+- Regime has no effect on exits, breakers, the kill switch or `execution_gate.py`.
+
+**For INDEX mode:**
+- Sites 1, 3, 4, 6 and 9 block share buying and must be bypassed.
+- Sites 6, 7 and 9 also restrict call writing in RED. Under "regime is information
+  only on call-writing", they must stop restricting too. → Q12.
+
+---
+
+## 8. Milestone UI
+
+- **Defined:** `config.py:1877-1879`, `MILESTONE_HALF_NUT = 2150`,
+  `MILESTONE_QUIT_SAFE = 7500` (no env override).
+- **Computed:** `position_manager.capital_summary` (`position_manager.py:933`).
+  - `monthly = theta_ledger.totals.this_month` (`:944`)
+  - milestones dict at `:999-1010`
+  - served by `blueprints/positions_bp.py:60`
+- **Source:** realized `close_short` net juice in the **current UTC calendar month
+  to date** (`logging_handler.py:1112-1113`). It excludes dividends (those live in
+  `dividend_ledger.by_month`), does not net out `intrinsic_covered`, and includes
+  nothing projected.
+- **Displayed:** `frontend/src/components/Overview.jsx:469-494` (`IncomeDetail`,
+  mounted at `:825`).
+  - `frontend/src/components/ProcessRibbon.jsx:470` reads milestones but never uses
+    them.
+- **Semantic change.** The game's freedom gauge measures *conservative projected*
+  passive income. The existing milestones measure *realized month-to-date* income.
+  Both are legitimate, but they are different numbers. Showing both under the same
+  "half-nut" label would confuse. → Q13.
+
+---
+
+## 9. Fixtures
+
+| Fixture | Path exercised | Byte-identical? | Single-stock only? |
+|---|---|---|---|
+| `fixtures/regime/xlk_july6_rollover.parquet` (built `fixtures/regime/build_fixtures.py:90`) | `test_stock_lights.py:84` (lights + veto); `test_gate_telemetry.py:89` (**`json.dumps(..., sort_keys=True)` byte-identical**, `:108`); `test_chart_structure.py:437/451/461`; `test_scan_verdict.py:364` (`blocked_by == ["close_below_ma50","close_below_ma200"]`, `:389`); `test_juice_capacity.py:688`; `test_dividend_profile.py:103` | `test_gate_telemetry.py:108` and `test_chart_structure.py:437` only | yes: one symbol through the ETF path |
+| "GDDY Aug 21" → stand-in `fixtures/structure/early_advance_low_juice.parquet` | `test_scan_verdict.py:396` (ELIGIBLE → CSP route); `test_gate_telemetry.py:115` (byte-identical lights JSON); `test_juice_capacity.py:708` | `test_gate_telemetry.py:115` | yes |
+| SPCX roll dialog (`test_roll_dialog_spcx_fixture.py`, in-file mocked chain `:72-87`) | `option_chain.roll_options`, `roll_advisor`, `executor._commit_roll` (`:106`, `:122`, `:149`, `:171`, `:224`) | numeric asserts, not bytes | yes: one SHARES position |
+| `test_recommendation_engine.py:341` (in-code XLK-like frame) | `metrics.scorecard.score_ticker` + `engine.evaluate`, ENTER path | no | yes |
+
+- **Confirmed:** every fixture covers the single-symbol entry/scan path or the
+  single-position roll dialog. None covers the recommendation-engine ROLL/DEFEND
+  path, multi-position behaviour or autopilot.
+- **Note:** `xlk_july6` is not in `test_regime_regression.py`, which parametrizes
+  only three fixtures (`:84`).
+
+**To keep these green behind a mode flag,** INDEX-mode branches must sit *outside*
+these modules, or be guarded so the legacy branch runs the unchanged code:
+- `stock_lights`, `genius_lights`, `regime_genius`, `indicators`
+- `structure_classifier`, `scan_verdict.evaluate`/`compose`, `scan_score`
+- `chart_structure`, `gate_telemetry`, `juice_capacity`
+- `metrics/scorecard`, `metrics/thresholds`, `scan_triggers`
+- `option_chain.roll_options`, `roll_advisor`, `strike_policy`
+- `executor._commit_roll` / `_close_short` / `_sell_short`
+- `logging_handler.recompute_derived` / `close_economics`
+
+The safest design is a mode **dispatch** at the callers (`screening.entry_gate`,
+`recommendation_engine._evaluate_position`, `recommendation_runner`, `executor`'s
+account-gate wiring). The legacy functions stay byte-for-byte unchanged, and INDEX
+mode calls new functions in a new module. With the flag defaulting to
+`SINGLE_STOCK_LEGACY`, every existing test runs the legacy path untouched.
+
+---
+
+## 10. Day-count convention
+
+- **BSM engine** (single, in `indicators.py`):
+  - `_bs_call_price` (`:512`)
+  - T = DTE/365 calendar (`:602`, `:627`, `:657`)
+  - theta per calendar day = `theta_year / 365` (`:592`)
+  - vol annualized √252 (`:210`)
+  - `recommendation_engine._bs_premium` wraps it (`:116`, `:141`)
+- **Weekly juice.**
+  - The scan prices a **7-calendar-day** option: `JUICE_WEEK_CALENDAR_DAYS = 7`
+    (`config.py:1216`; `account_gate.py:93`).
+  - Roll ranking uses `(extrinsic/spot)*(7/dte)` (`roll_advisor.py:91`).
+  - burn uses DTE/7 (`burn.py:166`, `burn_marks.py:117`).
+  - The pinned rule: "**DAY-COUNT CONVENTION [NET_JUICE_TIME_BASE / HARD_CFM_RULE]: …
+    a 7-CALENDAR-day week**" (`burn.py:222-223`).
+- **Annual → weekly** uses 52: `DIVIDEND_WEEKS_PER_YEAR = 52` (`config.py:957`, with
+  the 52 vs 365/7 rationale at `:951-956`, applied at `scan_triggers.py:117`).
+- **Weekly → monthly: no conversion factor exists anywhere.** No `52/12`, `4.33` or
+  `365/7` appears in backend or frontend. Monthly figures today are actual
+  calendar-month sums of realized fills via `logging_handler.bucket_datetime`
+  (`logging_handler.py:704-710`; `payouts.py:88-107`; theta ledger `:1067`, `:1112`).
+
+**Convention the new monthly math must use.** The weekly basis is a 7-calendar-day
+week. The consistent projection is therefore
+
+```
+weekly → monthly = × (365 / 7) / 12 = × 4.345…  (= 52.143 / 12)
+```
+
+**not** 52/12 = 4.333. The 0.3% difference is small but systematic. Using 365/7 keeps
+the projected figure on the same calendar-day base as BSM's T and the juice/week
+definition.
+
+The one existing 52 (dividend annual → weekly, `config.py:957`) is the reverse
+direction and is documented as a deliberate simplification. Dividends need no
+weekly step at all: `monthly_dividend_per_block = TTM_div_per_share × 100 / 12`
+directly, as the prompt states.
+
+Recommendation: a single named constant (e.g. `WEEKS_PER_MONTH = 365 / 7 / 12`) in
+`config.py` and `units.py`, plus a test pinning it. Realized monthly numbers keep using
+`bucket_datetime` (actual calendar months). The two must never be mixed in one figure.
+→ Q14 (Travis may prefer the familiar 52/12).
+
+---
+
+## Proposed Phase 1 file-level change list
+
+New modules keep the legacy code byte-identical. Every INDEX branch is a dispatch at a
+caller.
+
+**Step 1 — mode flag (no behavior change)**
+- `config.py`: `STRATEGY_MODES`, `DEFAULT_STRATEGY_MODE = "SINGLE_STOCK_LEGACY"`.
+- New `strategy_mode.py`: `get(state)` / `set(state, mode)`, persisted per book in
+  `state.metadata.strategy_mode`, following the `autopilot.py` / `autopilot_params.py`
+  pattern.
+- New `blueprints/strategy_bp.py` (GET/POST), registered in `app.py` `BLUEPRINTS`.
+- INDEX bypass, done by *not calling* the legacy evaluators rather than calling them
+  and ignoring the result:
+  - `recommendation_engine._evaluate_position` (`:457`): in INDEX mode, skip
+    kill-switch (`:475`), circuit-breaker (`:491`), whipsaw (`:500`), DTE-planned-exit
+    and juice-hurdle EXIT triggers; never build `_exit_ticket`.
+  - `recommendation_runner.py:649`: `_check_circuit_breaker_auto_exit` returns
+    immediately in INDEX mode.
+  - `alerts.py:206`, `:430`, `:454`: skip the kill-switch, whipsaw and breaker checks.
+  - `screening.entry_gate` (`:589`) / `scan_bp.py:212`: in INDEX mode, use a new
+    `index_verdict` that evaluates only `no_weeklies` (as info for SPYM),
+    `untradeable_spread` and `stale_inputs`. It skips `regime_red`, rs3m, MA50,
+    MA200 and line-in-the-sand.
+  - `account_gate.evaluate` callers (`executor.py:891-894`, `:3057`): in INDEX mode,
+    use a new `index_account_gate` that keeps `cash_reserve` (cash-bounded) and drops
+    `position_limit`, `sector_concentration`, `capital_limit` and `round_lot_size`.
+    The constants are untouched (Q5).
+  - `positions_bp.py:94` manual exit: refuse in INDEX mode, or require an explicit
+    typed override (Q3).
+  - `option_chain.py:693-696` and `frontend/src/components/OptionChainModal.jsx:141`:
+    no RED management-only in INDEX mode.
+- Tests: new `test_strategy_mode.py`, including the −20% drawdown / below-200DMA
+  "zero exits" fixture. The existing XLK, GDDY-stand-in and SPCX tests must stay
+  green unchanged.
+
+**Step 2 — ledger events**
+- `executor.py`:
+  - Add `contribution` and `doodad_logged` to `VALID_ACTIONS` (`:31-49`) with
+    builders next to `_dividend_income` (`:3206`).
+  - Extend `buy_shares` with a required `funding_source` in INDEX mode. Validate
+    against the allowed set plus derived availability (`reserve_excess` ≤ the derived
+    reserve excess).
+  - Reject any intrinsic-sourced funding.
+- Naming: use the existing `buy_shares` / `dividend_income` actions rather than adding
+  `SHARES_BOUGHT` / `DIVIDEND_RECEIVED` duplicates. The prompt says "if they don't
+  already exist", and they do (Q6).
+- `transaction_ingest.py`: optionally *propose* `contribution` from transfer rows,
+  which are currently dropped at `:156-157`. Never auto-book them.
+- `logging_handler.py`:
+  - Derive a `contribution_ledger`.
+  - Ensure `doodad_logged` is excluded from every ledger.
+  - Fix the `put_assigned` replay gap (`:1024`, `executor.py:1841`) first, behind its
+    own test.
+
+**Step 3 — derived block metrics (shadow)**
+- New `index_blocks.py`, pure and computed from `derived_executions`:
+  - `blocks_owned`, `shares_to_next_block`, `dollars_to_next_block`
+  - `weekly_extrinsic_realized`
+  - `conservative_weekly_juice_per_block`, which reads `capacity_wk_pct`
+    (`juice_capacity.py:369`) and resolves the dividend double-count (Q8)
+  - `monthly_dividend_per_block`, `conservative_monthly_passive`, `weekly_inflow`,
+    `eta_next_block_weeks`
+- `config.py` / `units.py`: `WEEKS_PER_MONTH` (§10). `dividends.py`: a TTM series
+  (Q10).
+- A debug route in a new `blueprints/index_bp.py`. Shadow display uses the existing
+  "NO AUTHORITY" pattern (`frontend/src/components/ShadowCalibration.jsx`).
+
+**Step 4 — reserve and credit split**
+- New `rollup_reserve.py`, derived from `roll_id` pairs in `derived_executions`
+  (`logging_handler.py:1338-1370`) and the per-leg intrinsic already stored at
+  `executor.py:5592`:
+  - `rollup_reserve`, `rollup_exposure`, `reserve_excess`
+  - a 2-consecutive-close release, from daily bars
+
+**Step 5 — index roll rules (advisory, shadow)**
+- New `index_roll_rules.py`: strike floor, rally ladder (a→b→c) and ex-div guard.
+- Strike-floor hook at `recommendation_engine._build_action_rec` (`:697-702`), INDEX
+  mode only, plus `recommendation_auto_execute.pick_strike_in_juice_band` (`:141`).
+- Every bind is logged through `scan_rejection_log`-style append-only logging.
+- Ex-div uses `dividends.cached_dividend` (`dividends.py:304`). Extend the nightly
+  refresh beyond open tickers (`maintenance.py:170`) to the index universe.
+- **Coverage invariant:** a guard in the INDEX recommendation builder, plus an
+  executor-side refusal of `sell_short` when `(Σ contracts + new) × 100 > same-ticker
+  shares`. This closes the gap at `executor.py:5589-5631`.
+
+**Step 6 — allocation (advisory)**
+- New `index_allocation.py`: starter → core → rotation, with `JUICE_PER_DOLLAR` and
+  `DISCOUNT` scoring. Config lives in `state.metadata.index_params`, following the
+  `autopilot_params.py` pattern.
+
+**Step 7 — game UI**
+- New `frontend/src/components/FreedomGame.jsx` (gauge, blocks-to-freedom, statement,
+  block cards, next block, deals, doodads) and an achievements view.
+- `frontend/src/components/Overview.jsx`: mode switch. The legacy panels and
+  milestones go into a collapsed secondary view in INDEX mode.
+- New `achievements.py`: a pure ledger replay, never persisted.
+
+**Step 8 — alerts**
+- `alerts.py`: new INDEX alert kinds through the existing delivery path
+  (`notifier.py` / `webpush.py`).
+
+---
+
+## Risks and conflicts
+
+- **R1 — Unattended exits exist and default ON.**
+  - The circuit-breaker auto-exit (`recommendation_runner.py:649-701`) runs while
+    `autopilot.enabled` is true, and an unset switch reads as ON (`autopilot.py:27`).
+  - Under INDEX mode this is the single most dangerous path. It must be structurally
+    skipped, not merely ungranted.
+  - The prompt's `[EXISTING]` "no auto-execution of consequential actions" is
+    **not** true of this codebase today.
+- **R2 — Roll/defend auto-execute.** `recommendation_runner.py:757-839` can place
+  rolls unattended. The prompt says Phase 1 must not auto-execute any roll, so this
+  needs a decision (Q4).
+- **R3 — Limits beyond the prompt's bypass list.** These would all block index
+  blocks: `PER_POSITION_CAP_USD` $15k (`config.py:560`), `MAX_DEPLOYED_CAPITAL` $38k
+  (`:1738`), `SHARE_CAP` 500 (`:549`), and `cash_reserve`'s 2×ATR-per-position rule
+  (`account_gate.py:405-425`). `MAX_CFM_POSITIONS` is HARD_CFM_RULE (Q5).
+- **R4 — "Conservative" is not conservative by construction.**
+  - Juice capacity is a realized-vol model at a 1.5×ATR strike. It is neither achieved
+    fills nor ITM-strike juice.
+  - It already includes dividends (`juice_capacity.py:326`), so adding dividends again
+    double-counts.
+  - The prompt's DO-NOT forbids optimistic inputs. Whether a model median counts as
+    "conservative" is Travis's call (Q8). An alternative is the trailing median of
+    *realized* per-block extrinsic from the theta ledger, once 20 weeks exist.
+- **R5 — The GDDY fixture is missing.** "Byte-identical" for GDDY can only be
+  asserted against the stand-in.
+- **R6 — Replay gaps.**
+  - The `put_assigned` share replay is a latent bug (§3).
+  - `excluded` mutates records in place (`executor.py:2713`).
+  - `position["shares"]` is a mirror, not a replay.
+
+  Step 3 must derive from the log, and the `put_assigned` gap must be fixed first.
+- **R7 — SPYM.**
+  - It is not in the universe.
+  - It has a monthly-only chain, so it is BLOCKED by `no_weeklies`
+    (`scan_verdict.py:161`).
+  - Its capacity is modeled as weekly, which overstates it.
+  - Weekly ITM calls on SPYM are impossible, so if SPYM is the starter fund its
+    juice/block is near zero until a different cadence is modeled.
+- **R8 — Regime inconsistency.** YELLOW blocks ENTER recommendations
+  (`recommendation_engine.py:814`) but not the scan (`scan_verdict.py:136`). This is
+  pre-existing and should stay untouched in legacy mode.
+- **R9 — Same-sector bucket.** SPY, QQQ, IWM and DIA share "Broad Market", so the
+  sector limit would block a second fund. It is bypassed in INDEX mode anyway.
+- **R10 — Roll-ranking duplication.** `rank_weeks_by_juice` exists in Python
+  (`roll_advisor.py:101`) and again in the frontend (`RollModal.jsx:199-221`). INDEX
+  roll rules should call the Python one so ranking happens in one place.
+- **R11 — Ex-div data is LIVE_VERIFY.** The Schwab ex-div key names are unconfirmed
+  (`dividends.py:240`). The guard could fire late if AV OVERVIEW lags.
+- **R12 — Stale docs.** CLAUDE.md names `scan_triggers.compose_row_verdict` as the
+  authority list, but that function no longer exists. Some config comments contradict
+  the code (drawdown "from entry"). Fix only if asked.
+
+---
+
+## Questions for Travis
+
+1. **Freedom target:** what is `freedom_target_monthly` in $/mo? Is it net of tax?
+2. **Starter fund:** IWM or SPYM? Given R7, SPYM has no weeklies, so its starter
+   block earns almost no juice. How many `starter_blocks` (default 1)?
+3. **Contributions:** are they scheduled (amount and cadence)? Should the ETA assume
+   them, or only the trailing 8-week average? Should Schwab transfer rows be proposed
+   as `contribution` events for one-click booking?
+4. **Autopilot under INDEX mode:** force the circuit-breaker auto-exit off
+   structurally (recommended), and should roll/defend auto-execute be disabled too?
+   The prompt says "Do NOT auto-execute any … roll".
+5. **HARD_CFM_RULE `MAX_CFM_POSITIONS = 2`:** confirm that INDEX mode bypassing it,
+   with the constant unchanged, does not count as "retuning". Likewise
+   `PER_POSITION_CAP_USD`, `MAX_DEPLOYED_CAPITAL`, `SHARE_CAP` and the 2×ATR cash
+   reserve: bypass all of them in INDEX mode? If any cash floor stays, what is it?
+6. **Event names:** reuse the existing `buy_shares` (+ `funding_source`) and
+   `dividend_income` rather than adding `SHARES_BOUGHT` / `DIVIDEND_RECEIVED`
+   duplicates? Recommended.
+7. **Cost basis per block:** the strike floor and block cards need a per-block basis.
+   Use FIFO 100-share lots derived from `buy_shares`, or the position's weighted
+   average (what exists today)?
+8. **Conservative juice:** juice capacity is a model (realized-vol BSM at a 1.5×ATR
+   OTM-ish strike) and includes dividends. Accept it, minus the dividend component,
+   as "conservative", or require the trailing median of *realized* per-block extrinsic
+   once 20 weeks exist?
+9. **Reserve concept:** an accrual / lot-builder ledger was deliberately removed
+   (commit `691842b`). Is the Step 4 rollup reserve meant to replace it, and was there
+   a reason it was removed that still applies?
+10. **TTM dividends:** add the Alpha Vantage DIVIDENDS endpoint (a new fetch, cached)
+    or use yield × spot as the proxy until booked history covers 12 months?
+11. **Credit split fixture:** confirm the reading of the 95→75 @ 80 example: reserve
+    = $5/sh intrinsic on the new leg, exposure on recovery to 100 = $20/sh = $2,000 per
+    block.
+12. **Regime in INDEX mode:** RED currently hides *writing calls* on held shares
+    (`frontend/src/components/OptionChainModal.jsx:141-146`, `option_chain.py:693`)
+    and caps roll-ups (`strike_policy.py:94`). Should both become information-only in
+    INDEX mode?
+13. **Milestones:** keep half-nut and quit-safe on *realized month-to-date* juice (as
+    today), switch them to conservative projected passive income, or show both with
+    distinct labels?
+14. **Week → month factor:** 365/7/12 = 4.345 (consistent with the 7-calendar-day
+    juice week, recommended) or 52/12 = 4.333?
+15. **Legacy books:** is `strategy_mode` per account (per book, recommended) or
+    global? Should existing open single-stock positions keep legacy rules even if the
+    book flips to INDEX?
+16. **Manual exit button:** in INDEX mode, hide it, or keep it behind a typed
+    override? "Never sell" vs an operator's own emergency choice.
+
+---
+
+**HARD STOP.** Phase 0 is complete. No Phase 1 code will be written until Travis
+approves this audit and answers the questions above.
