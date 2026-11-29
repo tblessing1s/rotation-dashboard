@@ -1006,6 +1006,38 @@ rally rule:
 5. **Escalate** to Travis when no credit or in-reserve roll exists. The
    ex-dividend-eve assignment risk is covered by the ex-div guard.
 
+#### Strike-depth input: OTM in strength, ITM in weakness
+
+> "When things start to get strength then we can go OTM, but when conditions worsen
+> we can go ITM."
+
+**What exists.** `config.STRIKE_TABLE` (`config.py:1038-1042`) is **ITM-only**. Its
+shallowest cell is ATM (green/aggressive `(0.0, 0.00)`). It also conflicts with the
+documented HARD_CFM_RULE 1.5×/2.0× ATR multiples (`config.py:1046-1066`), which drive
+the roll dialog only (`strike_policy.py:68`). **Nothing can produce an OTM strike
+today.**
+
+**Proposal** (TRAVIS_EXTENSION, advisory, shadow first): a separate `INDEX_STRIKE_TABLE`
+used only in INDEX mode. `STRIKE_TABLE` and the HARD_CFM_RULE multiples stay
+untouched for legacy.
+
+| Strength | Proposed strike (PROPOSED_DEFAULT) |
+|---|---|
+| Strong | OTM: spot + 0.5×ATR |
+| Neutral | ATM to slightly ITM: spot − 0.5×ATR |
+| Weak | ITM: spot − 1.0×ATR, never below cost basis (strike floor) |
+
+- **Strength signal:** each fund's own trend (its lights or MA position) vs the SPY
+  market regime (`screening.regime`). → Q20.
+- **Hysteresis:** depth changes only at a scheduled roll, after a dwell
+  (e.g. 3 closes, like `GENIUS_YELLOW_DWELL_DAYS`, `config.py:206`), and outside the
+  0.25×ATR deadband (`config.py:1085`).
+- **Transitions:**
+  - Weak → strong (ITM → OTM) is a roll-up, i.e. a debit. It follows the rally plan:
+    ladder up, debits from `rollup_reserve` only.
+  - Strong → weak (OTM → ITM) is a roll-down. The intrinsic in that credit goes to
+    `rollup_reserve`, never to income or block funding (Martingale guard).
+
 #### Questions added
 
 17. **Returns denominator:** cost basis (yield on cost: rises as you hold) or market
@@ -1014,6 +1046,12 @@ rally rule:
     lose ~80%+ and decays in choppy markets, which breaks "never sell / no breakers"),
     or run it as a capped side sleeve under legacy rules with its income
     haircut/excluded from the freedom number?
+19. **Roll-up debits:** paid only from `rollup_reserve` (recommended), or may
+    contributions or realized juice also fund them?
+20. **Strength signal for strike depth:** each fund's own trend, the SPY market
+    regime, or both (strong only when both agree)?
+21. **Depth values:** accept the proposed OTM +0.5×ATR / ATM−0.5×ATR / ITM −1.0×ATR
+    defaults, or give your own?
 
 ---
 
