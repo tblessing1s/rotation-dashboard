@@ -1027,8 +1027,13 @@ untouched for legacy.
 | Neutral | ATM to slightly ITM: spot − 0.5×ATR |
 | Weak | ITM: spot − 1.0×ATR, never below cost basis (strike floor) |
 
-- **Strength signal:** each fund's own trend (its lights or MA position) vs the SPY
-  market regime (`screening.regime`). → Q20.
+- **Strength signal — DECIDED by Travis:** the existing RED / YELLOW / GREEN market
+  regime (`screening.regime`, dwell-adjusted published light, `screening.py:264-303`).
+  This turns on Step 5's regime → strike-depth mapping (TRAVIS_EXTENSION, advisory)
+  for INDEX mode: GREEN → OTM, YELLOW → ATM/slightly ITM, RED → ITM (cost-basis
+  floor). Regime still **never blocks** share buys or call writing in INDEX mode; it
+  only sets depth. Per-fund lights (`stock_lights`) remain a possible later
+  refinement (e.g. IWM weak while SPY is GREEN), shown as information only.
 - **Hysteresis:** depth changes only at a scheduled roll, after a dwell
   (e.g. 3 closes, like `GENIUS_YELLOW_DWELL_DAYS`, `config.py:206`), and outside the
   0.25×ATR deadband (`config.py:1085`).
@@ -1048,8 +1053,7 @@ untouched for legacy.
     haircut/excluded from the freedom number?
 19. **Roll-up debits:** paid only from `rollup_reserve` (recommended), or may
     contributions or realized juice also fund them?
-20. **Strength signal for strike depth:** each fund's own trend, the SPY market
-    regime, or both (strong only when both agree)?
+20. ~~Strength signal~~ — **answered:** RED/YELLOW/GREEN regime sets ITM vs OTM.
 21. **Depth values:** accept the proposed OTM +0.5×ATR / ATM−0.5×ATR / ITM −1.0×ATR
     defaults, or give your own?
 
