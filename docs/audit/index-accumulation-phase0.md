@@ -1122,6 +1122,22 @@ untouched for legacy.
       - anything the reconciliation freeze halts (`recommendation_runner.py:595-609`).
     - **Never automatic:** share buys (accumulation stays Travis's call) and any
       exit or share sale. The breaker auto-exit is structurally off in INDEX mode.
+    - **Refinement (Travis):** "when I am at work … manage the calls where it can
+      roll to collect premium or if the premium gets too expensive." So rally /
+      expensive-call rolls are also automatic, within caps:
+      1. Roll out in time (same or higher strike) for a credit.
+      2. Roll up-and-out for a **debit funded only from `rollup_reserve`**, capped
+         by `AUTO_ROLL_MAX_DEBIT_PER_BLOCK` and `AUTO_ROLL_MAX_DEBIT_PER_WEEK`
+         (TRAVIS_EXTENSION, values TBD). The reserve can never go negative.
+      3. Beyond the caps → push + card. If there is no reply by an assignment
+         deadline (expiry day, or the ex-div eve), apply Travis's chosen fallback.
+         Proposed: the cheapest roll that avoids assignment, since "never sell" wins.
+         The fallback is a setting, and it can be "do nothing".
+      - **Execution hygiene:**
+        - turn on the time-of-day settle gate for automatic orders
+          (`execution_gate.py`, `CFM_MARKET_SETTLE_GATE`, currently off);
+        - use limit orders with a bounded price walk (`order_pricing.py`);
+        - an unfilled order goes to a card.
     - **Rollout:**
       - dry-run first (log the would-be order, place nothing) for a calibration
         window;
