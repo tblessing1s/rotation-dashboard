@@ -853,5 +853,36 @@ caller.
 
 ---
 
+---
+
+## Travis input received (2026-11-29)
+
+> "I assume the weeklies for these indexes aren't going to have as much juice, but
+> the main thing is the accumulation of the shares of indexes."
+
+Effect on this audit:
+
+- **North star confirmed.** Share and block accumulation is primary. Call income is
+  secondary and expected to be low on index ETFs.
+- **R7 / Q2 (SPYM).** Low juice no longer disqualifies SPYM as the starter fund. Its
+  ~$7.5k block is the cheapest way to a first block. Phase 1 must still handle its
+  monthly-only chain:
+  - the INDEX verdict must not block on `no_weeklies` (`scan_verdict.py:161`);
+  - the roll and juice math must allow a monthly cadence for SPYM rather than
+    modelling a weekly it can't trade.
+- **Q8 (conservative juice).** Since juice is not the goal, the conservative choice
+  costs little. Proposed default: discount the model figure, strip out its dividend
+  component, and switch to realized per-block extrinsic once 20 weeks exist. The
+  freedom gauge will show more blocks to go, which is the honest picture.
+- **Step 6 (allocation).** With juice per dollar roughly uniform across the index
+  ETFs, proposed default rotation scoring is `DISCOUNT`. `JUICE_PER_DOLLAR` stays
+  available as an option.
+- **Freedom gauge framing.** Blocks owned and blocks-to-freedom lead the main view;
+  the passive-income figure supports them.
+
+Still open: Q1, Q3–Q7 and Q9–Q16, plus the starter-fund pick in Q2.
+
+---
+
 **HARD STOP.** Phase 0 is complete. No Phase 1 code will be written until Travis
 approves this audit and answers the questions above.
