@@ -882,6 +882,72 @@ Effect on this audit:
 
 Still open: Q1, Q3–Q7 and Q9–Q16, plus the starter-fund pick in Q2.
 
+### Follow-up input: two goals, accumulation and income
+
+> "I want the approach to focus on accumulation and income, this should include
+> income from dividends as well, and this can be broken up on a monthly/weekly basis
+> to determine my returns."
+
+**Two co-equal goals.**
+1. **Accumulation:** blocks owned.
+2. **Income:** realized call extrinsic plus dividends.
+
+#### What exists today
+
+Each existing view covers only part of this.
+
+| View | Call juice | Dividends | Weekly | Monthly |
+|---|---|---|---|---|
+| Theta ledger (`logging_handler.py:1079-1129`) | yes | **no** | yes (ISO week, `:1087`) | this month only (`:1112`) |
+| Payouts `monthly_net_juice` (`payouts.py:88-107`) | yes | **no** | — | yes |
+| `dividend_ledger` (`logging_handler.py:1266-1282`) | — | yes | **no** | yes, but via its own `pay_date[:7]` slice (`:1273`), **not** `bucket_datetime` |
+| `pnl_breakdown` (`pnl_breakdown.py:59-61`, `:112-113`) | yes | yes | — | — (per ticker, all-time) |
+| Milestones (`position_manager.py:944`) | yes | **no** | — | month-to-date |
+
+**Gaps:**
+- No view combines juice and dividends by week and by month.
+- The dividend month key bypasses the shared bucketer, which CLAUDE.md says must not
+  happen.
+- The milestones ignore dividends.
+
+#### Proposed addition: Step 3b, the income statement (derived, shadow first)
+
+New `index_income.py`, a pure function of `derived_executions`:
+
+- **Weekly and monthly rows**, all bucketed by `logging_handler.bucket_datetime` so no
+  view can disagree. Dividends are keyed by `pay_date` through the same bucketer.
+- **Columns:**
+  - realized call extrinsic (net juice, after `intrinsic_covered`)
+  - dividends
+  - total income
+  - contributions (shown, but **not** counted as income)
+  - shares and blocks bought
+  - blocks owned at period end
+- **Returns per period:**
+  - income ÷ cost basis (yield on cost)
+  - income ÷ start-of-period market value
+  - annualized: weekly × 365/7, monthly × 12
+  - per ticker and in total
+- **Two kinds of figure, kept apart:**
+  - *Realized* rows are actual cash in each period. Dividends are lumpy, because they
+    pay quarterly.
+  - The *projected* run rate smooths them: TTM dividends ÷ 12 per month, or
+    × 7/365 per week.
+
+  The freedom gauge uses the projected conservative figure. The statement shows both,
+  labelled.
+- **Milestones** (half-nut and quit-safe) will count dividends in INDEX mode. Q13
+  still decides realized vs projected.
+
+#### Questions added
+
+17. **Returns denominator:** cost basis (yield on cost: rises as you hold) or market
+    value (current yield), or both?
+18. **TQQQ:** exclude it from the index strategy (recommended: 3× daily leverage can
+    lose ~80%+ and decays in choppy markets, which breaks "never sell / no breakers"),
+    or run it as a capped side sleeve under legacy rules with its income
+    haircut/excluded from the freedom number?
+
 ---
 
 **HARD STOP.** Phase 0 is complete. No Phase 1 code will be written until Travis
