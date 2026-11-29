@@ -645,6 +645,46 @@ Recommendation: a single named constant (e.g. `WEEKS_PER_MONTH = 365 / 7 / 12`) 
 
 ---
 
+### Game loop design (Travis asked for the "game" shape, 2026-11-29)
+
+The principle: **the dashboard watches, computes and pre-builds every order; Travis
+makes every decision with one tap.** It reuses the existing recommendation engine,
+order path and trust tracking, and adds a card layer on top. No new execution path.
+
+- **Turn = one week.** Monthly-cadence funds act on their own expiries. Quiet weeks
+  produce no cards. The Saturday digest (`alerts.check_weekly_summary`,
+  `alerts.py:1443`) becomes the end-of-turn report, and the monthly digest
+  (`alerts.py:1477`) becomes the month report. Both show income (juice + dividends),
+  blocks progress and the change in ETA.
+- **Decision cards.** Each card is an existing recommendation (`recommendation_engine`)
+  or a new INDEX advisory, rendered with 2–3 choices and a consequence preview
+  (Δ blocks, Δ passive $/mo, Δ ETA):
+
+  | Card | When | Choices |
+  |---|---|---|
+  | Accumulate | deployable cash (extrinsic, dividends, contributions, reserve excess) | buy target fund / runner-up / hold |
+  | Deal | fund ≥ 10% below 30-day avg | buy now / skip |
+  | Roll | capture trigger or expiry | recommended roll / alternative / skip |
+  | Light change | regime flips | informational: next rolls go OTM/ITM |
+  | Rally | no credit roll (case c) | reserve-funded debit / hold / pause calls |
+  | Ex-div | guard flagged | roll / hold |
+  | Block complete | 100th share | celebrate; confirm next target fund |
+
+- **One tap = the existing order path.** The executor ticket, mandatory
+  previewOrder, two-leg roll / covered tickets and the order journal. Nothing places
+  without the tap. In INDEX mode the autopilot grants stay off unless Travis opts in
+  (Q23).
+- **Scorekeeping reuses `trust_derive`.** It already derives
+  `recommendation_resolutions` (`trust_derive.py:380`, `:1053`) and a trust
+  scoreboard from recommendations + overrides + executions. That yields a
+  "followed vs overrode" record and a later "what if" review, all derived and never
+  hand-entered.
+- **Board:** freedom gauge (after-tax target, grossed up), blocks owned, blocks to
+  freedom, next-block progress, weekly/monthly income statement (Step 3b), streaks,
+  achievements.
+- **Stages,** as game levels: Starter (first block) → Core (2 SPY blocks) → Rotation
+  → Out of the Rat Race (conservative passive ≥ grossed-up target for 3 months).
+
 ## Proposed Phase 1 file-level change list
 
 New modules keep the legacy code byte-identical. Every INDEX branch is a dispatch at a
@@ -809,7 +849,11 @@ caller.
    67000 / 12 = **$5,583.33/mo**. Store the annual figure as entered and derive the
    monthly one (avoids rounding drift). Gauge order: half-nut $2,150 → **freedom
    $5,583** → quit-safe $7,500 (quit-safe sits above freedom as a safety margin).
-   Still to confirm: before or after tax.
+   **After tax** (Travis, 2026-11-29). The gauge therefore needs a gross-up:
+   `gross_target = 67000 / (1 − effective_tax_rate)`, with the rate a
+   TRAVIS_EXTENSION setting (e.g. 25% → $89,333/yr = $7,444/mo). Call extrinsic is
+   mostly short-term (ordinary) and qualified dividends are taxed lower, so a split
+   rate (`juice_tax_rate`, `dividend_tax_rate`) is more accurate. Q22.
 2. **Starter fund:** IWM or SPYM? Given R7, SPYM has no weeklies, so its starter
    block earns almost no juice. How many `starter_blocks` (default 1)?
 3. **Contributions:** are they scheduled (amount and cadence)? Should the ETA assume
@@ -1058,6 +1102,10 @@ untouched for legacy.
 19. **Roll-up debits:** paid only from `rollup_reserve` (recommended), or may
     contributions or realized juice also fund them?
 20. ~~Strength signal~~ — **answered:** RED/YELLOW/GREEN regime sets ITM vs OTM.
+22. **Tax rate(s):** effective rate for call income and for qualified dividends
+    (or one blended rate) used to gross up the $67k after-tax target.
+23. **Routine rolls:** every roll needs a tap (default), or may plain credit rolls
+    inside the rules run on the existing per-trigger grants?
 21. **Depth values:** accept the proposed OTM +0.5×ATR / ATM−0.5×ATR / ITM −1.0×ATR
     defaults, or give your own?
 
