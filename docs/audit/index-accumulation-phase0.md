@@ -961,6 +961,33 @@ New `index_income.py`, a pure function of `derived_executions`:
 - **Shares can't be converted between symbols without selling.** A clone block
   stays a clone block forever.
 
+#### Cadence input
+
+> "I may be able to do monthlies or bi-weeklies if I can get a little better premium."
+
+**Proposal:** call cadence per symbol: `WEEKLY | BIWEEKLY | MONTHLY`, advisory, and
+chosen by **net juice per week after estimated spread cost**:
+
+```
+net_juice_wk = (extrinsic − est_round_trip_spread_cost) × 7 / DTE
+```
+
+- **This reuses existing normalization.** `roll_advisor.juice_per_week`
+  (`roll_advisor.py:91`) is already `(extrinsic/spot) × (7/dte)`, so cadences compare
+  on the same 7-calendar-day base as §10.
+- **It adds a spread-cost term.** Thin clone chains are where longer cadences can win.
+
+**Code that assumes weekly today,** to be parameterized in INDEX mode only:
+- the `no_weeklies` veto (`scan_verdict.py:161`)
+- `ROLL_SCHEDULED_WEEKLY` / `+7` roll DTE (`recommendation_engine.py:574`, `:716-729`)
+- the juice-capacity 7-day model option (`account_gate.py:93`, `config.py:1216`)
+- `WEEKLY_MIN_COMPARISON_DTE` (`config.py:1103`)
+
+The legacy weekly path stays byte-identical.
+
+**Freedom math.** `conservative_monthly_passive` uses per-week juice at the symbol's
+chosen cadence × 365/7/12.
+
 #### Questions added
 
 17. **Returns denominator:** cost basis (yield on cost: rises as you hold) or market
