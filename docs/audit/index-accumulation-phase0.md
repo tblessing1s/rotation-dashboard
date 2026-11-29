@@ -988,6 +988,24 @@ The legacy weekly path stays byte-identical.
 **Freedom math.** `conservative_monthly_passive` uses per-week juice at the symbol's
 chosen cadence × 365/7/12.
 
+#### Rally plan input
+
+Travis asked what the plan should be when shares jump. The answer refines Step 5's
+rally rule:
+
+1. **Prevention.**
+   - Optional partial coverage: leave some blocks without calls, or write them further
+     OTM. This is the existing TRAVIS_EXTENSION regime → coverage % mapping.
+   - Avoid strikes so deep ITM that extrinsic is near zero.
+2. **Default response:** roll out in time (same or slightly higher strike) for a net
+   credit.
+3. **Ladder up:** raise the strike a step at a time, only as credits allow. Don't chase
+   the full move in one roll.
+4. **Debits:** pay them only from `rollup_reserve`. Proposed: **never from
+   contributions**, which stay dedicated to new blocks.
+5. **Escalate** to Travis when no credit or in-reserve roll exists. The
+   ex-dividend-eve assignment risk is covered by the ex-div guard.
+
 #### Questions added
 
 17. **Returns denominator:** cost basis (yield on cost: rises as you hold) or market
