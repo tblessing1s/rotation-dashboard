@@ -805,7 +805,11 @@ caller.
 
 ## Questions for Travis
 
-1. **Freedom target:** what is `freedom_target_monthly` in $/mo? Is it net of tax?
+1. ~~Freedom target~~ — **answered:** $67,000/yr → `freedom_target_monthly` =
+   67000 / 12 = **$5,583.33/mo**. Store the annual figure as entered and derive the
+   monthly one (avoids rounding drift). Gauge order: half-nut $2,150 → **freedom
+   $5,583** → quit-safe $7,500 (quit-safe sits above freedom as a safety margin).
+   Still to confirm: before or after tax.
 2. **Starter fund:** IWM or SPYM? Given R7, SPYM has no weeklies, so its starter
    block earns almost no juice. How many `starter_blocks` (default 1)?
 3. **Contributions:** are they scheduled (amount and cadence)? Should the ETA assume
