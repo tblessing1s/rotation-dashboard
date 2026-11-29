@@ -1104,8 +1104,30 @@ untouched for legacy.
 20. ~~Strength signal~~ — **answered:** RED/YELLOW/GREEN regime sets ITM vs OTM.
 22. **Tax rate(s):** effective rate for call income and for qualified dividends
     (or one blended rate) used to gross up the $67k after-tax target.
-23. **Routine rolls:** every roll needs a tap (default), or may plain credit rolls
-    inside the rules run on the existing per-trigger grants?
+23. ~~Routine rolls~~ — **answered:** "I want this to manage the calls for me."
+    This **amends the prompt's DO-NOT "Do NOT auto-execute any trade, roll, or
+    purchase"** for **short calls only**. Proposed boundary, pending Travis's
+    confirmation:
+
+    - **Automatic (via the existing autopilot path):**
+      - Credit rolls inside the rules: regime depth table, strike floor, cadence
+        pick, ex-div guard.
+      - Writing the first call on a newly completed block.
+      - Path: `recommendation_runner.py:757-839`, autopilot switch, per-trigger grants.
+    - **Card to Travis (never automatic):**
+      - any debit roll;
+      - a strike floor bind;
+      - rally case (c);
+      - a spread too wide on a thin chain (`spread_monitor.py`);
+      - anything the reconciliation freeze halts (`recommendation_runner.py:595-609`).
+    - **Never automatic:** share buys (accumulation stays Travis's call) and any
+      exit or share sale. The breaker auto-exit is structurally off in INDEX mode.
+    - **Rollout:**
+      - dry-run first (log the would-be order, place nothing) for a calibration
+        window;
+      - then live behind `CFM_LIVE_TRADING` and the autopilot master switch, which
+        remains as the off switch;
+      - a push notification after every automatic action.
 21. **Depth values:** accept the proposed OTM +0.5×ATR / ATM−0.5×ATR / ITM −1.0×ATR
     defaults, or give your own?
 
