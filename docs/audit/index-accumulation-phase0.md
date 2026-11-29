@@ -856,7 +856,12 @@ caller.
    rate (`juice_tax_rate`, `dividend_tax_rate`) is more accurate. Q22.
 2. **Starter fund:** IWM or SPYM? Given R7, SPYM has no weeklies, so its starter
    block earns almost no juice. How many `starter_blocks` (default 1)?
-3. **Contributions:** are they scheduled (amount and cadence)? Should the ETA assume
+3. *(Partly answered: paydays on the **15th and the 30th**, so model the 15th and the
+   last day of the month (Feb has no 30th), shifted to the prior business day.
+   Amount per paycheck still needed. Scheduled contributions feed a separately
+   labelled "planned" ETA line; the conservative ETA uses booked `contribution`
+   events only.)*
+   **Contributions:** are they scheduled (amount and cadence)? Should the ETA assume
    them, or only the trailing 8-week average? Should Schwab transfer rows be proposed
    as `contribution` events for one-click booking?
 4. **Autopilot under INDEX mode:** force the circuit-breaker auto-exit off
@@ -1102,7 +1107,13 @@ untouched for legacy.
 19. **Roll-up debits:** paid only from `rollup_reserve` (recommended), or may
     contributions or realized juice also fund them?
 20. ~~Strength signal~~ — **answered:** RED/YELLOW/GREEN regime sets ITM vs OTM.
-22. **Tax rate(s):** effective rate for call income and for qualified dividends
+22. *(Travis unsure. Proposal: a labelled placeholder blended rate (25%), editable;
+    calibrate from last year's return (total tax ÷ total income) or a tax pro.
+    Key unknown: **account type**. In a Roth/traditional IRA the gross-up differs or
+    vanishes. Tax nuance for the pro: deep-ITM covered calls can be "unqualified
+    covered calls" that suspend the shares' holding period, which can turn qualified
+    dividends non-qualified. RED → ITM depth makes this relevant.)*
+    **Tax rate(s):** effective rate for call income and for qualified dividends
     (or one blended rate) used to gross up the $67k after-tax target.
 23. ~~Routine rolls~~ — **answered:** "I want this to manage the calls for me."
     This **amends the prompt's DO-NOT "Do NOT auto-execute any trade, roll, or
