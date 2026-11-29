@@ -685,6 +685,39 @@ order path and trust tracking, and adds a card layer on top. No new execution pa
 - **Stages,** as game levels: Starter (first block) → Core (2 SPY blocks) → Rotation
   → Out of the Rat Race (conservative passive ≥ grossed-up target for 3 months).
 
+### Fund deck: "title deed" cards (Travis, 2026-11-29)
+
+> "I would like to have all choices for a card available similar to a monopoly card,
+> then I can get average stats to figure out which fund I want."
+
+**Every fund gets a deed card.** **Every decision card lists all eligible funds** (not
+just target + runner-up), with the recommendation highlighted. Travis may pick any.
+
+**Color sets** (same index): S&P 500 {SPY, SPYM} · Nasdaq-100 {QQQ, QQQM} ·
+Russell 2000 {IWM, VTWO}.
+
+**Deed fields.** All are derived, read-only, and labelled "estimated" below 20
+observations.
+
+| Field | Contents | Source |
+|---|---|---|
+| Price | block cost now; 30-day average; deal % | daily bars |
+| Rent (income per block) | call premium per week and per month at each cadence (weekly / bi-weekly / monthly); dividend per month (TTM); total per month; yield on block cost | `juice_capacity` per symbol (bar-replay backfill gives ~252 obs at once, `juice_capacity.py:434-479`); `dividends.py` + the new TTM fetch |
+| Averages | 4 / 13 / 52-week | same series |
+| Liquidity grade | weeklies y/n; typical spread; open interest | `weeklies.py`, `spread_monitor.py`, chain fetch |
+| Risk | 1-year max drawdown; volatility | `indicators.py` |
+| Your holdings | blocks owned; shares to next | ledger |
+| Time to buy one block | at the trailing payday contribution rate | ledger |
+| Blocks to freedom | if all-in on this fund (grossed-up target) | §Step 3 math |
+
+**Sequencing proposal: Step 0.5, the fund deck.** It is a pure read-only analysis page
+(no mode flag, no execution, no strategy change), so it can ship first and inform the
+starter-fund choice (Q2). Prerequisites:
+- add SPYM / QQQM / VTWO to the universe (`sector_data.add_ticker`) and run the
+  capacity backfill;
+- fix the `capacity_pct` key bug (`metrics/scorecard.py:696`) or read
+  `capacity_wk_pct` directly.
+
 ## Proposed Phase 1 file-level change list
 
 New modules keep the legacy code byte-identical. Every INDEX branch is a dispatch at a
