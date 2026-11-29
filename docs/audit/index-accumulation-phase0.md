@@ -939,6 +939,28 @@ New `index_income.py`, a pure function of `derived_executions`:
 - **Milestones** (half-nut and quit-safe) will count dividends in INDEX mode. Q13
   still decides realized vs projected.
 
+#### Universe input
+
+> "I want to focus on SPY, QQQ, IWM, but I also want cheaper ETFs that represent the
+> same thing but also have liquid options."
+
+**Proposed universe:** the three core funds, plus a cheaper clone of each.
+
+| Core | Cheaper clone | Same index? | Approx. price vs core | Option liquidity |
+|---|---|---|---|---|
+| SPY | SPYM | S&P 500 | ~1/8 | thin, mostly monthly |
+| QQQ | QQQM | Nasdaq-100 | ~2/5 | thin |
+| IWM | VTWO | Russell 2000 | ~2/5 | very thin |
+
+- **Liquidity must be confirmed live.** It is unverified from this container. The
+  live app's `weeklies.has_weeklies` and the chain fetch settle it.
+- **Adding a clone** goes through `sector_data.add_ticker` (`sector_data.py:192`,
+  `blueprints/universe_bp.py:42`). It needs no code change.
+- **Each clone is its own symbol under the coverage invariant.** QQQM shares never
+  cover QQQ calls, and likewise VTWO vs IWM and SPYM vs SPY.
+- **Shares can't be converted between symbols without selling.** A clone block
+  stays a clone block forever.
+
 #### Questions added
 
 17. **Returns denominator:** cost basis (yield on cost: rises as you hold) or market
