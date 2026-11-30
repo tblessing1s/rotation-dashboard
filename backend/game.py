@@ -118,6 +118,68 @@ def decision_cards(*, metrics: dict, advice: dict, swaps: dict, achievements: di
     return cards
 
 
+MAX_BOARD_SPACES = 150
+
+
+def board(state: dict, *, funds: dict[str, dict], next_block: dict | None, blocks_needed: int | None,
+          gross_target: float | None, colors: dict[str, str]) -> dict:
+    """The board path from the Rat Race to Freedom: one space per block needed.
+
+    Owned spaces are the blocks held now, in the order they were completed, colored
+    by their fund's deck group. The space after them carries the player token and
+    the in-progress block's share count. Future spaces assume the next-block target
+    fund. Milestone flags sit on the space whose block lifts conservative passive
+    income past half-nut, quit-safe and the freedom number. PURE given inputs."""
+    import index_achievements
+    held_blocks = {t: int(f.get("blocks_owned") or 0) for t, f in funds.items()}
+    events = index_achievements.block_events(state, list(funds))
+    used: dict[str, int] = {}
+    owned = []
+    for e in events:
+        t = e["ticker"]
+        if used.get(t, 0) < held_blocks.get(t, 0):
+            used[t] = used.get(t, 0) + 1
+            owned.append({"kind": "owned", "ticker": t, "date": e["date"]})
+    # Blocks held but not seen as a completion event (e.g. adopted history).
+    for t, n in held_blocks.items():
+        for _ in range(n - used.get(t, 0)):
+            owned.append({"kind": "owned", "ticker": t, "date": None})
+
+    target = (next_block or {}).get("target")
+    t_rate = (funds.get(target) or {}).get("monthly_per_block") if target else None
+    total = max(blocks_needed or 0, len(owned) + 1)
+    total = min(total, MAX_BOARD_SPACES)
+    spaces, passive = [], 0.0
+    lines = [("Half-nut", config.MILESTONE_HALF_NUT), ("Quit-safe", config.MILESTONE_QUIT_SAFE)]
+    if gross_target:
+        lines.append(("Freedom", gross_target))
+    hit = set()
+    have = 100 - int((next_block or {}).get("shares_to_go") or 100) if next_block else 0
+    for i in range(total):
+        if i < len(owned):
+            sp = dict(owned[i])
+            rate = (funds.get(sp["ticker"]) or {}).get("monthly_per_block")
+        else:
+            current = i == len(owned)
+            sp = {"kind": "current" if current else "future", "ticker": target,
+                  "progress": have if current else 0}
+            rate = t_rate
+        passive += rate or 0.0
+        sp["index"] = i + 1
+        sp["color"] = colors.get(sp.get("ticker") or "", "slate")
+        sp["passive_after"] = round(passive, 2) if rate else None
+        flags = []
+        for name, line in lines:
+            if name not in hit and rate and passive >= line:
+                hit.add(name)
+                flags.append({"name": name, "monthly": round(line, 2)})
+        sp["milestones"] = flags
+        spaces.append(sp)
+    return {"spaces": spaces, "owned": len(owned), "total": total,
+            "truncated": bool(blocks_needed and blocks_needed > MAX_BOARD_SPACES),
+            "estimated_future": t_rate is not None, "target": target}
+
+
 def recent_light_change(today: date) -> dict | None:
     try:
         import regime_history
@@ -209,6 +271,11 @@ def view(state: dict | None = None, today: date | None = None) -> dict:
         },
         "income": index_income.statement(state, tickers, today),
         "block_cards": block_cards(state, funds, legs_by_t),
+        "board": board(state, funds=funds, next_block=metrics.get("next_block"),
+                       blocks_needed=(owned + to_free) if to_free is not None else None,
+                       gross_target=fr.get("gross_monthly_target"),
+                       colors={f["ticker"]: g["color"] for g in fund_deck.fund_sets(state)
+                               for f in g["funds"]}),
         "next_block": metrics.get("next_block"),
         "deals": (metrics.get("allocation") or {}).get("deals", []),
         "cards": decision_cards(metrics=metrics, advice=advice, swaps=deck.get("swaps") or {},

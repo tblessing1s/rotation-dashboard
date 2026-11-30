@@ -124,6 +124,115 @@ export function Badges({ badges }) {
   );
 }
 
+// --- Board path: the Rat Race -> Freedom track --------------------------------------
+const SPACE_TONE = {
+  blue: "bg-sky-500 text-slate-950 border-sky-300",
+  purple: "bg-violet-500 text-white border-violet-300",
+  green: "bg-emerald-500 text-slate-950 border-emerald-300",
+  amber: "bg-amber-500 text-slate-950 border-amber-300",
+  cyan: "bg-cyan-500 text-slate-950 border-cyan-300",
+  rose: "bg-rose-500 text-white border-rose-300",
+  slate: "bg-slate-500 text-white border-slate-300",
+};
+
+function useBoardCols() {
+  const query = "(min-width: 640px)";
+  const get = () => (typeof window !== "undefined" && window.matchMedia?.(query).matches ? 10 : 5);
+  const [cols, setCols] = React.useState(get);
+  React.useEffect(() => {
+    const mq = window.matchMedia?.(query);
+    if (!mq) return undefined;
+    const on = () => setCols(get());
+    mq.addEventListener?.("change", on);
+    return () => mq.removeEventListener?.("change", on);
+  }, []);
+  return cols;
+}
+
+function Space({ s, level }) {
+  const flag = s.milestones?.length ? s.milestones[s.milestones.length - 1] : null;
+  const title = [
+    `Block ${s.index}${s.ticker ? ` · ${s.ticker}` : ""}`,
+    s.kind === "owned" ? `completed ${s.date || ""}` : s.kind === "current" ? `${s.progress}/100 shares` : "ahead",
+    s.passive_after != null ? `~$${Math.round(s.passive_after).toLocaleString()}/mo after it` : "",
+    ...(s.milestones || []).map((m) => `${m.name} reached here`),
+  ].filter(Boolean).join(" — ");
+  let cls;
+  if (s.kind === "owned") cls = SPACE_TONE[s.color] || SPACE_TONE.slate;
+  else if (s.kind === "current") cls = "bg-slate-900 text-slate-100 border-amber-400";
+  else cls = "bg-slate-950 text-slate-600 border-slate-800 border-dashed";
+  return (
+    <div title={title}
+         className={`relative flex aspect-square min-w-0 flex-col items-center justify-center rounded-lg border-2 text-center ${cls}`}>
+      {s.kind === "current" && (
+        <div className="absolute inset-x-0 bottom-0 rounded-b-md bg-amber-400/30"
+             style={{ height: `${s.progress || 0}%` }} />
+      )}
+      {s.kind === "current" ? (
+        <span className="relative z-10 flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-br from-amber-300 to-amber-600 text-xs font-black text-slate-950 shadow-lg shadow-amber-900/60 ring-2 ring-amber-200 motion-safe:animate-bounce">
+          {level}
+        </span>
+      ) : (
+        <span className={`text-[10px] font-bold leading-none ${s.kind === "owned" ? "" : "opacity-80"}`}>
+          {s.kind === "owned" ? (s.ticker || "").slice(0, 4) : s.index}
+        </span>
+      )}
+      {flag && (
+        <span className="absolute -right-1 -top-2 z-10 text-base drop-shadow" aria-label={`${flag.name} milestone`}>
+          {flag.name === "Freedom" ? "🏁" : "🚩"}
+        </span>
+      )}
+    </div>
+  );
+}
+
+export function BoardPath({ board, level }) {
+  const cols = useBoardCols();
+  if (!board || !board.spaces?.length) return null;
+  const rows = [];
+  for (let i = 0; i < board.spaces.length; i += cols) rows.push(board.spaces.slice(i, i + cols));
+  const flags = board.spaces.flatMap((s) => (s.milestones || []).map((m) => ({ ...m, index: s.index })));
+  return (
+    <div className="mx-auto max-w-3xl">
+      <div className="mb-2 flex items-center gap-2 text-sm">
+        <span className="rounded-full bg-slate-800 px-2 py-1 font-semibold text-slate-300">🐀 Rat Race</span>
+        <span className="text-xs text-slate-500">
+          {board.owned} of {board.total} spaces · you're on block {Math.min(board.owned + 1, board.total)}
+        </span>
+      </div>
+      <div className="space-y-1.5">
+        {rows.map((row, r) => {
+          const reversed = r % 2 === 1;
+          const cells = reversed ? [...row].reverse() : row;
+          const pad = cols - row.length;
+          return (
+            <div key={r} className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
+              {reversed && Array.from({ length: pad }, (_, k) => <div key={`p${k}`} />)}
+              {cells.map((s) => <Space key={s.index} s={s} level={level} />)}
+            </div>
+          );
+        })}
+      </div>
+      <div className={`mt-2 flex ${rows.length % 2 === 0 ? "justify-start" : "justify-end"}`}>
+        <span className="rounded-full bg-gradient-to-r from-emerald-500 to-cyan-500 px-3 py-1 text-sm font-bold text-slate-950">
+          🏝 Freedom
+        </span>
+      </div>
+      {flags.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-400">
+          {flags.map((f) => (
+            <span key={f.name}>{f.name === "Freedom" ? "🏁" : "🚩"} {f.name} (${Math.round(f.monthly).toLocaleString()}/mo) at block {f.index}</span>
+          ))}
+        </div>
+      )}
+      <div className="mt-1 text-[11px] text-slate-500">
+        Each space is one 100-share block. Spaces ahead assume {board.target || "your next-block fund"} at today's
+        conservative income per block{board.truncated ? ` (showing the first ${board.total})` : ""}.
+      </div>
+    </div>
+  );
+}
+
 // --- Celebration ------------------------------------------------------------------
 const COLORS = ["#fbbf24", "#34d399", "#38bdf8", "#f472b6", "#a78bfa", "#fb923c"];
 

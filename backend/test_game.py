@@ -193,3 +193,48 @@ def test_game_modules_are_never_imported_by_the_decision_path():
             src = f.read()
         for name in ("import game", "index_achievements", "index_income"):
             assert name not in src, (mod, name)
+
+
+# --- the board path ---------------------------------------------------------------------
+def _board_case():
+    st = _st([_buy("SPYM", 100, date(2026, 3, 2), 70), _buy("IWM", 100, date(2026, 6, 1), 215),
+              _buy("SPYM", 100, date(2026, 9, 1), 74), _buy("IWM", 40, date(2026, 11, 2), 220)])
+    funds = {"SPYM": {"blocks_owned": 2, "monthly_per_block": 130.0},
+             "IWM": {"blocks_owned": 1, "monthly_per_block": 470.0}}
+    nb = {"target": "IWM", "shares_to_go": 60}
+    return st, funds, nb
+
+
+def test_board_owned_spaces_in_completion_order_then_token_then_future():
+    st, funds, nb = _board_case()
+    b = game.board(st, funds=funds, next_block=nb, blocks_needed=20, gross_target=7444.44,
+                   colors={"SPYM": "blue", "IWM": "green"})
+    sp = b["spaces"]
+    assert b["total"] == 20 and b["owned"] == 3 and len(sp) == 20
+    assert [(s["kind"], s["ticker"]) for s in sp[:4]] == [
+        ("owned", "SPYM"), ("owned", "IWM"), ("owned", "SPYM"), ("current", "IWM")]
+    assert sp[3]["progress"] == 40 and sp[0]["color"] == "blue" and sp[1]["color"] == "green"
+    assert all(s["kind"] == "future" for s in sp[4:])
+
+
+def test_board_milestones_land_where_passive_crosses_each_line():
+    st, funds, nb = _board_case()
+    b = game.board(st, funds=funds, next_block=nb, blocks_needed=20, gross_target=7444.44, colors={})
+    where = {m["name"]: s["index"] for s in b["spaces"] for m in s["milestones"]}
+    # 130 + 470 + 130 = 730 after 3 owned; each future IWM block adds 470.
+    assert where["Half-nut"] == 3 + 4          # 730 + 4*470 = 2,610 >= 2,150 (3 blocks: 2,140)
+    assert where["Freedom"] == 3 + 15          # 730 + 15*470 = 7,780 >= 7,444
+    assert where["Quit-safe"] == 3 + 15        # same space clears 7,500 too
+    assert sum(len(s["milestones"]) for s in b["spaces"]) == 3
+
+
+def test_board_without_income_data_still_shows_owned_and_the_token():
+    st, funds, nb = _board_case()
+    b = game.board(st, funds=funds, next_block=nb, blocks_needed=None, gross_target=None, colors={})
+    assert b["total"] == 4 and b["spaces"][-1]["kind"] == "current"
+
+
+def test_board_is_capped():
+    st, funds, nb = _board_case()
+    b = game.board(st, funds=funds, next_block=nb, blocks_needed=500, gross_target=7444.44, colors={})
+    assert b["total"] == game.MAX_BOARD_SPACES and b["truncated"] is True

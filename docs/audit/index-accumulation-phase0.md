@@ -1629,3 +1629,15 @@ authority) plus `GameBits.jsx` on the Freedom tab.
     browser-only (a per-viewer convenience). The first visit sets a baseline
     without confetti.
   - Respects reduced-motion.
+- **Board path** (`game.board`, `BoardPath` in `GameBits.jsx`): a winding track from
+  the Rat Race to Freedom with one space per block needed (owned + blocks to
+  freedom, capped at 150).
+  - Owned spaces are the blocks held now, in completion order, in their fund
+    group's color.
+  - The player token (your level) sits on the block in progress, which fills with
+    its shares.
+  - Future spaces assume the next-block fund at today's conservative per-block
+    income.
+  - 🚩 / 🏁 flags mark where half-nut, quit-safe and the freedom number are
+    crossed.
+  - Rows snake back and forth: 5 per row on phones, 10 on desktop.
