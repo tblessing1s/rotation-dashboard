@@ -2063,6 +2063,18 @@ FUND_DECK_DEFAULT_TAX_RATE_PCT = 25.0           # PROPOSED_DEFAULT — an estima
 FUND_DECK_DEFAULT_PAYCHECKS_PER_MONTH = 2       # TRAVIS_EXTENSION — paid the 15th + 30th
 
 
+# ---- Swap opportunities (Fund Deck, READ-ONLY; Travis 2026-11-30) ----------
+# A swap = Travis MANUALLY selling shares of one deck fund to buy a full lot of
+# another. The deck only ever SHOWS one; nothing sells without his tap. Shown only
+# when every rule in swap_opportunities.py holds (long-term or loss shares, a full
+# target lot, better cash flow inside the breakeven, no wash-sale conflict).
+SWAP_LONG_TERM_DAYS = 366            # HARD (tax law: held MORE than one year)
+SWAP_WASH_SALE_DAYS = 30             # HARD (tax law: 30 days before/after a loss sale)
+SWAP_TRADING_COST_PCT = 0.05         # PROPOSED_DEFAULT — est. spread/fees per side, % of value
+FUND_DECK_DEFAULT_SWAP_BREAKEVEN_MONTHS = 12   # TRAVIS_EXTENSION (editable on the deck)
+FUND_DECK_DEFAULT_LT_TAX_RATE_PCT = 15.0       # PROPOSED_DEFAULT — an estimate
+
+
 # ---- Consistency guards ----------------------------------------------------
 # EOD_MAX_AGE_HOURS is written as a literal up in the tiered-scheduler section
 # (DATA_STALE_HOURS isn't assigned yet at that point); assert they stay in sync so

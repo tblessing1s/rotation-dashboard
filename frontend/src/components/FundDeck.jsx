@@ -231,6 +231,96 @@ function CompareTable({ sets, depth, cadence }) {
   );
 }
 
+function SwapLine({ swaps }) {
+  const [open, setOpen] = React.useState(null);
+  const ops = (swaps && swaps.opportunities) || [];
+  const notes = Object.entries((swaps && swaps.notes) || {});
+  if (swaps && swaps.error) {
+    return <div className="text-xs text-slate-500">Swap check unavailable: {swaps.error}</div>;
+  }
+  return (
+    <div className="space-y-2 text-sm">
+      {!ops.length && (
+        <div className="text-xs text-slate-400">
+          No swaps right now. One shows up when shares you've held over a year (or that are at a loss) could buy a
+          full lot of a fund that pays more, and would pay back within your limit.
+        </div>
+      )}
+      {ops.map((o, i) => {
+        const key = `${o.source}-${o.target}`;
+        const kinds = new Set(o.sell_lots.map((l) => l.kind));
+        const why = kinds.has("loss") && kinds.has("long_term") ? "held over a year / at a loss"
+          : kinds.has("loss") ? "at a loss" : "held over a year";
+        return (
+          <div key={key} className="rounded border border-emerald-800/60 bg-emerald-950/30 px-3 py-2">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <span>
+                <span className="font-semibold text-slate-100">{o.source} → {o.target}</span>
+                <span className="ml-2 text-emerald-300">+{cash(o.income_change_month)}/mo</span>
+                <span className="ml-2 text-slate-400">
+                  one-time ~{cash(o.one_time_cost)} · pays back in{" "}
+                  {o.breakeven_months === 0 ? "no time" : `${fmt(o.breakeven_months, 1)} mo`}
+                </span>
+              </span>
+              <button type="button" onClick={() => setOpen(open === key ? null : key)}
+                      className="text-xs text-slate-300 underline hover:text-white">
+                {open === key ? "Hide details" : "Details"}
+              </button>
+            </div>
+            <div className="text-xs text-slate-400">
+              Sell {o.sell_qty} {o.source} ({why}){o.calls_to_close ? `, closing ${o.calls_to_close} call${o.calls_to_close === 1 ? "" : "s"}` : ""}
+              {" "}→ buy {o.buy_qty} {o.target} to complete a block.
+            </div>
+            {open === key && (
+              <div className="mt-2 space-y-1 text-xs text-slate-300">
+                <div>Shares to pick at Schwab (specific-lot ID):</div>
+                <ul className="ml-4 list-disc">
+                  {o.sell_lots.map((l, j) => (
+                    <li key={j}>
+                      {l.qty} bought {l.date} at ${fmt(l.price, 2)} —{" "}
+                      {l.kind === "loss" ? `loss of ${cash(-l.gain)}` : `long-term gain of ${cash(l.gain)}`}
+                    </li>
+                  ))}
+                </ul>
+                <div>
+                  Income: lose {cash(o.income_lost_month)}/mo from {o.source} ({o.cadence[o.source]} calls + dividends),
+                  gain {cash(o.income_gained_month)}/mo from {o.target} ({o.cadence[o.target]} calls + dividends).
+                </div>
+                <div>
+                  One-time: tax ~{cash(o.tax_estimate)} + trading ~{cash(o.trading_cost)}
+                  {o.loss_realized > 0 ? ` · books a ${cash(o.loss_realized)} loss (may lower other taxes)` : ""}
+                  {" "}· about {cash(o.leftover_cash)} left over toward the next block.
+                </div>
+                {o.used_loss_shares && (
+                  <div className="text-amber-300">
+                    Wash-sale: don't buy {o.source} (or reinvest its dividends) for 30 days after selling.
+                  </div>
+                )}
+                {o.wash_note && <div className="text-amber-300">Loss shares skipped: {o.wash_note}.</div>}
+                {o.holding_period_flag && (
+                  <div className="text-amber-300">
+                    In-the-money calls were sold on these shares — confirm with a tax pro that they still count as
+                    held over a year.
+                  </div>
+                )}
+                {!o.dividends_known && <div className="text-slate-500">A dividend figure is still loading.</div>}
+                <div className="text-slate-500">
+                  Information only — selling is always your call, done by hand.
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })}
+      {notes.length > 0 && (
+        <div className="space-y-0.5 text-xs text-slate-500">
+          {notes.map(([t, why]) => <div key={t}><span className="text-slate-300">{t}:</span> {why}</div>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function SettingsPanel({ settings, onSaved }) {
   const [vals, setVals] = React.useState(() =>
     Object.fromEntries(settings.map((s) => [s.key, s.value ?? ""])));
@@ -466,6 +556,10 @@ export default function FundDeck() {
             <button type="button" className="underline" onClick={reload}>refresh</button> in a minute.
           </div>
         )}
+      </Card>
+
+      <Card title={`Swap opportunities · ${DEPTH_LABEL[data.default_depth] || ""}`}>
+        <SwapLine swaps={data.swaps} />
       </Card>
 
       <Card title={`Compare · ${DEPTH_LABEL[d]} · ${CADENCE_LABEL[cadence]}`}>

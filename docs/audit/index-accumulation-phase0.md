@@ -1346,6 +1346,10 @@ This replaces Step 6's fixed starter → 2×SPY → rotation sequence (Q26).
       - Never part of autopilot or any grant.
       - Alerted once per opportunity (dedupe on source lots + target), not daily.
       - No other sell recommendation exists in INDEX mode.
+    - **Built (2026-11-30): the Fund Deck's swap line** (`swap_opportunities.py`,
+      read-only, tested). It adds per-purchase tax lots replayed from the log
+      (FIFO for past sales) and settings for the LT rate and the payback limit.
+      The card + push alert ship with the Phase 1 game layer (Step 7/8).
     - **Wash-sale partners (Travis asked).** Only *loss* sales need them; gains are
       never wash sales. Each color set can carry a **partner fund on a different
       index** as the loss-swap destination. Candidates to load onto the deck (option

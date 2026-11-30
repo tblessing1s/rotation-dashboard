@@ -70,6 +70,14 @@ SETTINGS = {
         "Used to gross the after-tax target up to the pre-tax income the blocks must "
         "pay. 0 for a Roth IRA.",
         lambda: float(config.FUND_DECK_DEFAULT_TAX_RATE_PCT)),
+    "lt_tax_rate_pct": (
+        "Long-term capital-gains rate (estimate)", "pct", 0.0, 40.0,
+        "Tax on gains from shares held more than a year — used to price a swap.",
+        lambda: float(config.FUND_DECK_DEFAULT_LT_TAX_RATE_PCT)),
+    "swap_breakeven_months": (
+        "Swap must pay back within (months)", "int", 1, 60,
+        "A swap is only shown when the extra income repays its one-time cost this fast.",
+        lambda: int(config.FUND_DECK_DEFAULT_SWAP_BREAKEVEN_MONTHS)),
 }
 
 
@@ -497,7 +505,15 @@ def deck(state: dict | None = None, *, warm: bool = True) -> dict:
     if warm and cold:
         _warm(cold)
     regime = current_regime()
+    depth = regime if regime in DEPTHS else "yellow"
+    try:
+        import swap_opportunities
+        swaps = swap_opportunities.find(
+            state, groups, {d["ticker"]: d for s in sets for d in s["deeds"]}, settings, depth)
+    except Exception as e:  # noqa: BLE001 — the swap line is optional; never break the deck
+        swaps = {"opportunities": [], "notes": {}, "error": str(e), "authority": "none"}
     return {
+        "swaps": swaps,
         "sets": sets,
         "fund_list": groups,
         "fund_list_is_default": groups == default_sets(),
@@ -508,7 +524,7 @@ def deck(state: dict | None = None, *, warm: bool = True) -> dict:
         "gross_monthly_target": (round(gross_monthly_target(settings), 2)
                                  if gross_monthly_target(settings) else None),
         "regime": regime,
-        "default_depth": regime if regime in DEPTHS else "yellow",
+        "default_depth": depth,
         "depths": {d: config.INDEX_STRIKE_DEPTH_ATR[d] for d in DEPTHS},
         "cadences": dict(config.FUND_DECK_CADENCE_DAYS),
         "windows": dict(config.FUND_DECK_WINDOWS),
