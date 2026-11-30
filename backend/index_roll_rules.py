@@ -434,7 +434,7 @@ def read_binds(limit: int = 100, path: str | None = None) -> list[dict]:
     return rows[-limit:]
 
 
-def live(state: dict | None = None) -> dict:
+def live(state: dict | None = None, deck: dict | None = None, metrics: dict | None = None) -> dict:
     """advise() wired to cached bars, quotes, the mirror's marks and the deck."""
     import data_handler
     import dividends
@@ -443,10 +443,10 @@ def live(state: dict | None = None) -> dict:
     import indicators
 
     state = state if state is not None else log.load_state()
-    deck = fund_deck.deck(state, warm=False)
+    deck = deck or fund_deck.deck(state, warm=False)
     light = deck.get("regime")
     deeds = {x["ticker"]: x for s in deck["sets"] for x in s["deeds"]}
-    metrics = index_metrics.live(state)
+    metrics = metrics or index_metrics.live(state, deck=deck)
     market = {}
     for t, deed in deeds.items():
         df = data_handler.get_daily(t)

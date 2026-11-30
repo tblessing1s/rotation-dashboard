@@ -91,3 +91,14 @@ def api_index_allocation_settings():
         return _err(e, 400)
     except Exception as e:  # noqa: BLE001
         return _err(e)
+
+
+@index_bp.route("/api/index/game", methods=["GET"])
+def api_index_game():
+    """Step 7 — the Cashflow game screen in one read (game.py). Advisory: its
+    cards only open existing flows; nothing here acts."""
+    try:
+        import game
+        return jsonify(game.view())
+    except Exception as e:  # noqa: BLE001
+        return _err(e)

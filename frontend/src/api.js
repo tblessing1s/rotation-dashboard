@@ -580,6 +580,8 @@ export const api = {
   indexMetrics: () => request("/api/index/metrics"),
   // Step 5 index roll rules — ADVISORY / shadow; places nothing.
   indexRollAdvice: () => request("/api/index/roll-advice"),
+  // Step 7 — the Cashflow game screen in one read.
+  indexGame: () => request("/api/index/game"),
   // Step 6 allocation settings (starter / core / scoring mode), per account.
   saveAllocationSettings: (values) =>
     request("/api/index/allocation/settings", { method: "POST", body: JSON.stringify({ values }) }),

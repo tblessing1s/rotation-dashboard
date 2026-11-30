@@ -1,0 +1,195 @@
+"""Index-accumulation Step 7: the game screen — achievements (replayed, never
+stored), the Rat Race rule, the income statement and the decision cards."""
+import os
+import tempfile
+from datetime import date, timedelta
+
+import pytest
+
+os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="cfm-test-"))
+os.environ.setdefault("CFM_ALERTS_SCHEDULER", "0")
+os.environ.setdefault("CFM_SKIP_STARTUP_CHECK", "1")
+
+import config  # noqa: E402
+import game  # noqa: E402
+import index_achievements as ach  # noqa: E402
+import index_income  # noqa: E402
+import logging_handler as log  # noqa: E402
+
+TODAY = date(2026, 11, 30)
+
+
+@pytest.fixture
+def isolated_state(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(config, "STATE_PATH", str(tmp_path / "state.json"))
+    monkeypatch.setattr(config, "_demo_mode", False)
+    return tmp_path
+
+
+def _buy(t, qty, d, px=100.0, eid=None):
+    e = {"action": "buy_shares", "ticker": t, "qty": qty, "price_per_share": px,
+         "execution_total": px * qty, "stock_price": px, "date": f"{d.isoformat()}T15:00:00Z"}
+    if eid:
+        e["id"] = eid
+    return e
+
+
+def _st(execs):
+    st = log.load_state()
+    st["executions"] = execs
+    log.recompute_derived(st)
+    return st
+
+
+# --- achievements: replayed, deterministic, revocable --------------------------------
+def test_block_achievements_and_replay_is_identical():
+    st = _st([_buy("SPYM", 100, date(2026, 3, 2), 70), _buy("SPYM", 100, date(2026, 6, 1), 72),
+              _buy("IWM", 100, date(2026, 9, 1), 215)])
+    kw = dict(tickers=["SPYM", "IWM"], per_block_monthly={"SPYM": 130.0, "IWM": 470.0},
+              gross_target=7444.44, today=TODAY)
+    a = ach.achievements(st, **kw)
+    ids = [x["id"] for x in a["achievements"]]
+    assert ids[:2] == ["first_block", "first_SPYM"]
+    assert "block_2" in ids and "block_3" in ids and "first_IWM" in ids
+    assert a["blocks_total"] == 3
+    assert ach.achievements(st, **kw) == a                       # replay twice -> identical
+    assert "achievements" not in st.get("metadata", {})           # never stored
+
+
+def test_compensating_correction_revokes_an_achievement():
+    execs = [_buy("SPYM", 100, date(2026, 3, 2), 70), _buy("SPYM", 100, date(2026, 6, 1), 72, eid="b2")]
+    kw = dict(tickers=["SPYM"], per_block_monthly={"SPYM": 130.0}, gross_target=7444.44, today=TODAY)
+    assert "block_2" in [x["id"] for x in ach.achievements(_st(execs), **kw)["achievements"]]
+    # The second fill was really 10 shares: an appended correction, nothing deleted.
+    corrected = execs + [{"action": "txn_correction", "corrects": "b2", "changes": {"qty": 10},
+                          "date": "2026-11-29T12:00:00Z"}]
+    ids = [x["id"] for x in ach.achievements(_st(corrected), **kw)["achievements"]]
+    assert "block_2" not in ids and "first_block" in ids
+
+
+def test_milestones_use_conservative_month_end_passive():
+    st = _st([_buy("IWM", 500, date(2026, 6, 1), 220)])                 # 5 blocks
+    a = ach.achievements(st, tickers=["IWM"], per_block_monthly={"IWM": 470.0},
+                         gross_target=7444.44, today=TODAY)
+    ids = [x["id"] for x in a["achievements"]]
+    assert "half_nut" in ids                                             # 5 x 470 = 2,350 >= 2,150
+    assert "quit_safe" not in ids
+
+
+# --- Out of the Rat Race --------------------------------------------------------------
+def _months(vals, current=None):
+    rows = [{"month": f"2026-{i + 1:02d}", "passive": v, "complete": True} for i, v in enumerate(vals)]
+    if current is not None:
+        rows.append({"month": "2026-12", "passive": current, "complete": False})
+    return rows
+
+
+def test_rat_race_needs_three_consecutive_completed_months():
+    t = 7444.44
+    assert ach.rat_race(_months([8000, 8000]), t)["unlocked"] is False           # 2 -> not yet
+    assert ach.rat_race(_months([8000, 8000, 8000]), t)["unlocked"] is True       # 3 -> unlocked
+    r = ach.rat_race(_months([8000, 8000, 7000, 8000, 8000]), t)                  # a dip resets
+    assert r["unlocked"] is False and r["run"] == 2
+    # The month in progress never counts.
+    assert ach.rat_race(_months([8000, 8000], current=9000), t)["unlocked"] is False
+
+
+def test_rat_race_unlock_appears_in_achievements():
+    st = _st([_buy("IWM", 1600, date(2026, 6, 1), 220)])                # 16 blocks x 470 = 7,520
+    a = ach.achievements(st, tickers=["IWM"], per_block_monthly={"IWM": 470.0},
+                         gross_target=7444.44, today=TODAY)
+    assert a["rat_race"]["unlocked"] is True
+    assert "rat_race" in [x["id"] for x in a["achievements"]]
+
+
+# --- streaks --------------------------------------------------------------------------
+def test_credit_roll_streak():
+    st = {"roll_ledger": {"rolls": [
+        {"date": "2026-11-27", "net": 40.0}, {"date": "2026-11-20", "net": 15.0},
+        {"date": "2026-11-13", "net": -10.0}]}, "executions": []}
+    assert ach.streaks(st, TODAY)["credit_roll_weeks"] == 2
+
+
+# --- income statement -----------------------------------------------------------------
+def test_income_statement_weekly_monthly_and_yields():
+    d = date(2026, 11, 24)
+    st = _st([_buy("IWM", 100, date(2026, 10, 1), 200),
+              {"action": "close_short", "ticker": "IWM", "contracts": 1, "net_juice_total": 150.0,
+               "stock_price": 220, "date": f"{d.isoformat()}T15:00:00Z"},
+              {"action": "dividend_income", "ticker": "IWM", "amount": 60.0, "shares": 100, "per_share": 0.6,
+               "pay_date": "2026-11-25", "ex_date": "2026-11-20", "date": "2026-11-25T15:00:00Z"},
+              {"action": "close_short", "ticker": "AAPL", "contracts": 1, "net_juice_total": 999.0,
+               "date": f"{d.isoformat()}T15:00:00Z"},
+              {"action": "contribution", "ticker": "", "amount": 1000.0, "id": "c1",
+               "date": "2026-11-26T12:00:00Z"}])
+    s = index_income.statement(st, ["IWM"], TODAY)
+    wk = next(r for r in s["weeks"] if r["period"] == "2026-W48")
+    assert (wk["calls"], wk["dividends"], wk["income"], wk["contributions"]) == (150.0, 60.0, 210.0, 1000.0)
+    assert wk["cost_basis"] == 20000.0 and wk["market_value"] == 22000.0
+    assert wk["yield_on_cost_pct"] == round(210 * 365 / 7 / 20000 * 100, 2)
+    mo = next(r for r in s["months"] if r["period"] == "2026-11")
+    assert mo["income"] == 210.0 and mo["yield_on_value_pct"] == round(210 * 12 / 22000 * 100, 2)
+
+
+# --- decision cards -------------------------------------------------------------------
+def _metrics(price=75.0, shares_to_go=60):
+    return {"next_block": {"target": "SPYM", "reason": "Finishing the SPYM block.", "stage": "rotation",
+                           "shares_to_go": shares_to_go},
+            "funds": {"SPYM": {"price": price}},
+            "allocation": {"deals": [{"ticker": "IWM", "pct_off": 12.0, "text": "IWM deal: block is 12% off"}]}}
+
+
+def test_cards_never_act_and_size_the_buy_to_cash_and_the_block():
+    leg = {"ticker": "QQQ", "strike": 600.0, "expiration": "2026-12-01", "due": True, "action": "roll",
+           "due_reasons": ["1 day(s) to expiry"], "flags": [], "ex_dividend": None,
+           "choice": {"strike": 605.0, "dte": 7, "net": -120.0}}
+    cards = game.decision_cards(metrics=_metrics(), advice={"legs": [leg]},
+                                swaps={"opportunities": []},
+                                achievements={"achievements": [{"id": "first_block", "title": "First block!",
+                                                                "date": "2026-11-28", "detail": "x"}]},
+                                spendable=3000.0, light_change=None, today=TODAY)
+    kinds = [c["kind"] for c in cards]
+    assert kinds == ["roll", "accumulate", "deal", "celebrate"]
+    buy = cards[1]
+    assert buy["title"] == "Buy 40 SPYM shares"                      # $3,000 / $75, under 60 to go
+    assert all(c["cta"] is None or c["cta"]["type"] in ("ticket", "roll", "tab") for c in cards)
+
+
+def test_no_accumulate_card_without_spendable_cash():
+    cards = game.decision_cards(metrics=_metrics(), advice={"legs": []}, swaps={},
+                                achievements={"achievements": []}, spendable=50.0,
+                                light_change=None, today=TODAY)
+    assert "accumulate" not in [c["kind"] for c in cards]
+
+
+def test_game_view_smoke(isolated_state, monkeypatch):
+    import app as app_module
+    import data_handler
+    import fund_deck
+    deed = {"ticker": "IWM", "price": 220.0, "weeklies": True, "dividend_per_block_month": 22.0,
+            "deal_pct": 3.0, "rent": {"yellow": {"weekly": {"calls_per_block_week": 100.0}}}}
+    monkeypatch.setattr(fund_deck, "deck", lambda state=None, warm=True: {
+        "sets": [{"deeds": [deed]}], "default_depth": "yellow", "regime": "yellow", "swaps": {}})
+    monkeypatch.setattr(data_handler, "latest_quote", lambda t: {"price": 220.0})
+    monkeypatch.setattr(data_handler, "get_daily", lambda t, force=False: None)
+    st = log.load_state()
+    st["executions"] = [_buy("IWM", 250, TODAY - timedelta(days=40), 210)]
+    log.recompute_derived(st)
+    log.save_state(st)
+    r = app_module.app.test_client().get("/api/index/game")
+    assert r.status_code == 200, r.get_json()
+    g = r.get_json()
+    assert g["freedom"]["blocks_owned"] == 2
+    assert len(g["block_cards"]) == 2 and g["block_cards"][0]["call"] is None
+    assert g["income"]["weeks"] and g["achievements"]["achievements"][0]["id"] == "first_block"
+
+
+def test_game_modules_are_never_imported_by_the_decision_path():
+    here = os.path.dirname(__file__)
+    for mod in ("recommendation_engine.py", "recommendation_runner.py", "executor.py",
+                "recommendation_auto_execute.py", "autopilot.py", "alerts.py"):
+        with open(os.path.join(here, mod)) as f:
+            src = f.read()
+        for name in ("import game", "index_achievements", "index_income"):
+            assert name not in src, (mod, name)

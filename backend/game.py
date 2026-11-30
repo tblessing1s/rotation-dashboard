@@ -1,0 +1,217 @@
+"""The Cashflow game screen (index-accumulation Step 7) — one read of everything.
+
+The dashboard watches and computes; Travis decides. This module assembles the
+game view from the pieces built in Steps 0.5-6 and adds the DECISION CARDS. A card
+never acts: its call-to-action opens an existing flow (the order ticket, the roll
+on Positions, the Fund Deck) where Travis taps. Nothing here is stored — every
+figure, card and achievement is rebuilt from the log on each read.
+
+Cards (the "turn"):
+* accumulate — cash above the reserve can buy shares of the next-block target;
+* deal       — a deck fund is at least 10% below its 30-day average;
+* roll       — the index rules say a call is due (roll, let it go, or your call),
+               including the ex-dividend guard;
+* swap       — an eligible swap opportunity (manual sell only; Travis 2026-11-30);
+* light      — the market light changed in the last few days (strike depth moves);
+* celebrate  — an achievement in the last 7 days.
+"""
+from __future__ import annotations
+
+import math
+from datetime import date, datetime, timedelta, timezone
+
+import config
+import logging_handler as log
+
+LOT = config.SHARES_PER_LOT
+CELEBRATE_DAYS = 7
+LIGHT_CHANGE_DAYS = 3
+
+
+def _day(v) -> date | None:
+    try:
+        return datetime.strptime(str(v)[:10], "%Y-%m-%d").date()
+    except (TypeError, ValueError):
+        return None
+
+
+def block_cards(state: dict, funds: dict[str, dict], legs_by_ticker: dict[str, list]) -> list[dict]:
+    """One card per whole block: fund, conservative monthly income, the call on it
+    (open calls assigned to blocks in order), and its cost basis (small print)."""
+    import index_roll_rules
+    cards = []
+    for t, f in sorted(funds.items()):
+        n = int(f.get("blocks_owned") or 0)
+        if not n:
+            continue
+        legs = []
+        for leg in legs_by_ticker.get(t, []):
+            legs += [leg] * int(leg.get("contracts") or 0)
+        basis = index_roll_rules._cost_basis(state, t)
+        for i in range(n):
+            leg = legs[i] if i < len(legs) else None
+            cards.append({
+                "ticker": t, "block": i + 1,
+                "monthly": f.get("monthly_per_block"),
+                "income_source": f.get("juice_source"),
+                "call": ({"strike": leg.get("strike"), "expiration": leg.get("expiration")}
+                         if leg else None),
+                "cost_basis": basis,
+            })
+    return cards
+
+
+def decision_cards(*, metrics: dict, advice: dict, swaps: dict, achievements: dict,
+                   spendable: float | None, light_change: dict | None, today: date) -> list[dict]:
+    cards = []
+    nb = metrics.get("next_block")
+    f = (metrics.get("funds") or {}).get(nb["target"]) if nb else None
+    if nb and f and f.get("price") and spendable and spendable >= f["price"]:
+        n = min(int(nb.get("shares_to_go") or 0), int(spendable // f["price"]))
+        if n > 0:
+            cards.append({"id": f"accumulate-{nb['target']}", "kind": "accumulate",
+                          "title": f"Buy {n} {nb['target']} share{'s' if n > 1 else ''}",
+                          "body": (f"{nb['reason']} About ${n * f['price']:,.0f} of your "
+                                   f"${spendable:,.0f} cash above the reserve. "
+                                   f"{nb['shares_to_go']} shares finish the block."),
+                          "cta": {"type": "ticket", "ticker": nb["target"], "label": "Open ticket"}})
+    for d in (metrics.get("allocation") or {}).get("deals", []):
+        cards.append({"id": f"deal-{d['ticker']}", "kind": "deal", "title": d["text"],
+                      "body": "A cheaper block than usual. Buying is still your call.",
+                      "cta": {"type": "ticket", "ticker": d["ticker"], "label": "Open ticket"}})
+    for a in advice.get("legs", []):
+        if not a.get("due"):
+            continue
+        what = {"roll": "Roll it", "pause": "Let it go — don't re-write",
+                "escalate": "Your call — nothing fits the budget"}.get(a["action"], a["action"])
+        body = "; ".join(a["due_reasons"]).capitalize() + "."
+        if a.get("choice"):
+            c = a["choice"]
+            cost = f"${c['net']:,.0f} credit" if c["net"] >= 0 else f"${-c['net']:,.0f} debit from the reserve"
+            body += f" Index rules: {c['strike']} strike, {c['dte']} days, {cost}."
+        body += "".join(f" {x}" for x in a.get("flags", []))
+        cards.append({"id": f"roll-{a['ticker']}-{a['strike']}-{a['expiration']}", "kind": "roll",
+                      "title": f"{a['ticker']} {a['strike']} call: {what}", "body": body,
+                      "urgent": bool(a.get("ex_dividend")) or a["action"] == "escalate",
+                      "cta": {"type": "roll", "ticker": a["ticker"], "label": "Manage on Positions"}})
+    for o in swaps.get("opportunities", []):
+        cards.append({"id": f"swap-{o['source']}-{o['target']}", "kind": "swap",
+                      "title": f"Swap opportunity: {o['source']} → {o['target']}",
+                      "body": (f"+${o['income_change_month']:,.0f}/mo, one-time ~${o['one_time_cost']:,.0f}, "
+                               f"pays back in {o['breakeven_months']} months. Selling is always "
+                               "your manual call."),
+                      "cta": {"type": "tab", "tab": "Fund Deck", "label": "See the details"}})
+    if light_change:
+        depth = {"green": "out of the money", "yellow": "near the money", "red": "in the money"}
+        cards.append({"id": f"light-{light_change['date']}", "kind": "light",
+                      "title": f"Market light turned {light_change['to'].upper()}",
+                      "body": (f"From {light_change['from']}. New calls will be written "
+                               f"{depth.get(light_change['to'], '')} at the next roll."),
+                      "cta": None})
+    for a in achievements.get("achievements", []):
+        d = _day(a["date"]) if len(str(a["date"])) == 10 else None
+        if d and (today - d).days <= CELEBRATE_DAYS:
+            cards.append({"id": f"ach-{a['id']}", "kind": "celebrate", "title": a["title"],
+                          "body": a["detail"], "cta": None})
+    order = {"roll": 0, "accumulate": 1, "swap": 2, "deal": 3, "light": 4, "celebrate": 5}
+    cards.sort(key=lambda c: (not c.get("urgent"), order.get(c["kind"], 9)))
+    return cards
+
+
+def recent_light_change(today: date) -> dict | None:
+    try:
+        import regime_history
+        rows = [r for r in regime_history.series() if r.get("published_regime")]
+    except Exception:  # noqa: BLE001 — an informational card only
+        return None
+    for i in range(len(rows) - 1, 0, -1):
+        if rows[i]["published_regime"] != rows[i - 1]["published_regime"]:
+            d = _day(rows[i].get("date"))
+            if d and (today - d).days <= LIGHT_CHANGE_DAYS:
+                return {"date": d.isoformat(), "from": rows[i - 1]["published_regime"],
+                        "to": rows[i]["published_regime"]}
+            return None
+    return None
+
+
+def view(state: dict | None = None, today: date | None = None) -> dict:
+    import account_gate
+    import executor
+    import fund_deck
+    import index_achievements
+    import index_income
+    import index_ledger
+    import index_metrics
+    import index_roll_rules
+    import strategy_mode
+
+    state = state if state is not None else log.load_state()
+    today = today or datetime.now(timezone.utc).date()
+    deck = fund_deck.deck(state, warm=False)
+    metrics = index_metrics.live(state, deck=deck)
+    advice = index_roll_rules.live(state, deck=deck, metrics=metrics)
+    funds = metrics["funds"]
+    tickers = list(funds)
+    fr = metrics["freedom"]
+    per_block = {t: f.get("monthly_per_block") for t, f in funds.items()}
+    ach = index_achievements.achievements(state, tickers=tickers, per_block_monthly=per_block,
+                                          gross_target=fr.get("gross_monthly_target"), today=today)
+    owned = metrics["blocks_owned_total"]
+    to_free = fr.get("blocks_to_freedom")
+    try:
+        cash = account_gate.resolve_operating_cash(state)
+        reserve = strategy_mode.position_management_reserve(state)
+        spendable = max(0.0, float(cash.get("amount") or 0) - reserve) if cash.get("amount") else None
+    except Exception:  # noqa: BLE001
+        spendable = None
+    legs_by_t = {t: [l for l in executor.replay_short_calls(t, state) if int(l.get("contracts") or 0) > 0]
+                 for t in tickers}
+    inflow = metrics["weekly_inflow"]["average"]
+    doodads = []
+    for d in index_ledger.ledger(state)["doodads"]["records"][-10:]:
+        days = round(d["amount"] / inflow * 7) if inflow > 0 else None
+        doodads.append({**d, "pushed_back_days": days})
+    try:
+        import position_manager
+        secondary = {"account_value": position_manager.account_value(state)}
+    except Exception as e:  # noqa: BLE001 — the collapsed secondary view is best-effort
+        secondary = {"account_value": None, "error": str(e)}
+    secondary["light"] = deck.get("regime")
+    return {
+        "authority": "advisory",
+        "strategy_mode": strategy_mode.get(state),
+        "as_of": today.isoformat(),
+        "freedom": {
+            **fr,
+            "passive": metrics["conservative_monthly_passive"],
+            "blocks_owned": owned,
+            "blocks_needed": (owned + to_free) if to_free is not None else None,
+            "half_nut": config.MILESTONE_HALF_NUT, "quit_safe": config.MILESTONE_QUIT_SAFE,
+        },
+        "statement": {
+            "passive_monthly": metrics["conservative_monthly_passive"],
+            "calls_monthly": round(sum((f.get("conservative_weekly_juice_per_block") or 0)
+                                       * config.WEEKS_PER_MONTH * f["blocks_owned"]
+                                       for f in funds.values()), 2),
+            "dividends_monthly": round(sum((f.get("monthly_dividend_per_block") or 0) * f["blocks_owned"]
+                                           for f in funds.values()), 2),
+            "target_monthly": fr.get("gross_monthly_target"),
+            "gap_monthly": fr.get("gap_monthly"),
+            "blocks": [{"ticker": t, "blocks": f["blocks_owned"], "monthly_per_block": f["monthly_per_block"]}
+                       for t, f in funds.items() if f["blocks_owned"]],
+        },
+        "income": index_income.statement(state, tickers, today),
+        "block_cards": block_cards(state, funds, legs_by_t),
+        "next_block": metrics.get("next_block"),
+        "deals": (metrics.get("allocation") or {}).get("deals", []),
+        "cards": decision_cards(metrics=metrics, advice=advice, swaps=deck.get("swaps") or {},
+                                achievements=ach, spendable=spendable,
+                                light_change=recent_light_change(today), today=today),
+        "achievements": ach,
+        "doodads": doodads,
+        "reserve": metrics.get("reserve"),
+        "weekly_inflow": metrics["weekly_inflow"],
+        "spendable_cash": round(spendable, 2) if spendable is not None else None,
+        "other_holdings": metrics.get("other_holdings", []),
+        "secondary": secondary,
+    }

@@ -1547,3 +1547,30 @@ approves this audit and answers the questions above.
   - Never sells; cycling happens only through where new money goes.
   - **UI:** stage badge, reason, deals and an "Allocation settings" form on the
     Calibration "Index blocks" card.
+- **Step 7 — the game screen: DONE.**
+  - A new **Freedom** tab (`FreedomGame.jsx`, `/api/index/game` → `game.view`). An
+    account in INDEX mode opens on it; a legacy account sees a hint banner.
+  - **Freedom gauge:** conservative passive vs the grossed-up target, with
+    half-nut / freedom / quit-safe markers and "N of M blocks".
+  - **Your turn — decision cards:** accumulate (cash above the reserve → shares of
+    the next-block target, capped at what finishes the block), deal, roll (from the
+    index rules: roll / let it go / your call, ex-div urgent), swap (manual sell
+    only), light change, celebrate.
+    - Each card only OPENS an existing flow (order ticket, Positions roll, Fund
+      Deck). Nothing acts.
+  - Next block (progress, ETA, stage/reason).
+  - Financial statement (calls + dividends, target, gap, blocks as assets).
+  - Block cards: per block — fund, conservative $/mo, the call on it, cost basis.
+  - **Income statement** (`index_income.py`, Step 3b): weekly and monthly realized
+    calls (net of intrinsic covered) + dividends, contributions shown but never
+    income, with yield on cost and yield on market value (both annualized).
+  - Deals feed; doodads with "pushed the next block back ~N days".
+  - **Achievements** (`index_achievements.py`), replayed from the log every read,
+    never stored, so a `txn_correction` revokes them (test-pinned):
+    - first block, each block, first block per fund;
+    - half-nut / quit-safe month reached;
+    - streaks (credit-roll weeks, weeks without a reserve draw);
+    - **Out of the Rat Race:** conservative passive ≥ target at 3 consecutive
+      completed month-ends. 2 months doesn't unlock it, 3 does, a dip resets it,
+      and the month in progress never counts.
+  - A collapsed "More": account value, light, reserve, cash, other holdings.

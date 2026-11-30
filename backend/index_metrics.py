@@ -349,14 +349,14 @@ def compute(state: dict, *, deeds: dict[str, dict], prices: dict[str, tuple[floa
     }
 
 
-def live(state: dict | None = None) -> dict:
+def live(state: dict | None = None, deck: dict | None = None) -> dict:
     """compute() wired to the live inputs: the Fund Deck's deeds (cache-first, no
     warming) and the latest quotes."""
     import data_handler
     import fund_deck
 
     state = state if state is not None else log.load_state()
-    d = fund_deck.deck(state, warm=False)
+    d = deck or fund_deck.deck(state, warm=False)
     deeds = {x["ticker"]: x for s in d["sets"] for x in s["deeds"]}
     prices = {}
     for t in deeds:

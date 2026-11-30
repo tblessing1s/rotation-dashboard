@@ -23,6 +23,7 @@ import DayTradePanel from "./components/DayTradePanel.jsx";
 import FundDeck from "./components/FundDeck.jsx";
 import IndexShadow from "./components/IndexShadow.jsx";
 import IndexRollAdvice from "./components/IndexRollAdvice.jsx";
+import FreedomGame from "./components/FreedomGame.jsx";
 
 // "Calibration" is a DIAGNOSTIC surface, deliberately its own tab and
 // deliberately off the daily monitoring path (Overview / Scan): the gate
@@ -33,7 +34,9 @@ import IndexRollAdvice from "./components/IndexRollAdvice.jsx";
 // unlike that shadow sleeve, the day-trade engine takes real (paper) trades and
 // has its own daily rhythm (screener, signal feed, trade log) worth a dedicated
 // monitoring surface, not a diagnostic one.
-const TABS = ["Overview", "Fund Deck", "Recommendations", "Scan", "Positions", "History", "P/L", "Payouts", "Day Trade", "Calibration", "Settings"];
+// "Freedom" is the index-accumulation game screen; an account in index mode opens
+// on it (see the strategy-mode effect below), a single-stock account on Overview.
+const TABS = ["Freedom", "Overview", "Fund Deck", "Recommendations", "Scan", "Positions", "History", "P/L", "Payouts", "Day Trade", "Calibration", "Settings"];
 
 export default function App() {
   const [tab, setTab] = React.useState("Overview");
@@ -99,6 +102,20 @@ export default function App() {
   React.useEffect(() => {
     api.version().then(setVersion).catch(() => {});
   }, []);
+
+  // An account in index-accumulation mode opens on the Freedom (game) screen —
+  // but only from the default landing tab, never pulling the operator off a tab
+  // they chose or a deep link they followed.
+  React.useEffect(() => {
+    if (!authed) return;
+    let live = true;
+    api.strategyMode()
+      .then((m) => {
+        if (live && m.mode === "INDEX_ACCUMULATION") setTab((t) => (t === "Overview" ? "Freedom" : t));
+      })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [authed, accountNonce]);
 
   React.useEffect(() => {
     api.authStatus()
@@ -320,6 +337,14 @@ export default function App() {
           />
         ) : (
           <>
+            {tab === "Freedom" && (
+              <FreedomGame
+                key={`freedom:${accountNonce}:${execNonce}`}
+                onOpenTicket={openTicket}
+                onAction={goToAction}
+                onNavigate={goToTab}
+              />
+            )}
             {tab === "Overview" && (
               <Overview
                 key={`overview:${accountNonce}`}
