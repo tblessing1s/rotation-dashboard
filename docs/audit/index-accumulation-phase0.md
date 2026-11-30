@@ -1132,6 +1132,39 @@ untouched for legacy.
   - Strong → weak (OTM → ITM) is a roll-down. The intrinsic in that credit goes to
     `rollup_reserve`, never to income or block funding (Martingale guard).
 
+#### Caps and auto-roll formula input (2026-11-30)
+
+- **Caps — decided:** "There is no cap for the indexes, but have a reserve for
+  managing positions." In INDEX mode, `MAX_CFM_POSITIONS`,
+  `MAX_POSITIONS_PER_SECTOR`, `PER_POSITION_CAP_USD`, `MAX_DEPLOYED_CAPITAL` and
+  `SHARE_CAP` are **bypassed** (constants untouched; legacy keeps them). They are
+  replaced by:
+  1. Share buys may never spend the position-management reserve.
+  2. No margin.
+- **Auto-debit — Travis wants a formula, not a decision at the time.** Proposed
+  (PROPOSED_DEFAULT values):
+
+  ```
+  allowed_debit(block) = min( reserve_share(block),
+                              PAYBACK_WEEKS × typical_weekly_premium(block),
+                              weekly_cap_remaining )
+      reserve_share(block)  = reserve × block_value / Σ covered block_value
+      PAYBACK_WEEKS         = 4      (≈ a month of that block's own premium)
+      weekly_cap            = 25% of the reserve per week
+
+  roll choice = the HIGHEST strike (up to the light's target strike) and an
+                expiration ≤ MAX_ROLL_OUT_WEEKS (6) whose net cost ≤ allowed_debit
+                (a credit always qualifies); ties → best premium/week after spread.
+  if none qualifies → cheapest roll that avoids assignment within the reserve;
+                      else hold + notify (ex-div guard still applies).
+  ```
+
+  - **One rule replaces the card:** it climbs as high as the budget allows and
+    ladders up again next roll.
+  - **The reserve:** a target of `RESERVE_TARGET_PCT` (2%) of each covered block's
+    value. It is filled first by roll-down intrinsic (derived). Topping up from
+    contributions is pending Travis (Q24).
+
 #### Questions added
 
 17. **Returns denominator:** cost basis (yield on cost: rises as you hold) or market
@@ -1194,6 +1227,9 @@ untouched for legacy.
       - then live behind `CFM_LIVE_TRADING` and the autopilot master switch, which
         remains as the off switch;
       - a push notification after every automatic action.
+24. **Reserve top-up:** when roll-downs haven't built the reserve to its 2%-per-block
+    target, should contributions top it up before buying shares, or should it fill
+    only from roll-down intrinsic?
 21. **Depth values:** accept the proposed OTM +0.5×ATR / ATM−0.5×ATR / ITM −1.0×ATR
     defaults, or give your own?
 
