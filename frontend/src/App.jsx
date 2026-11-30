@@ -20,6 +20,7 @@ import SettingsTab from "./components/SettingsTab.jsx";
 import PayoutsTab from "./components/PayoutsTab.jsx";
 import PnLTab from "./components/PnLTab.jsx";
 import DayTradePanel from "./components/DayTradePanel.jsx";
+import FundDeck from "./components/FundDeck.jsx";
 
 // "Calibration" is a DIAGNOSTIC surface, deliberately its own tab and
 // deliberately off the daily monitoring path (Overview / Scan): the gate
@@ -30,7 +31,7 @@ import DayTradePanel from "./components/DayTradePanel.jsx";
 // unlike that shadow sleeve, the day-trade engine takes real (paper) trades and
 // has its own daily rhythm (screener, signal feed, trade log) worth a dedicated
 // monitoring surface, not a diagnostic one.
-const TABS = ["Overview", "Recommendations", "Scan", "Positions", "History", "P/L", "Payouts", "Day Trade", "Calibration", "Settings"];
+const TABS = ["Overview", "Fund Deck", "Recommendations", "Scan", "Positions", "History", "P/L", "Payouts", "Day Trade", "Calibration", "Settings"];
 
 export default function App() {
   const [tab, setTab] = React.useState("Overview");
@@ -360,6 +361,7 @@ export default function App() {
             {tab === "P/L" && <PnLTab key={`${accountNonce}:${execNonce}`} />}
             {tab === "Payouts" && <PayoutsTab key={`${accountNonce}:${execNonce}`} />}
             {tab === "Day Trade" && <DayTradePanel key={accountNonce} />}
+            {tab === "Fund Deck" && <FundDeck key={accountNonce} />}
             {tab === "Calibration" && (
               <div className="space-y-4">
                 <GateTelemetry />

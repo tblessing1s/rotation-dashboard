@@ -147,6 +147,24 @@ def has_weeklies(ticker: str, refresh: bool = False) -> bool | None:
     return val
 
 
+def cached(ticker: str) -> tuple[bool, bool | None]:
+    """(found, value) from the override or the in-process cache ONLY — never a
+    probe. ``found`` is False when nothing fresh is cached, so a read-only page can
+    show "unknown" and warm the name off the request path instead of paying for a
+    live option-chain call."""
+    t = (ticker or "").upper()
+    ov = _overrides().get(t)
+    if ov is not None:
+        return True, ov
+    hit = _cache.get(t)
+    if hit is None:
+        return False, None
+    ttl = _TTL if hit[1] is not None else _UNKNOWN_TTL
+    if time.time() - hit[0] >= ttl:
+        return False, None
+    return True, hit[1]
+
+
 def prefetch(tickers) -> None:
     """Warm the weeklies cache for many tickers in parallel so a full-universe
     scorecard doesn't serialize one chain fetch after another."""

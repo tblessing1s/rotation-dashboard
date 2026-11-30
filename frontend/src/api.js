@@ -571,4 +571,8 @@ export const api = {
   authStatus: () => request("/api/auth/status"),
   login: (password) => request("/api/login", { method: "POST", body: JSON.stringify({ password }) }),
   logout: () => request("/api/logout", { method: "POST" }),
+  // Fund deck — read-only "title deed" cards for the index funds + its settings.
+  fundDeck: () => request("/api/fund-deck"),
+  saveFundDeckSettings: (values) =>
+    request("/api/fund-deck/settings", { method: "POST", body: JSON.stringify({ values }) }),
 };

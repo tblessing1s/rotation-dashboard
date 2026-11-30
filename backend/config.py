@@ -2009,6 +2009,45 @@ GRAD_MAX_OVERRIDE_RATE = 0.10      # PROPOSED_DEFAULT — plus zero unresolved D
 #   - reconciliation green throughout the window; while post-fill
 #     reconciliation is NOT_YET_IMPLEMENTED, no action type may graduate.
 
+# ---- Fund deck (index-accumulation Step 0.5, READ-ONLY) --------------------
+# A comparison page only: "title deed" cards for the index funds Travis is choosing
+# between. It places nothing, gates nothing and feeds no decision (fund_deck.py).
+#
+# TRAVIS_EXTENSION — the funds on the deck, grouped into "color sets" of funds that
+# track the same index (a core fund and its cheaper clone). Each symbol is its OWN
+# symbol for covered-call purposes: SPYM shares never cover a SPY call.
+FUND_DECK_SETS = (
+    {"key": "sp500", "name": "S&P 500", "color": "blue", "funds": ("SPY", "SPYM")},
+    {"key": "ndx", "name": "Nasdaq-100", "color": "purple", "funds": ("QQQ", "QQQM")},
+    {"key": "r2k", "name": "Russell 2000", "color": "green", "funds": ("IWM", "VTWO")},
+)
+
+# TRAVIS_EXTENSION (decided 2026-11-29: the RED/YELLOW/GREEN light sets ITM vs OTM)
+# with PROPOSED_DEFAULT values — the short-call strike as spot + mult x ATR:
+# GREEN writes OTM (above spot), YELLOW slightly ITM, RED deeper ITM. Deliberately a
+# separate table from STRIKE_TABLE / STRIKE_ATR_MULT_*, which stay untouched.
+INDEX_STRIKE_DEPTH_ATR = {"green": 0.5, "yellow": -0.5, "red": -1.0}
+
+# PROPOSED_DEFAULT — call cadences compared on the deck, as calendar days to expiry.
+FUND_DECK_CADENCE_DAYS = {"weekly": 7, "biweekly": 14, "monthly": 28}
+
+# PROPOSED_DEFAULT (audit §10) — weeks per month on the SAME 7-calendar-day week the
+# juice math uses (365/7/12 = 4.345), not 52/12. One place, so a projected monthly
+# figure can never be built on a different week than the weekly one it scales.
+WEEKS_PER_MONTH = 365.0 / 7.0 / 12.0
+
+# PROPOSED_DEFAULT — the trailing windows the deck's "typical" (median) figures are
+# taken over, in daily observations (~4 / 13 / 52 weeks of trading days).
+FUND_DECK_WINDOWS = {"4wk": 20, "13wk": 65, "52wk": 252}
+
+# Defaults for the deck's editable settings (fund_deck.SETTINGS). Travis's freedom
+# target is $67,000/yr AFTER tax (2026-11-29); the tax rate is a labelled ESTIMATE
+# until he sets his own. Contribution per paycheck is unset until he enters it.
+FUND_DECK_DEFAULT_FREEDOM_AFTER_TAX = 67000.0   # TRAVIS_EXTENSION
+FUND_DECK_DEFAULT_TAX_RATE_PCT = 25.0           # PROPOSED_DEFAULT — an estimate
+FUND_DECK_DEFAULT_PAYCHECKS_PER_MONTH = 2       # TRAVIS_EXTENSION — paid the 15th + 30th
+
+
 # ---- Consistency guards ----------------------------------------------------
 # EOD_MAX_AGE_HOURS is written as a literal up in the tiered-scheduler section
 # (DATA_STALE_HOURS isn't assigned yet at that point); assert they stay in sync so
