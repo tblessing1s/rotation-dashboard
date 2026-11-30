@@ -1336,6 +1336,29 @@ This replaces Step 6's fixed starter → 2×SPY → rotation sequence (Q26).
       a tax pro".
     - **New setting:** a long-term capital-gains rate (estimate, default 15%), beside
       the existing income-tax estimate.
+    - **Amended (2026-11-30): swap opportunities may also be a card + push alert.**
+      This **amends the prompt's DO-NOT "Do NOT recommend selling shares in INDEX
+      mode under any condition"**, for this case only: an eligible swap (all five
+      rules above).
+      - The card is informational with a "Review swap" action that opens the two
+        prefilled tickets (`unwind_covered` + `buy_write`). **Nothing sells without
+        Travis's tap.**
+      - Never part of autopilot or any grant.
+      - Alerted once per opportunity (dedupe on source lots + target), not daily.
+      - No other sell recommendation exists in INDEX mode.
+    - **Wash-sale partners (Travis asked).** Only *loss* sales need them; gains are
+      never wash sales. Each color set can carry a **partner fund on a different
+      index** as the loss-swap destination. Candidates to load onto the deck (option
+      liquidity unverified; mostly cheap share prices):
+      - S&P 500 → SCHX (DJ US Large-Cap), VTI / ITOT / SCHB (total market),
+        IWB (Russell 1000)
+      - Nasdaq-100 → SCHG (DJ US Large-Cap Growth), VUG (CRSP Growth),
+        IWF (Russell 1000 Growth)
+      - Russell 2000 → SCHA (DJ US Small-Cap), IJR / SPSM (S&P SmallCap 600),
+        VB (CRSP Small)
+      - Caveats: "substantially identical" is not IRS-defined (tax pro). The wash
+        window counts buys in **every** account, IRAs included, and **dividend
+        reinvestment**, so DRIP must be off on a fund being loss-swapped.
 21. **Depth values:** accept the proposed OTM +0.5×ATR / ATM−0.5×ATR / ITM −1.0×ATR
     defaults, or give your own?
 
