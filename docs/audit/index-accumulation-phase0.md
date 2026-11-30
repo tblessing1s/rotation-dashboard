@@ -1291,6 +1291,26 @@ This replaces Step 6's fixed starter → 2×SPY → rotation sequence (Q26).
     ```
 
     Open: whether Travis wants a manual consolidation exception to "never sell" at all.
+    **Follow-up (2026-11-30):** Travis asked for a *clean* way to move to a better-
+    cash-flow ETF. Proposed "block swap" (manual, Travis-initiated, never automatic):
+
+    1. **Timing:** at the old block's roll point (little extrinsic left to buy back),
+       in regular hours (settle gate), not across an ex-dividend date.
+    2. **Ticket 1:** `unwind_covered` on the old block. Calls + shares go as ONE net
+       order (`executor._covered`, `schwab_api.build_covered_order`), never naked.
+    3. **Ticket 2:** `buy_write` on the new ETF. Shares + first call go as ONE net
+       order. Leftover proceeds become the next block's partial shares.
+    4. **Ledger:** both tickets share a new `swap_group_id`. The buy's
+       `funding_source = "swap_proceeds"` (share proceeds, not intrinsic, so the
+       Martingale guard holds). The game shows "moved 1 SPYM block → IWM".
+    5. **Tax helper (taxable):**
+       - choose lots at Schwab (specific-lot ID: long-term or loss lots first);
+       - warn on **wash-sale** risk when a loss is sold into a same-index fund within
+         30 days (SPYM → SPY are the same index *and* the same issuer — ask a tax
+         pro). A cross-index move (S&P → Russell) is not "substantially identical".
+
+    Open: may the Fund Deck show a passive "swap opportunity" line (breakeven <
+    N months)? That is information on the page, never a card or alert.
 21. **Depth values:** accept the proposed OTM +0.5×ATR / ATM−0.5×ATR / ITM −1.0×ATR
     defaults, or give your own?
 
