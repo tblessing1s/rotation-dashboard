@@ -3029,14 +3029,14 @@ def acknowledge_diff(diff_id: str, ack_reason: str) -> dict:
 
 def _enforce_index_coverage(state, action, payload, ticker, contracts):
     """INDEX mode coverage invariant [HARD_CFM_RULE]: every short call is covered by
-    100 shares OF THE SAME FUND — counted from the log (fund_deck.owned_shares and
+    100 shares OF THE SAME FUND — counted from the log (index_ledger.owned_shares and
     replay_short_calls), never the mirror, and never across symbols (SPYM shares
     can't cover a SPY call). Refuses a new call beyond the fund's whole blocks, and
     a share sale that would leave an open call uncovered (use the one-ticket
     unwind for that). No override: there is no reason to be naked."""
-    import fund_deck
+    import index_ledger
     t = (ticker or "").upper()
-    shares = int(fund_deck.owned_shares(state).get(t, 0))
+    shares = int(index_ledger.owned_shares(state).get(t, 0))
     open_c = sum(int(l.get("contracts") or 0) for l in replay_short_calls(t, state))
     if action == "sell_short":
         new_c = int(contracts or 0)

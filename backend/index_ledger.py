@@ -123,6 +123,27 @@ def reverse_entry(entry_id: str, reason: str) -> dict:
                                  "reason": reason[:200]})
 
 
+def owned_shares(state: dict) -> dict[str, int]:
+    """Shares held per ticker, replayed from the DERIVED executions (never the
+    position mirror). Counts every share-moving event, put assignments included."""
+    held: dict[str, int] = {}
+    for e in log.derived_executions(state):
+        t = str(e.get("ticker") or "").upper()
+        a = e.get("action")
+        if a == "buy_shares":
+            delta = int(e.get("qty") or 0)
+        elif a == "put_assigned":
+            delta = int(e.get("shares_received") or 0)
+        elif a in ("sell_shares", "close_shares_assigned"):
+            delta = -int(e.get("qty") or 0)
+        elif a == "adjustment" and (e.get("instrument_type") or "").upper() == "EQUITY":
+            delta = int(round(float(e.get("quantity_delta") or 0)))
+        else:
+            continue
+        held[t] = max(0, held.get(t, 0) + delta)
+    return held
+
+
 # ---------------------------------------------------------------------------
 # Derived views (pure, on read)
 # ---------------------------------------------------------------------------
