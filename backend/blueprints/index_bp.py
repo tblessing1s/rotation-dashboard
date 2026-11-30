@@ -74,3 +74,20 @@ def api_index_roll_advice():
         return jsonify(index_roll_rules.live())
     except Exception as e:  # noqa: BLE001
         return _err(e)
+
+
+@index_bp.route("/api/index/allocation/settings", methods=["POST"])
+def api_index_allocation_settings():
+    """Step 6 allocation settings for this book: starter fund/blocks, optional core
+    fund/blocks, scoring mode (CASHFLOW | DISCOUNT), discount moving average."""
+    payload = request.get_json(silent=True) or {}
+    try:
+        import fund_deck
+        import index_allocation
+        deck_tickers = {f["ticker"] for g in fund_deck.fund_sets() for f in g["funds"]}
+        return jsonify({"settings": index_allocation.set_settings(payload.get("values", payload),
+                                                                  deck_tickers)})
+    except ValueError as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)

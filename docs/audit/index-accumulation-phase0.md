@@ -1529,3 +1529,21 @@ approves this audit and answers the questions above.
   - Cap-cost shadow (upside given away − time value earned, by light at writing).
   - Premiums are model (BSM at realized vol). The live autopilot is untouched
     until these rules graduate.
+- **Step 6 — block allocation (advisory): DONE.**
+  - `index_allocation.py`, settings per book (`state.metadata.index_allocation`,
+    `/api/index/allocation/settings`). It feeds `index_metrics` so there is
+    exactly one next-block picker.
+  - **Stages:**
+    1. **Starter** — `starter_blocks` (default 1) of `starter_fund`. While
+       Travis hasn't chosen, it suggests the cheapest block, labelled.
+    2. **Core** — optional `core_fund` / `core_blocks`, OFF by default
+       (cashflow-only decision).
+    3. **Rotation** — `CASHFLOW` (default: conservative monthly income per block,
+       calls + dividends, per dollar) or `DISCOUNT` (% below the 50/200-DMA).
+  - **One block at a time:** a fund with a block in progress keeps new money until
+    it is complete, so there is no target flip-flop and no scattered partials.
+  - Shows target, stage, reason, runner-up and ranking.
+  - **Deals feed:** deck funds ≥ 10% below their 30-day average.
+  - Never sells; cycling happens only through where new money goes.
+  - **UI:** stage badge, reason, deals and an "Allocation settings" form on the
+    Calibration "Index blocks" card.

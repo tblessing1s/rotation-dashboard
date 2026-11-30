@@ -155,19 +155,22 @@ def test_freedom_gauge_blocks_to_freedom_and_eta(isolated_state):
     assert out["weekly_inflow"]["average"] == 600.0              # the doodad changes nothing
     assert out["weekly_extrinsic_realized"]["trailing_avg_per_block"] == pytest.approx(100 / 3, abs=0.01)
 
-    # Cashflow-only target: IWM pays (100*WPM+22)/22000 = 2.08%/mo per dollar vs
-    # SPYM's (30*WPM+7.5)/7500 = 1.84% -> IWM; its 4th block is 100 shares * $220
-    # away at $600/week.
+    # IWM scores higher per dollar ((100*WPM+22)/22000 = 2.08%/mo vs SPYM's
+    # (30*WPM+7.5)/7500 = 1.84%), but the 40-share SPYM block is in progress, so
+    # one-block-at-a-time keeps the money there: 60 shares * $75 at $600/week.
     nb = out["next_block"]
-    assert nb["target"] == "IWM" and nb["runner_up"] == "SPYM"
-    assert nb["dollars_to_go"] == 100 * 220.0
-    assert nb["eta_weeks"] == round(22000 / 600, 1)
+    assert nb["target"] == "SPYM" and nb["stage"] == "rotation"
+    assert nb["runner_up"] == "IWM"
+    assert nb["dollars_to_go"] == 60 * 75.0
+    assert nb["eta_weeks"] == round(4500 / 600, 1)
+    assert [r["ticker"] for r in out["allocation"]["ranking"]] == ["IWM", "SPYM"]
 
     gross = 67000 / 0.75 / 12
     fr = out["freedom"]
     assert fr["gross_monthly_target"] == round(gross, 2)
     assert fr["gauge_pct"] == round(3 * iwm_mo / gross * 100, 2)
-    assert fr["blocks_to_freedom"] == math.ceil((gross - 3 * iwm_mo) / iwm_mo)
+    spym_mo = 30 * WPM + 7.5                                    # blocks of the target fund
+    assert fr["blocks_to_freedom"] == math.ceil((gross - 3 * iwm_mo) / spym_mo)
 
 
 def test_replay_is_deterministic(isolated_state):
@@ -183,6 +186,7 @@ def test_metrics_api_and_zero_authority(isolated_state, monkeypatch):
         "sets": [{"deeds": [_deed("IWM", 220.0, 100.0, 22.0)]}], "default_depth": "yellow"})
     import data_handler
     monkeypatch.setattr(data_handler, "latest_quote", lambda t: {"price": 221.0})
+    monkeypatch.setattr(data_handler, "get_daily", lambda t, force=False: None)
     r = app_module.app.test_client().get("/api/index/metrics")
     assert r.status_code == 200 and r.get_json()["authority"] == "none"
     here = os.path.dirname(__file__)

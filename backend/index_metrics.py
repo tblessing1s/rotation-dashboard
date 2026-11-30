@@ -230,7 +230,8 @@ def fund_metrics(ticker: str, *, shares: int, price: float | None, price_source:
 # The book
 # ---------------------------------------------------------------------------
 def compute(state: dict, *, deeds: dict[str, dict], prices: dict[str, tuple[float | None, str]],
-            depth: str, settings: dict, today: date | None = None) -> dict:
+            depth: str, settings: dict, today: date | None = None,
+            alloc_settings: dict | None = None, discounts: dict | None = None) -> dict:
     """Every Step 3 metric. PURE given its inputs (the caller supplies the deck's
     deeds and the latest prices)."""
     import fund_deck
@@ -289,10 +290,14 @@ def compute(state: dict, *, deeds: dict[str, dict], prices: dict[str, tuple[floa
     inflow = (ext_win + div_win + con_win - top_win) / INFLOW_WEEKS
     total_blocks = sum(f["blocks_owned"] for f in funds.values())
 
-    # Next block: cashflow-only — the best monthly income per dollar of block cost.
-    ranked = sorted([f for f in funds.values() if f["income_per_dollar_month"] is not None],
-                    key=lambda f: -f["income_per_dollar_month"])
-    target = ranked[0] if ranked else None
+    # Next block: the Step 6 allocation picker (starter -> core -> rotation, one
+    # block at a time; cashflow-only scoring by default).
+    import index_allocation
+    alloc = index_allocation.decide(
+        funds, alloc_settings or dict(index_allocation.DEFAULTS), discounts=discounts,
+        deal_pcts={t: (deeds.get(t) or {}).get("deal_pct") for t in funds})
+    nb = alloc["next_block"]
+    target = funds.get(nb["target"]) if nb else None
     eta = (round(target["dollars_to_next_block"] / inflow, 1)
            if target and target["dollars_to_next_block"] and inflow > 0 else None)
 
@@ -325,12 +330,12 @@ def compute(state: dict, *, deeds: dict[str, dict], prices: dict[str, tuple[floa
                                             "exposure", "exposure_by_ticker", "coverage_pct",
                                             "excess_now", "excess_released",
                                             "roll_down_intrinsic_total", "moves")},
-        "next_block": ({"target": target["ticker"],
-                        "score_income_per_dollar_month": target["income_per_dollar_month"],
-                        "runner_up": ranked[1]["ticker"] if len(ranked) > 1 else None,
-                        "dollars_to_go": target["dollars_to_next_block"],
-                        "shares_to_go": target["shares_to_next_block"],
-                        "eta_weeks": eta} if target else None),
+        "next_block": ({**nb,
+                        "runner_up": (nb["runner_up"] or {}).get("ticker"),
+                        "runner_up_score": (nb["runner_up"] or {}).get("score"),
+                        "eta_weeks": eta} if nb else None),
+        "allocation": {k: alloc[k] for k in ("ranking", "deals", "settings", "modes",
+                                             "deal_threshold_pct")},
         "freedom": {
             "target_annual_after_tax": settings.get("freedom_target_annual_after_tax"),
             "tax_rate_pct": settings.get("tax_rate_pct"),
@@ -360,5 +365,10 @@ def live(state: dict | None = None) -> dict:
         except Exception:  # noqa: BLE001 — a quote miss falls back to the last close
             q = {}
         prices[t] = (float(q["price"]), "quote") if q.get("price") else (None, "none")
+    import index_allocation
+    alloc_settings = index_allocation.resolve(state)
+    frames = {t: data_handler.get_daily(t) for t in deeds}
+    discounts = index_allocation.ma_discounts(frames, int(alloc_settings.get("discount_ma", 50)))
     return compute(state, deeds=deeds, prices=prices, depth=d["default_depth"],
-                   settings=fund_deck.resolve(state))
+                   settings=fund_deck.resolve(state), alloc_settings=alloc_settings,
+                   discounts=discounts)

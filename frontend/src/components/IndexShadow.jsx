@@ -93,6 +93,82 @@ function ReservePanel({ r }) {
   );
 }
 
+const box = "rounded border border-slate-700 bg-slate-900/60 px-2 py-1 text-sm text-slate-200";
+
+// Step 6 settings: which fund gets the starter block(s), an optional core stage,
+// and how the rotation scores funds. Saved per account.
+function AllocationSettings({ alloc, tickers, onSaved }) {
+  const [open, setOpen] = React.useState(false);
+  const [v, setV] = React.useState(() => ({ ...alloc.settings }));
+  const [busy, setBusy] = React.useState(false);
+  const [msg, setMsg] = React.useState(null);
+  const set = (k) => (e) => setV((x) => ({ ...x, [k]: e.target.value }));
+  const save = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      await api.saveAllocationSettings({
+        ...v,
+        starter_blocks: Number(v.starter_blocks),
+        core_blocks: Number(v.core_blocks),
+        discount_ma: Number(v.discount_ma),
+      });
+      setMsg({ ok: true, text: "Saved." });
+      onSaved();
+    } catch (e) {
+      setMsg({ ok: false, text: e.message });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const fundSelect = (k, none) => (
+    <select className={box} value={v[k] || ""} onChange={set(k)} aria-label={k}>
+      <option value="">{none}</option>
+      {tickers.map((t) => <option key={t} value={t}>{t}</option>)}
+    </select>
+  );
+  return (
+    <div className="mt-2 text-xs">
+      <button type="button" onClick={() => setOpen((o) => !o)} className="text-slate-400 underline">
+        {open ? "Hide allocation settings" : "Allocation settings"}
+      </button>
+      {open && (
+        <div className="mt-2 flex flex-wrap items-end gap-3 rounded-lg border border-slate-800 bg-slate-950 p-3 text-slate-400">
+          <label>Starter fund<div className="mt-1">{fundSelect("starter_fund", "not chosen (suggest)")}</div></label>
+          <label>Starter blocks
+            <input className={`${box} mt-1 block w-16`} inputMode="numeric" value={v.starter_blocks}
+                   onChange={set("starter_blocks")} />
+          </label>
+          <label>Core fund (optional)<div className="mt-1">{fundSelect("core_fund", "none")}</div></label>
+          <label>Core blocks
+            <input className={`${box} mt-1 block w-16`} inputMode="numeric" value={v.core_blocks}
+                   onChange={set("core_blocks")} />
+          </label>
+          <label>Then pick by
+            <select className={`${box} mt-1 block`} value={v.mode} onChange={set("mode")}>
+              <option value="CASHFLOW">Best income per dollar</option>
+              <option value="DISCOUNT">Biggest discount to its average</option>
+            </select>
+          </label>
+          {v.mode === "DISCOUNT" && (
+            <label>Average
+              <select className={`${box} mt-1 block`} value={v.discount_ma} onChange={set("discount_ma")}>
+                <option value={50}>50-day</option>
+                <option value={200}>200-day</option>
+              </select>
+            </label>
+          )}
+          <button type="button" disabled={busy} onClick={save}
+                  className="rounded bg-sky-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-sky-500 disabled:opacity-50">
+            {busy ? "Saving…" : "Save"}
+          </button>
+          {msg && <span className={msg.ok ? "text-emerald-300" : "text-rose-300"}>{msg.text}</span>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function IndexShadow() {
   const { data, error, loading, reload } = useApi(() => api.indexMetrics(), []);
   if (loading && !data) return <Card title="Index blocks"><Loading /></Card>;
@@ -120,12 +196,30 @@ export default function IndexShadow() {
       </div>
       {nb && (
         <div className="mt-3 rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-sm text-slate-300">
-          Next block: <span className="font-semibold text-slate-100">{nb.target}</span>
-          {" "}— {nb.shares_to_go} shares / {money(nb.dollars_to_go)} to go
-          {nb.eta_weeks != null ? <> · about <span className="text-slate-100">{fmt(nb.eta_weeks, 1)} weeks</span></> : " · ETA needs some inflow first"}
-          {nb.runner_up ? <span className="text-slate-500"> · runner-up {nb.runner_up}</span> : null}
-          <span className="text-slate-500"> (best income per dollar)</span>
+          <div>
+            Next block: <span className="font-semibold text-slate-100">{nb.target}</span>
+            <span className="ml-2 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-slate-400">
+              {nb.stage}{nb.suggested ? " · suggested" : ""}
+            </span>
+            {" "}— {nb.shares_to_go} shares / {money(nb.dollars_to_go)} to go
+            {nb.eta_weeks != null
+              ? <> · about <span className="text-slate-100">{fmt(nb.eta_weeks, 1)} weeks</span></>
+              : " · ETA needs some inflow first"}
+          </div>
+          <div className="mt-0.5 text-xs text-slate-500">
+            {nb.reason}
+            {nb.runner_up ? ` Runner-up: ${nb.runner_up}.` : ""}
+          </div>
         </div>
+      )}
+      {data.allocation?.deals?.length > 0 && (
+        <div className="mt-2 space-y-0.5 text-xs text-emerald-300">
+          {data.allocation.deals.map((d) => <div key={d.ticker}>{d.text}</div>)}
+        </div>
+      )}
+      {data.allocation && (
+        <AllocationSettings key={JSON.stringify(data.allocation.settings)} alloc={data.allocation}
+                            tickers={Object.keys(data.funds || {})} onSaved={reload} />
       )}
       {data.reserve && <ReservePanel r={data.reserve} />}
       {data.passive_incomplete_for?.length > 0 && (
