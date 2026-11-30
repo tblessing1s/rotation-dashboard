@@ -43,6 +43,7 @@ from blueprints.reconcile_bp import reconcile_bp
 from blueprints.recommendations_bp import recommendations_bp
 from blueprints.scan_bp import scan_bp
 from blueprints.schwab_auth_bp import schwab_auth_bp
+from blueprints.strategy_bp import strategy_bp
 from blueprints.system_bp import system_bp
 from blueprints.universe_bp import universe_bp
 
@@ -54,7 +55,7 @@ BLUEPRINTS = (
     auth_bp, daytrade_bp, gate_bp, scan_bp, execute_bp, positions_bp,
     ledger_bp, executions_bp, system_bp, alerts_bp, recommendations_bp,
     push_bp, reconcile_bp, ingestion_bp, accounts_bp, health_bp,
-    universe_bp, schwab_auth_bp, fund_deck_bp,
+    universe_bp, schwab_auth_bp, fund_deck_bp, strategy_bp,
 )
 
 

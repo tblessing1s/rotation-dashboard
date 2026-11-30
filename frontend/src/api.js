@@ -573,6 +573,10 @@ export const api = {
   logout: () => request("/api/logout", { method: "POST" }),
   // Fund deck — read-only "title deed" cards for the index funds + its settings.
   fundDeck: () => request("/api/fund-deck"),
+  // Strategy mode (per book): SINGLE_STOCK_LEGACY or INDEX_ACCUMULATION.
+  strategyMode: () => request("/api/strategy-mode"),
+  setStrategyMode: (mode) =>
+    request("/api/strategy-mode", { method: "POST", body: JSON.stringify({ mode }) }),
   saveFundDeckSettings: (values) =>
     request("/api/fund-deck/settings", { method: "POST", body: JSON.stringify({ values }) }),
   saveFundDeckFunds: (sets) =>

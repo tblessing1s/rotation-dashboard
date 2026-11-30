@@ -2009,6 +2009,14 @@ GRAD_MAX_OVERRIDE_RATE = 0.10      # PROPOSED_DEFAULT — plus zero unresolved D
 #   - reconciliation green throughout the window; while post-fill
 #     reconciliation is NOT_YET_IMPLEMENTED, no action type may graduate.
 
+# ---- Strategy mode (index-accumulation Phase 1, Step 1) ---------------------
+# Which rulebook a book runs — strategy_mode.py. SINGLE_STOCK_LEGACY keeps every
+# existing code path byte-identical; INDEX_ACCUMULATION never evaluates the
+# single-stock exit machinery or the Level 5 limits. Per book (state.metadata);
+# this is only the default for a book that has never chosen.
+DEFAULT_STRATEGY_MODE = "SINGLE_STOCK_LEGACY"
+
+
 # ---- Fund deck (index-accumulation Step 0.5, READ-ONLY) --------------------
 # A comparison page only: "title deed" cards for the index funds Travis is choosing
 # between. It places nothing, gates nothing and feeds no decision (fund_deck.py).

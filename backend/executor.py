@@ -891,7 +891,15 @@ def _execute(payload: dict, now: datetime | None = None) -> dict:
     if action in ("buy_leap", "open_position_atomic"):
         _enforce_account_gate(payload, ticker, contracts)
     elif action in ("buy_shares", "buy_write"):
-        _enforce_shares_account_gate(payload, ticker, stock_price)
+        import strategy_mode
+        _st = log.load_state()
+        if strategy_mode.is_index(_st):
+            # Index mode: no position / sector / capital / share caps; whole shares
+            # and no margin only (strategy_mode.index_entry_gate).
+            _stash_and_enforce_gate(
+                payload, strategy_mode.index_entry_gate(_st, action, payload, stock_price))
+        else:
+            _enforce_shares_account_gate(payload, ticker, stock_price)
 
     state = log.load_state()
     position = _ensure_position(state, ticker)

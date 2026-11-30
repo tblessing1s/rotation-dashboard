@@ -40,6 +40,7 @@ import kill_switch
 import position_manager
 import roll_advisor
 import autopilot_params
+import strategy_mode
 import strike_policy
 import units
 from rec_types import ActionType, TriggerRule
@@ -455,10 +456,15 @@ def _first_rs_negative(bars, bench_bars, lookback: int) -> str | None:
 # Per-position trigger evaluation
 # ---------------------------------------------------------------------------
 def _evaluate_position(position: dict, market: dict, now: datetime,
-                       params: dict | None = None) -> dict:
+                       params: dict | None = None, index_mode: bool = False) -> dict:
     """Run every trigger rule for one open position off frozen inputs. Returns
     {triggers: {rule: detail}, features: {...}} — emission policy is applied by
-    evaluate() on top of this."""
+    evaluate() on top of this.
+
+    ``index_mode`` (strategy_mode INDEX_ACCUMULATION): the single-stock EXIT rules
+    — kill switch, circuit breaker, whipsaw guard, delta-coverage exit, planned-exit
+    DTE and juice hurdle — are never EVALUATED, so no EXIT can arise. Only the
+    short-leg roll/defend triggers run."""
     t = position.get("ticker", "")
     tk = _tk(market, t)
     q = tk.get("q") or 0.0
@@ -468,56 +474,64 @@ def _evaluate_position(position: dict, market: dict, now: datetime,
     price = tk.get("price")
     last_close = tk.get("last_close")
     triggers: dict[str, dict] = {}
-
-    # Kill switch — the shared pure core over the snapshot's RS3M-vs-SPY value.
-    # Sector-relative exits were removed 2026-08-21, so RED here is always the
-    # confirm-on-close SPY rule.
-    ks = kill_switch.classify(t, tk.get("rs3m_vs_spy"))
-    if ks["status"] == "red":
-        rule = TriggerRule.KILL_RS_SPY_CONFIRMED
-        first = _first_rs_negative(tk.get("bars"), tk.get("spy_bars"),
-                                   config.RS3M_LOOKBACK)
-        triggers[rule] = {"kill_switch": ks, "condition_first_true_at": first}
-
-    # Circuit breaker — the shared evaluator with the snapshot's bars injected.
-    # `nearest_trigger` rides along in the snapshot (not just status/headline)
-    # because it is what recommendation_runner's auto-exit path acts on —
-    # whichever level is closest to price, not a fixed priority order.
-    cb = circuit_breaker.evaluate(
-        position, df=tk.get("bars"), live_price=price,
-        drop_fraction=params["cb_drop_pct"] / 100.0,
-        ma_fast_closes=params["cb_ma_fast_closes"],
-        live_first_level=params["cb_live_first_level"]) if tk.get("bars") is not None else None
-    if cb and cb.get("tripped"):
-        triggers[TriggerRule.CIRCUIT_BREAKER] = {
-            "circuit_breaker": {k: cb.get(k) for k in
-                                ("status", "tripped_conditions", "headline",
-                                 "suggested_action", "levels", "nearest_trigger")},
-            "exit_reason_code": circuit_breaker.exit_reason_code(cb),
-        }
-
-    # Whipsaw guard — shared pure core over the derived roll ledger.
-    ws = position_manager.whipsaw_status(position, market.get("roll_ledger") or [], today=today)
-    if ws["tripped"]:
-        triggers[TriggerRule.WHIPSAW_GUARD] = {"whipsaw": ws}
-
-    # Delta coverage floor — shared pure core.
-    cov = position_manager.delta_coverage(position, price or last_close, q=q)
-    if cov["assessable"] and (cov["floor_breach"] or cov["inverted"]):
-        triggers[TriggerRule.DELTA_COVERAGE_FLOOR] = {"delta_coverage": cov}
-
-    # LEAP at/below the planned-exit DTE (anti-zombie boundary).
+    # Feature defaults for index mode, where the exit rules below never run (the
+    # legacy path reassigns every one of these exactly as before).
+    ws: dict = {}
+    cov: dict = {}
+    ks: dict = {"status": None}     # not evaluated in index mode
     leap_dte = position.get("leap_dte")
     planned = position.get("planned_exit_dte", config.PLANNED_EXIT_DTE)
-    if leap_dte is not None and planned is not None and leap_dte <= planned:
-        triggers[TriggerRule.DTE_PLANNED_EXIT] = {"leap_dte": leap_dte, "planned_exit_dte": planned}
 
-    # Juice hurdle — the runner computes the adequacy flag through
-    # leap_policy.leap_health (same code the JUICE_INADEQUATE alert reads) and
-    # freezes it per ticker; the engine only consumes the verdict.
-    juice = tk.get("juice") or {}
-    if juice.get("inadequate"):
-        triggers[TriggerRule.JUICE_HURDLE_FAIL] = {"juice": juice}
+    if not index_mode:
+        # Kill switch — the shared pure core over the snapshot's RS3M-vs-SPY value.
+        # Sector-relative exits were removed 2026-08-21, so RED here is always the
+        # confirm-on-close SPY rule.
+        ks = kill_switch.classify(t, tk.get("rs3m_vs_spy"))
+        if ks["status"] == "red":
+            rule = TriggerRule.KILL_RS_SPY_CONFIRMED
+            first = _first_rs_negative(tk.get("bars"), tk.get("spy_bars"),
+                                       config.RS3M_LOOKBACK)
+            triggers[rule] = {"kill_switch": ks, "condition_first_true_at": first}
+
+        # Circuit breaker — the shared evaluator with the snapshot's bars injected.
+        # `nearest_trigger` rides along in the snapshot (not just status/headline)
+        # because it is what recommendation_runner's auto-exit path acts on —
+        # whichever level is closest to price, not a fixed priority order.
+        cb = circuit_breaker.evaluate(
+            position, df=tk.get("bars"), live_price=price,
+            drop_fraction=params["cb_drop_pct"] / 100.0,
+            ma_fast_closes=params["cb_ma_fast_closes"],
+            live_first_level=params["cb_live_first_level"]) if tk.get("bars") is not None else None
+        if cb and cb.get("tripped"):
+            triggers[TriggerRule.CIRCUIT_BREAKER] = {
+                "circuit_breaker": {k: cb.get(k) for k in
+                                    ("status", "tripped_conditions", "headline",
+                                     "suggested_action", "levels", "nearest_trigger")},
+                "exit_reason_code": circuit_breaker.exit_reason_code(cb),
+            }
+
+        # Whipsaw guard — shared pure core over the derived roll ledger.
+        ws = position_manager.whipsaw_status(position, market.get("roll_ledger") or [], today=today)
+        if ws["tripped"]:
+            triggers[TriggerRule.WHIPSAW_GUARD] = {"whipsaw": ws}
+
+        # Delta coverage floor — shared pure core.
+        cov = position_manager.delta_coverage(position, price or last_close, q=q)
+        if cov["assessable"] and (cov["floor_breach"] or cov["inverted"]):
+            triggers[TriggerRule.DELTA_COVERAGE_FLOOR] = {"delta_coverage": cov}
+
+        # LEAP at/below the planned-exit DTE (anti-zombie boundary).
+        leap_dte = position.get("leap_dte")
+        planned = position.get("planned_exit_dte", config.PLANNED_EXIT_DTE)
+        if leap_dte is not None and planned is not None and leap_dte <= planned:
+            triggers[TriggerRule.DTE_PLANNED_EXIT] = {"leap_dte": leap_dte, "planned_exit_dte": planned}
+
+        # Juice hurdle — the runner computes the adequacy flag through
+        # leap_policy.leap_health (same code the JUICE_INADEQUATE alert reads) and
+        # freezes it per ticker; the engine only consumes the verdict.
+        juice = tk.get("juice") or {}
+        if juice.get("inadequate"):
+            triggers[TriggerRule.JUICE_HURDLE_FAIL] = {"juice": juice}
 
     # Short-leg triggers — shared enrich_short signals per open short.
     for sc in position.get("short_calls", []):
@@ -880,12 +894,17 @@ def evaluate(market: dict, state: dict, now: datetime,
     market = dict(market)
     market.setdefault("roll_ledger", (state.get("roll_ledger") or {}).get("rolls", []))
     params = autopilot_params.resolve(state)
+    index_mode = strategy_mode.is_index(state)
 
     for p in positions:
         t = p.get("ticker", "")
-        evald = _evaluate_position(p, market, now, params)
+        evald = _evaluate_position(p, market, now, params, index_mode=index_mode)
         triggers, features = evald["triggers"], evald["features"]
         dom = _dominant(triggers)
+        if index_mode and dom and dom[1] == ActionType.EXIT:
+            # Unreachable (no EXIT rule is evaluated in index mode) — a hard
+            # stop so a future EXIT rule can never slip through unreviewed.
+            raise AssertionError(f"EXIT recommendation in index mode for {t}: {dom[0]}")
         existing = open_by_pos.get(t, [])
         existing_actions = [r for r in existing if r.get("action_type") != ActionType.NO_ACTION]
         existing_clear = [r for r in existing if r.get("action_type") == ActionType.NO_ACTION]
@@ -917,8 +936,9 @@ def evaluate(market: dict, state: dict, now: datetime,
                 out.append(_all_clear_rec(p, features, now))
             # else: an unexpired ALL_CLEAR already covers this position.
 
-    # ENTER — worst-signal-wins over the frozen candidate list.
-    for candidate in market.get("entry_candidates") or []:
+    # ENTER — worst-signal-wins over the frozen candidate list. Single-stock
+    # entries only: index mode accumulates through its own cards.
+    for candidate in ([] if index_mode else market.get("entry_candidates") or []):
         t = (candidate.get("ticker") or "").upper()
         if not t or any(p.get("ticker", "").upper() == t for p in positions):
             continue

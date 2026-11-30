@@ -1581,12 +1581,22 @@ def get_settings(state: dict) -> dict:
     }
 
 
+# Evaluators that recommend EXITING a position. strategy_mode INDEX_ACCUMULATION
+# never evaluates them (never sells on its own); legacy runs every one unchanged.
+INDEX_MODE_BYPASSED = (check_kill_switch, check_whipsaw_exit, check_circuit_breaker,
+                       check_juice_inadequate)
+
+
 def evaluate(state: dict) -> list[dict]:
     """All candidate alerts for the current state. One evaluator failing (e.g. a
     provider hiccup inside kill_switch) never sinks the others."""
     enabled = get_settings(state)["enabled"]
     candidates = []
+    import strategy_mode
+    skip = INDEX_MODE_BYPASSED if strategy_mode.is_index(state) else ()
     for fn in EVALUATORS:
+        if fn in skip:
+            continue   # index mode: the single-stock exit rule is never evaluated
         try:
             for a in fn(state):
                 if enabled.get(a["type"], True):

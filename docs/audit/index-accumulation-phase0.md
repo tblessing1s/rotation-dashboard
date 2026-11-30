@@ -1401,8 +1401,8 @@ sells, so the rule only ever decides whether to *write* a call.
       - Caveats: "substantially identical" is not IRS-defined (tax pro). The wash
         window counts buys in **every** account, IRAs included, and **dividend
         reinvestment**, so DRIP must be off on a fund being loss-swapped.
-28. **Coverage rule:** accept the premium floor + 50% strong-trend coverage,
-    measured in shadow first?
+28. ~~Coverage rule~~ — **answered (2026-11-30): accepted.** The 0.10%/wk premium
+    floor, plus 50% coverage in strong GREEN uptrends, measured in shadow first.
 21. **Depth values:** accept the proposed OTM +0.5×ATR / ATM−0.5×ATR / ITM −1.0×ATR
     defaults, or give your own?
 
@@ -1410,3 +1410,27 @@ sells, so the rule only ever decides whether to *write* a call.
 
 **HARD STOP.** Phase 0 is complete. No Phase 1 code will be written until Travis
 approves this audit and answers the questions above.
+
+
+---
+
+## Phase 1 progress
+
+**Approved by Travis 2026-11-30.** Steps land in order, each with tests.
+
+- **Step 1 — strategy mode: DONE.**
+  - `strategy_mode.py`: per-book `SINGLE_STOCK_LEGACY` (default) /
+    `INDEX_ACCUMULATION`, with `/api/strategy-mode` and a Settings switch.
+  - **Never evaluated in INDEX mode:**
+    - the engine's kill switch, circuit breaker, whipsaw, delta-coverage EXIT,
+      planned-exit DTE and juice-hurdle rules (with a hard assert if an EXIT ever
+      appears);
+    - single-stock ENTER recommendations;
+    - the breaker auto-exit;
+    - the kill-switch / whipsaw / breaker / juice-inadequate alerts;
+    - the Level 5 entry gate, replaced by `index_entry_gate` (whole shares, partial
+      blocks allowed, buy-writes in whole blocks, no margin above the reserve);
+    - the RED "management only" chain lock.
+  - **Legacy:** the full suite is unchanged (XLK / GDDY-stand-in / SPCX green).
+  - **New tests:** `test_strategy_mode.py`, including the −20% / below-200-DMA
+    zero-exit fixture with every exit rule booby-trapped.
