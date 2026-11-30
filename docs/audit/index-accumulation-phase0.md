@@ -1259,10 +1259,38 @@ This replaces Step 6's fixed starter → 2×SPY → rotation sequence (Q26).
 24. **Reserve top-up:** when roll-downs haven't built the reserve to its 2%-per-block
     target, should contributions top it up before buying shares, or should it fill
     only from roll-down intrinsic?
-25. **Partial-block buys in INDEX mode:** allow whole-share buys below 100 (calls
-    still only on complete blocks)?
-26. **Target mix** across S&P 500 / Nasdaq-100 / Russell 2000 for the "most
-    underweight next" rule.
+25. ~~Partial-block buys~~ — **answered (2026-11-30): yes in INDEX mode**, with the
+    buy ticket's **default quantity = 1 lot (100 shares)**. Any whole-share quantity is
+    accepted. Calls are only ever written on complete blocks. Legacy keeps the
+    round-lot rule (`executor.py:3048-3052`) byte-identical.
+26. **Target mix:** Travis is unsure, and asked whether it matters given overlap.
+    - S&P 500 vs Nasdaq-100 overlap heavily: the Nasdaq-100 names are mostly S&P 500
+      members and a large share of its weight. So that split is mostly a **tech
+      tilt**, not diversification.
+    - The Russell 2000 (small caps) has essentially **no** overlap with either. It is
+      the only real diversifier.
+    - Proposed default: S&P 50 / Nasdaq 25 / Russell 25, editable. Alternative: a
+      "cashflow-only" mode, where the next block goes to the best income per dollar.
+27. **Swap (consolidation) what-if.** Travis asked for a way to tell whether moving,
+    e.g., SPYM → SPY, or one index → another, is better or worse for cash flow. This
+    **conflicts with "never sell"** (DO-NOT: "Do NOT recommend selling shares in
+    INDEX mode under any condition"). Proposal:
+    - a Travis-initiated, read-only **calculator**, never a recommendation or card;
+    - it always shows the **no-sale alternative** (keep the shares, send new money to
+      the target fund) beside the swap.
+    Metric:
+
+    ```
+    income_gain/mo = typical_income/mo(target, $ after costs) − typical_income/mo(source, $)
+                     (conservative medians, each fund at its own cadence, net of spread)
+    one_time_cost  = tax on gain (holding period → LT or ST rate)
+                     + est. spreads/fees + buyback of any open calls on the shares sold
+                     + leftover-cash drag (fragments that don't make a whole target lot)
+    breakeven_months = one_time_cost / income_gain   (∞ if gain ≤ 0 → "worse")
+    plus: Δ blocks-to-freedom, Δ freedom gauge, Δ index exposure (same index or a shift)
+    ```
+
+    Open: whether Travis wants a manual consolidation exception to "never sell" at all.
 21. **Depth values:** accept the proposed OTM +0.5×ATR / ATM−0.5×ATR / ITM −1.0×ATR
     defaults, or give your own?
 
