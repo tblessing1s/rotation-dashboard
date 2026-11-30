@@ -1256,14 +1256,23 @@ This replaces Step 6's fixed starter → 2×SPY → rotation sequence (Q26).
       - then live behind `CFM_LIVE_TRADING` and the autopilot master switch, which
         remains as the off switch;
       - a push notification after every automatic action.
-24. **Reserve top-up:** when roll-downs haven't built the reserve to its 2%-per-block
+24. *(Answered 2026-11-30: **reserve first.** Each contribution tops the
+    position-management reserve up to its target before any of it buys shares.
+    Roll-down intrinsic still flows in automatically. Ledger: a
+    `contribution` split into a reserve top-up + deployable remainder, derived,
+    never hand-entered.)*
+    **Reserve top-up:** when roll-downs haven't built the reserve to its 2%-per-block
     target, should contributions top it up before buying shares, or should it fill
     only from roll-down intrinsic?
 25. ~~Partial-block buys~~ — **answered (2026-11-30): yes in INDEX mode**, with the
     buy ticket's **default quantity = 1 lot (100 shares)**. Any whole-share quantity is
     accepted. Calls are only ever written on complete blocks. Legacy keeps the
     round-lot rule (`executor.py:3048-3052`) byte-identical.
-26. **Target mix:** Travis is unsure, and asked whether it matters given overlap.
+26. *(Answered 2026-11-30: **cashflow-only for now.** Each new block goes to the
+    deck fund with the best conservative income per dollar (Step 6
+    `JUICE_PER_DOLLAR`, dividends included). A target mix stays an optional later
+    setting.)*
+    **Target mix:** Travis is unsure, and asked whether it matters given overlap.
     - S&P 500 vs Nasdaq-100 overlap heavily: the Nasdaq-100 names are mostly S&P 500
       members and a large share of its weight. So that split is mostly a **tech
       tilt**, not diversification.
