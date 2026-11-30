@@ -1574,3 +1574,27 @@ approves this audit and answers the questions above.
       completed month-ends. 2 months doesn't unlock it, 3 does, a dip resets it,
       and the month in progress never counts.
   - A collapsed "More": account value, light, reserve, cash, other holdings.
+- **Step 8 — alerts: DONE.**
+  - `index_alerts.py` builds candidates; `alerts.check_index_game` (index mode only)
+    feeds them through the existing pipeline: per-type on/off settings, fingerprint
+    de-dup (one push per condition), auto-resolve, log, notifier.
+  - **New types:** INDEX_ROLL_DUE, INDEX_EXDIV_RISK (HIGH), INDEX_STRIKE_FLOOR,
+    INDEX_ROLL_ESCALATION (HIGH), INDEX_BLOCK_COMPLETE, INDEX_ACHIEVEMENT,
+    INDEX_SWAP_OPPORTUNITY.
+  - **Deep links:** roll-type alerts open the roll on Positions; blocks and
+    achievements open Freedom; swaps open the Fund Deck.
+  - **No alert ever triggers an execution:** `index_alerts` imports no execution
+    path (test-pinned), and a test booby-traps the executor through a full
+    `alerts.run`.
+  - `alerts.py` still imports none of the zero-authority modules directly.
+
+## Phase 1 status — all 8 steps landed (2026-11-30)
+
+What still gates "live":
+1. **Shadow review (~14 days):** compare the Calibration "Index blocks" numbers
+   with Schwab statements.
+2. **Graduating the index roll rules into autopilot** — they are advisory today;
+   the existing autopilot still rolls by the legacy table — is a reviewed code
+   change, per Travis's auto-management + budget decisions.
+3. **Open inputs:** the starter fund, the contribution per paycheck, the tax rate,
+   and whether the reserve covers non-index covered blocks.
