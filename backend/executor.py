@@ -913,6 +913,12 @@ def _execute(payload: dict, now: datetime | None = None) -> dict:
         else:
             _enforce_shares_account_gate(payload, ticker, stock_price)
 
+    if action in ("sell_short", "sell_shares"):
+        import strategy_mode
+        _cst = log.load_state()
+        if strategy_mode.is_index(_cst):
+            _enforce_index_coverage(_cst, action, payload, ticker, contracts)
+
     state = log.load_state()
     position = _ensure_position(state, ticker)
 
@@ -3019,6 +3025,34 @@ def acknowledge_diff(diff_id: str, ack_reason: str) -> dict:
     d = reconcile.ack_diff(state, diff_id, ack_reason)
     log.save_state(state)
     return {"success": True, "status": "acknowledged", "diff_id": diff_id, "diff": d}
+
+
+def _enforce_index_coverage(state, action, payload, ticker, contracts):
+    """INDEX mode coverage invariant [HARD_CFM_RULE]: every short call is covered by
+    100 shares OF THE SAME FUND — counted from the log (fund_deck.owned_shares and
+    replay_short_calls), never the mirror, and never across symbols (SPYM shares
+    can't cover a SPY call). Refuses a new call beyond the fund's whole blocks, and
+    a share sale that would leave an open call uncovered (use the one-ticket
+    unwind for that). No override: there is no reason to be naked."""
+    import fund_deck
+    t = (ticker or "").upper()
+    shares = int(fund_deck.owned_shares(state).get(t, 0))
+    open_c = sum(int(l.get("contracts") or 0) for l in replay_short_calls(t, state))
+    if action == "sell_short":
+        new_c = int(contracts or 0)
+        if open_c + new_c > shares // config.SHARES_PER_LOT:
+            raise ValueError(
+                f"Coverage: {t} has {shares} shares ({shares // config.SHARES_PER_LOT} block(s)) "
+                f"and {open_c} call(s) open — selling {new_c} more would leave a call "
+                f"uncovered. Calls are only written against whole 100-share blocks of the "
+                f"same fund.")
+    else:
+        sell = int(payload.get("qty") or (int(contracts or 0) * config.SHARES_PER_LOT))
+        if open_c and (shares - sell) < open_c * config.SHARES_PER_LOT:
+            raise ValueError(
+                f"Coverage: selling {sell} {t} shares would leave {open_c} open call(s) "
+                f"without 100 shares each. Close the calls with the shares on one ticket "
+                f"(unwind) instead.")
 
 
 def _stash_and_enforce_gate(payload, gate):

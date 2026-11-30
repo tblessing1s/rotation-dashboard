@@ -22,6 +22,7 @@ import PnLTab from "./components/PnLTab.jsx";
 import DayTradePanel from "./components/DayTradePanel.jsx";
 import FundDeck from "./components/FundDeck.jsx";
 import IndexShadow from "./components/IndexShadow.jsx";
+import IndexRollAdvice from "./components/IndexRollAdvice.jsx";
 
 // "Calibration" is a DIAGNOSTIC surface, deliberately its own tab and
 // deliberately off the daily monitoring path (Overview / Scan): the gate
@@ -366,6 +367,7 @@ export default function App() {
             {tab === "Calibration" && (
               <div className="space-y-4">
                 <IndexShadow key={accountNonce} />
+                <IndexRollAdvice key={`roll-${accountNonce}`} />
                 <GateTelemetry />
                 <ShadowCalibration />
                 <DryPowderSleeve />

@@ -578,6 +578,8 @@ export const api = {
   indexLedger: () => request("/api/index/ledger"),
   // Step 3 block metrics — SHADOW (zero authority), shown on the Calibration tab.
   indexMetrics: () => request("/api/index/metrics"),
+  // Step 5 index roll rules — ADVISORY / shadow; places nothing.
+  indexRollAdvice: () => request("/api/index/roll-advice"),
   logContribution: (amount, date, note) =>
     request("/api/index/contribution", { method: "POST", body: JSON.stringify({ amount, date, note }) }),
   logDoodad: (amount, note, date) =>

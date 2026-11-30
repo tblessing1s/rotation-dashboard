@@ -64,3 +64,13 @@ def api_index_reserve():
         return jsonify(rollup_reserve.summary(log.load_state()))
     except Exception as e:  # noqa: BLE001
         return _err(e)
+
+
+@index_bp.route("/api/index/roll-advice", methods=["GET"])
+def api_index_roll_advice():
+    """Step 5 index roll rules — ADVISORY / SHADOW (index_roll_rules.py)."""
+    try:
+        import index_roll_rules
+        return jsonify(index_roll_rules.live())
+    except Exception as e:  # noqa: BLE001
+        return _err(e)

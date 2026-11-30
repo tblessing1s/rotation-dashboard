@@ -1,0 +1,475 @@
+"""Index roll rules (index-accumulation Phase 1, Step 5) — ADVISORY, SHADOW FIRST.
+
+For every open call on an index fund this computes what the index rulebook WOULD
+do, side by side with whatever the existing engine does. It places nothing and is
+read by no decision path; graduating any of it is a reviewed code change. Every
+bind (strike floor, rally escalation) is appended to a log for review.
+
+Rules (Travis's decisions, 2026-11-29/30):
+
+* STRIKE DEPTH from the market light — GREEN writes OTM (spot + 0.5 ATR), YELLOW
+  slightly ITM (spot - 0.5 ATR), RED deeper ITM (spot - 1.0 ATR)
+  (``config.INDEX_STRIKE_DEPTH_ATR``). Moves inside the 0.25 ATR deadband are
+  ignored.
+* STRIKE FLOOR — a roll-DOWN never goes below the fund's cost basis (+ an ATR
+  offset, default 0). When it binds the call rolls out in time at the floor, or is
+  paused if that doesn't pay the premium floor. Every bind is logged.
+* ROLL BUDGET (accepted 2026-11-30) — the most a roll may cost:
+      min( this block's share of the reserve,
+           4 weeks of this block's conservative premium,
+           25% of the reserve per week, less what this week already spent )
+* RALLY LADDER — the highest strike up to the light's target whose net cost fits
+  the budget, out to 6 weeks; a credit always fits. (a) credit roll, (b) reserve-
+  paid debit, (c) nothing fits -> escalate to Travis (logged), with the cheapest
+  roll that avoids assignment noted as the fallback.
+* EX-DIVIDEND GUARD — within 3 trading days of an ex-date, a call whose remaining
+  time value is below the dividend is flagged for a roll (early-assignment risk).
+* COVERAGE (accepted, shadow) — skip writing when the premium is below 0.10% of
+  the block's value per week; in a strong GREEN uptrend, a fund with 2+ blocks
+  keeps calls on only half of them (changes only at roll time).
+
+Premiums are MODEL estimates (Black-Scholes at trailing realized vol, the same
+engine as the Fund Deck), not live quotes — this is a shadow comparison.
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import threading
+from datetime import date, datetime, timedelta, timezone
+
+import config
+import logging_handler as log
+
+LOT = config.SHARES_PER_LOT
+DEADBAND_ATR = config.ROLL_TARGET_DEADBAND_ATR_MULT          # 0.25 (existing)
+FLOOR_ATR_OFFSET = 0.0                 # PROPOSED_DEFAULT (spec): floor = basis + offset x ATR
+BUDGET_PAYBACK_WEEKS = 4               # accepted 2026-11-30
+BUDGET_WEEKLY_PCT = 25.0               # accepted 2026-11-30: % of the reserve per week
+MAX_ROLL_OUT_WEEKS = 6                 # accepted 2026-11-30
+PREMIUM_FLOOR_WK_PCT = 0.10            # accepted 2026-11-30: % of block value per week
+STRONG_TREND_COVERAGE_PCT = 50.0       # accepted 2026-11-30 (shadow)
+EX_DIV_WINDOW_TRADING_DAYS = 3         # spec
+_lock = threading.Lock()
+
+
+def _today() -> date:
+    return datetime.now(timezone.utc).date()
+
+
+def _day(v) -> date | None:
+    try:
+        return datetime.strptime(str(v)[:10], "%Y-%m-%d").date()
+    except (TypeError, ValueError):
+        return None
+
+
+def _round_strike(x: float) -> float:
+    return round(x * 2) / 2
+
+
+def trading_days_until(d: date, today: date) -> int:
+    n, cur = 0, today
+    while cur < d:
+        cur += timedelta(days=1)
+        if cur.weekday() < 5:
+            n += 1
+    return n
+
+
+# ---------------------------------------------------------------------------
+# Pure pieces
+# ---------------------------------------------------------------------------
+def light_target(spot: float, atr: float, light: str | None) -> float:
+    mult = config.INDEX_STRIKE_DEPTH_ATR.get(light or "", config.INDEX_STRIKE_DEPTH_ATR["yellow"])
+    return _round_strike(spot + mult * atr)
+
+
+def strike_floor(cost_basis: float | None, atr: float) -> float | None:
+    if not cost_basis:
+        return None
+    return math.ceil((cost_basis + FLOOR_ATR_OFFSET * atr) * 2) / 2
+
+
+def call_value(spot: float, strike: float, dte: int, sigma: float, q: float = 0.0) -> float:
+    import indicators
+    if dte <= 0:
+        return max(spot - strike, 0.0)
+    return indicators._bs_call_price(spot, strike, dte / 365.0, config.RISK_FREE_RATE, sigma, q)
+
+
+def budget(*, reserve: float, block_share: float, weekly_premium_block: float | None,
+           spent_this_week: float, contracts: int) -> dict:
+    """The roll budget for one leg (all its contracts)."""
+    share = max(0.0, reserve) * block_share
+    payback = (weekly_premium_block or 0.0) * BUDGET_PAYBACK_WEEKS * contracts
+    weekly = max(0.0, max(0.0, reserve) * BUDGET_WEEKLY_PCT / 100.0 - spent_this_week)
+    amt = max(0.0, min(share, payback, weekly))
+    binding = min((("reserve_share", share), ("payback", payback), ("weekly_cap", weekly)),
+                  key=lambda x: x[1])[0]
+    return {"amount": round(amt, 2), "reserve_share": round(share, 2),
+            "payback_limit": round(payback, 2), "weekly_remaining": round(weekly, 2),
+            "binding": binding}
+
+
+def best_roll(*, spot: float, sigma: float, q: float, current_strike: float, buyback: float,
+              contracts: int, target: float, floor: float | None, budget_amt: float,
+              cadence_days: int) -> dict:
+    """Search strikes between the current strike and the light's target (never
+    below the floor) and expirations of 1..MAX_ROLL_OUT_WEEKS cycles. Returns the
+    choice by the ladder and every candidate considered."""
+    lo, hi = sorted((current_strike, target))
+    if floor is not None:
+        # The floor cuts off strikes below cost basis on the way DOWN only; it
+        # never lifts the search above the call's current strike.
+        lo = max(lo, min(floor, current_strike))
+        hi = max(hi, lo)
+    strikes = []
+    k = _round_strike(lo)
+    while k <= hi + 1e-9:
+        strikes.append(k)
+        k = _round_strike(k + 0.5)
+    if not strikes:
+        strikes = [_round_strike(max(current_strike, floor or current_strike))]
+    step = max(7, cadence_days)
+    dtes = [d for d in range(step, MAX_ROLL_OUT_WEEKS * 7 + 1, step)] or [7]
+    cands = []
+    for k in strikes:
+        for dte in dtes:
+            prem = call_value(spot, k, dte, sigma, q)
+            intrinsic = max(spot - k, 0.0)
+            net = (prem - buyback) * LOT * contracts
+            cands.append({"strike": k, "dte": dte, "premium_ps": round(prem, 3),
+                          "extrinsic_ps": round(max(prem - intrinsic, 0.0), 3),
+                          "net": round(net, 2),
+                          "extrinsic_per_week": round(max(prem - intrinsic, 0.0) * LOT * contracts
+                                                      * 7 / dte, 2)})
+    fits = [c for c in cands if c["net"] >= -budget_amt - 1e-9]
+    want_up = target > current_strike
+    if fits:
+        key = ((lambda c: (c["strike"], c["net"] >= 0, c["extrinsic_per_week"])) if want_up
+               else (lambda c: (-abs(c["strike"] - target), c["extrinsic_per_week"])))
+        choice = max(fits, key=key)
+        branch = "a_credit" if choice["net"] >= 0 else "b_reserve_debit"
+    else:
+        choice, branch = None, "c_escalate"
+    fallback = min(cands, key=lambda c: (-c["net"], -c["strike"])) if cands else None
+    return {"choice": choice, "branch": branch, "fallback": fallback,
+            "candidates": len(cands)}
+
+
+def strong_uptrend(df, atr: float | None, light: str | None) -> bool:
+    """GREEN, close above a rising 20-day average, and up at least 2 ATR% in 4 weeks."""
+    if light != "green" or df is None or len(df) < 41 or not atr:
+        return False
+    c = df["Close"].astype(float)
+    ma = c.rolling(20).mean()
+    last = float(c.iloc[-1])
+    gain_pct = (last / float(c.iloc[-21]) - 1) * 100
+    atr_pct = atr / last * 100
+    return bool(last > ma.iloc[-1] and ma.iloc[-1] > ma.iloc[-6] and gain_pct >= 2 * atr_pct)
+
+
+# ---------------------------------------------------------------------------
+# One leg
+# ---------------------------------------------------------------------------
+def advise_leg(leg: dict, *, ticker: str, spot: float, atr: float, sigma: float, q: float,
+               light: str | None, cost_basis: float | None, mark: float | None,
+               entry_extrinsic: float | None, dividend: dict | None, cadence: str,
+               weekly_premium_block: float | None, reserve: float, block_share: float,
+               spent_this_week: float, today: date) -> dict:
+    """The index rulebook's advice for one open call. PURE."""
+    k = float(leg["strike"])
+    contracts = int(leg.get("contracts") or 0)
+    exp = _day(leg.get("expiration"))
+    dte = max(0, (exp - today).days) if exp else None
+    intrinsic = max(spot - k, 0.0)
+    buyback = mark if mark is not None else call_value(spot, k, dte or 0, sigma, q)
+    extrinsic_left = max(buyback - intrinsic, 0.0)
+    captured = (1 - extrinsic_left / entry_extrinsic) * 100 if entry_extrinsic else None
+
+    target = light_target(spot, atr, light)
+    floor = strike_floor(cost_basis, atr)
+    flags, binds = [], []
+
+    floored_target = target
+    if target < k and floor is not None and target < floor:
+        # The floor only stops a roll-DOWN going below cost basis; it never turns
+        # one into a roll-up. A call already at/below the floor rolls OUT in time at
+        # its own strike (or is paused if that doesn't pay).
+        floored_target = min(k, max(floor, target))
+        binds.append({"kind": "strike_floor", "light_target": target, "floor": floor,
+                      "cost_basis": cost_basis})
+        flags.append(f"Strike floor: won't roll below cost basis {floor} — "
+                     + (f"target {target} raised to {floored_target}" if floored_target > target and floored_target < k
+                        else f"roll out in time at {k} instead of down to {target}"))
+
+    within_deadband = abs(floored_target - k) <= DEADBAND_ATR * atr
+    due_reasons = []
+    if captured is not None and captured >= config.ROLL_EXTRINSIC_CAPTURED_PCT:
+        due_reasons.append(f"{captured:.0f}% of the time value captured")
+    if dte is not None and dte <= config.EXPIRY_WARN_DTE:
+        due_reasons.append(f"{dte} day(s) to expiry")
+
+    exdiv = None
+    if dividend and dividend.get("ex_date") and dividend.get("amount"):
+        ex = _day(dividend["ex_date"])
+        if ex and ex >= today and (exp is None or ex <= exp):
+            td = trading_days_until(ex, today)
+            if td <= EX_DIV_WINDOW_TRADING_DAYS and extrinsic_left < float(dividend["amount"]):
+                exdiv = {"ex_date": ex.isoformat(), "trading_days": td,
+                         "dividend": float(dividend["amount"]),
+                         "extrinsic_left": round(extrinsic_left, 3)}
+                due_reasons.append("ex-dividend assignment risk")
+                flags.append(f"Ex-dividend {ex.isoformat()}: time value left ${extrinsic_left:.2f} "
+                             f"< dividend ${float(dividend['amount']):.2f} — roll before it")
+
+    b = budget(reserve=reserve, block_share=block_share, weekly_premium_block=weekly_premium_block,
+               spent_this_week=spent_this_week, contracts=contracts)
+    cadence_days = config.FUND_DECK_CADENCE_DAYS.get(cadence, 7)
+    plan = best_roll(spot=spot, sigma=sigma, q=q, current_strike=k, buyback=buyback,
+                     contracts=contracts, target=floored_target if not within_deadband else k,
+                     floor=floor, budget_amt=b["amount"], cadence_days=cadence_days)
+
+    block_value = spot * LOT * contracts
+    premium_floor = PREMIUM_FLOOR_WK_PCT / 100.0 * block_value
+    action = "hold"
+    choice = plan["choice"]
+    if due_reasons:
+        if choice is None:
+            action = "escalate"
+            binds.append({"kind": "rally_escalation", "target": floored_target,
+                          "budget": b["amount"], "fallback": plan["fallback"]})
+            flags.append("No roll fits the budget — your call. Fallback: the cheapest roll that "
+                         "avoids assignment, if the reserve can pay it.")
+        elif choice["extrinsic_per_week"] < premium_floor:
+            action = "pause"
+            flags.append(f"Premium ${choice['extrinsic_per_week']:.0f}/wk is below the "
+                         f"{PREMIUM_FLOOR_WK_PCT}%/wk floor (${premium_floor:.0f}) — let this call go, "
+                         "don't write another")
+        else:
+            action = "roll"
+    return {
+        "ticker": ticker, "strike": k, "contracts": contracts,
+        "expiration": exp.isoformat() if exp else None, "dte": dte,
+        "spot": round(spot, 2), "light": light, "atr": round(atr, 3),
+        "extrinsic_left_ps": round(extrinsic_left, 3),
+        "captured_pct": round(captured, 1) if captured is not None else None,
+        "light_target": target, "floor": floor, "target": floored_target,
+        "within_deadband": within_deadband,
+        "due": bool(due_reasons), "due_reasons": due_reasons,
+        "action": action, "branch": plan["branch"] if due_reasons else None,
+        "choice": choice if due_reasons else None,
+        "fallback": plan["fallback"] if action == "escalate" else None,
+        "budget": b, "ex_dividend": exdiv, "flags": flags, "binds": binds,
+        "premium_floor_week": round(premium_floor, 2),
+    }
+
+
+# ---------------------------------------------------------------------------
+# The book
+# ---------------------------------------------------------------------------
+def _cost_basis(state: dict, ticker: str) -> float | None:
+    """Weighted-average cost of the fund's open purchase lots (the log, not the
+    mirror). Per-block assignment of lots to calls can refine this later."""
+    import swap_opportunities
+    lots = [l for l in swap_opportunities.tax_lots(state).get(ticker, []) if l.get("price") is not None]
+    n = sum(l["qty"] for l in lots)
+    return round(sum(l["qty"] * l["price"] for l in lots) / n, 4) if n else None
+
+
+def _spent_this_week(state: dict, today: date) -> float:
+    import rollup_reserve
+    wk = today.isocalendar()[:2]
+    return sum(-m["amount"] for m in rollup_reserve.replay(state)["moves"]
+               if m["kind"] == "roll_up_paid" and _day(m["date"])
+               and _day(m["date"]).isocalendar()[:2] == wk)
+
+
+def advise(state: dict, *, market: dict, light: str | None, today: date | None = None) -> dict:
+    """Advice for every open call on a deck fund. ``market`` maps ticker ->
+    {spot, atr, sigma, q, df, mark_by_strike, dividend, cadence, weekly_premium_block}."""
+    import executor
+    import fund_deck
+    import rollup_reserve
+
+    today = today or _today()
+    held = fund_deck.owned_shares(state)
+    reserve = rollup_reserve.summary(state, today)["balance"]
+    spent = _spent_this_week(state, today)
+    covered_value = {}
+    legs_by_t = {}
+    for t in market:
+        legs = [l for l in executor.replay_short_calls(t, state) if int(l.get("contracts") or 0) > 0]
+        legs_by_t[t] = legs
+        c = sum(int(l["contracts"]) for l in legs)
+        blocks = min(held.get(t, 0) // LOT, c)
+        if market[t].get("spot"):
+            covered_value[t] = blocks * LOT * market[t]["spot"]
+    total_cov = sum(covered_value.values()) or 0.0
+
+    out, coverage = [], []
+    for t, m in market.items():
+        if not m.get("spot") or not m.get("atr") or not m.get("sigma"):
+            continue
+        basis = _cost_basis(state, t)
+        c_total = sum(int(l["contracts"]) for l in legs_by_t[t]) or 1
+        for leg in legs_by_t[t]:
+            share = (covered_value.get(t, 0.0) / total_cov * int(leg["contracts"]) / c_total
+                     if total_cov else 0.0)
+            out.append(advise_leg(
+                leg, ticker=t, spot=m["spot"], atr=m["atr"], sigma=m["sigma"], q=m.get("q", 0.0),
+                light=light, cost_basis=basis,
+                mark=(m.get("mark_by_strike") or {}).get(float(leg["strike"])),
+                entry_extrinsic=leg.get("entry_extrinsic_per_share"),
+                dividend=m.get("dividend"), cadence=m.get("cadence", "weekly"),
+                weekly_premium_block=m.get("weekly_premium_block"),
+                reserve=reserve, block_share=share, spent_this_week=spent, today=today))
+        blocks = held.get(t, 0) // LOT
+        strong = strong_uptrend(m.get("df"), m.get("atr"), light)
+        want = (math.floor(blocks * STRONG_TREND_COVERAGE_PCT / 100) if (strong and blocks >= 2)
+                else blocks)
+        have = sum(int(l["contracts"]) for l in legs_by_t[t])
+        coverage.append({"ticker": t, "blocks": blocks, "calls_open": have,
+                         "strong_uptrend": strong, "suggested_calls": want,
+                         "note": ("strong GREEN uptrend: leave half the blocks free to run — "
+                                  "don't re-write the extra calls when they come due"
+                                  if strong and blocks >= 2 and have > want else None)})
+    return {"authority": "none", "shadow": True, "as_of": today.isoformat(), "light": light,
+            "reserve": reserve, "spent_this_week": round(spent, 2),
+            "legs": out, "coverage": coverage,
+            "rules": {"depth_atr": config.INDEX_STRIKE_DEPTH_ATR, "deadband_atr": DEADBAND_ATR,
+                      "floor_atr_offset": FLOOR_ATR_OFFSET, "payback_weeks": BUDGET_PAYBACK_WEEKS,
+                      "weekly_budget_pct": BUDGET_WEEKLY_PCT, "max_roll_out_weeks": MAX_ROLL_OUT_WEEKS,
+                      "premium_floor_wk_pct": PREMIUM_FLOOR_WK_PCT,
+                      "strong_trend_coverage_pct": STRONG_TREND_COVERAGE_PCT,
+                      "ex_div_window_trading_days": EX_DIV_WINDOW_TRADING_DAYS}}
+
+
+def cap_cost(state: dict, tickers=None) -> dict:
+    """SHADOW measure of the coverage rule (accepted 2026-11-30). For every closed
+    call: upside given away = max(0, stock at close - max(strike, stock at open)) x
+    contracts x 100, against the time value it earned (net juice). cap_cost =
+    given away - earned: above 0 means the call cost more upside than it paid.
+    Grouped by the market light on the day the call was written (regime_history),
+    so "would half coverage in GREEN have paid?" can be read off after a few months."""
+    try:
+        import regime_history
+        light_by_day = {r.get("date"): r.get("published_regime") for r in regime_history.series()}
+    except Exception:  # noqa: BLE001 — the light is a grouping label only
+        light_by_day = {}
+    want = {t.upper() for t in tickers} if tickers else None
+    opens: dict[tuple, list[dict]] = {}
+    out: dict[str, dict] = {}
+    for e in sorted(log.derived_executions(state), key=log._history_order_key):
+        t = str(e.get("ticker") or "").upper()
+        if want is not None and t not in want:
+            continue
+        key = (t, log._strike_key(e.get("strike")))
+        if e.get("action") == "sell_short":
+            opens.setdefault(key, []).append(e)
+        elif e.get("action") == "close_short" and opens.get(key):
+            o = opens[key].pop(0)
+            k = float(e.get("strike") or 0)
+            s_open, s_close = o.get("stock_price"), e.get("stock_price")
+            if s_open is None or s_close is None:
+                continue
+            c = int(e.get("contracts") or 0)
+            given = max(0.0, float(s_close) - max(k, float(s_open))) * c * LOT
+            earned = log.close_economics(e)[2]
+            light = light_by_day.get(str(o.get("date") or "")[:10]) or "unknown"
+            g = out.setdefault(light, {"calls": 0, "given_away": 0.0, "earned": 0.0, "cap_cost": 0.0})
+            g["calls"] += 1
+            g["given_away"] = round(g["given_away"] + given, 2)
+            g["earned"] = round(g["earned"] + earned, 2)
+            g["cap_cost"] = round(g["given_away"] - g["earned"], 2)
+    return {"authority": "none", "by_light": out}
+
+
+def binds_path() -> str:
+    """The append-only review log of rule binds (outside state.json, like the other
+    shadow telemetry stores)."""
+    return os.path.join(config.DATA_DIR, "index_roll_binds.jsonl")
+
+
+def record_binds(advice: dict, path: str | None = None) -> int:
+    """Append each bind to the review log, once per (day, ticker, strike, kind).
+    Returns how many new lines were written. Best-effort; never raises."""
+    path = path or binds_path()
+    try:
+        with _lock:
+            seen = set()
+            if os.path.exists(path):
+                with open(path) as f:
+                    for line in f:
+                        try:
+                            r = json.loads(line)
+                            seen.add((r["date"], r["ticker"], r["strike"], r["kind"]))
+                        except (ValueError, KeyError):
+                            continue
+            n = 0
+            with open(path, "a") as f:
+                for leg in advice.get("legs", []):
+                    for b in leg.get("binds", []):
+                        key = (advice["as_of"], leg["ticker"], leg["strike"], b["kind"])
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        f.write(json.dumps({"date": advice["as_of"], "ticker": leg["ticker"],
+                                            "strike": leg["strike"], "light": advice.get("light"),
+                                            **b}, default=str) + "\n")
+                        n += 1
+            return n
+    except Exception:  # noqa: BLE001 — telemetry never breaks its caller
+        return 0
+
+
+def read_binds(limit: int = 100, path: str | None = None) -> list[dict]:
+    path = path or binds_path()
+    if not os.path.exists(path):
+        return []
+    with open(path) as f:
+        rows = [json.loads(l) for l in f if l.strip()]
+    return rows[-limit:]
+
+
+def live(state: dict | None = None) -> dict:
+    """advise() wired to cached bars, quotes, the mirror's marks and the deck."""
+    import data_handler
+    import dividends
+    import fund_deck
+    import index_metrics
+    import indicators
+
+    state = state if state is not None else log.load_state()
+    deck = fund_deck.deck(state, warm=False)
+    light = deck.get("regime")
+    deeds = {x["ticker"]: x for s in deck["sets"] for x in s["deeds"]}
+    metrics = index_metrics.live(state)
+    market = {}
+    for t, deed in deeds.items():
+        df = data_handler.get_daily(t)
+        if df is None or df.empty:
+            continue
+        q = data_handler.latest_quote(t) or {}
+        spot = float(q.get("price") or df["Close"].iloc[-1])
+        pos = log.find_position(state, t) or {}
+        marks = {}
+        for sc in pos.get("short_calls", []) or []:
+            v = sc.get("current_bid") if sc.get("current_bid") is not None else sc.get("current_cost")
+            if v is not None and sc.get("strike") is not None:
+                marks[float(sc["strike"])] = float(v)
+        hv = indicators.hist_vol(df)
+        yld = dividends.cached_annual_yield_pct(t, state)
+        market[t] = {"spot": spot, "atr": indicators.atr(df), "sigma": (hv or 0) / 100.0,
+                     "q": (yld or 0) / 100.0, "df": df, "mark_by_strike": marks,
+                     "dividend": dividends.cached_dividend(t),
+                     "cadence": "weekly" if deed.get("weeklies") else "monthly",
+                     "weekly_premium_block": (metrics["funds"].get(t) or {}).get(
+                         "conservative_weekly_juice_per_block")}
+    advice = advise(state, market=market, light=light)
+    record_binds(advice)
+    advice["recent_binds"] = read_binds(20)
+    advice["cap_cost"] = cap_cost(state, tickers=list(deeds))
+    return advice

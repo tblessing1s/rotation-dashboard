@@ -1500,3 +1500,32 @@ approves this audit and answers the questions above.
   - The index gate's no-margin check now subtracts the real reserve from cash.
   - **Open choice:** the target counts every covered block, legacy single stocks
     included.
+- **Step 5 — index roll rules (advisory / shadow) + coverage invariant: DONE.**
+  - **Coverage invariant (ENFORCED in INDEX mode):** `executor._enforce_index_coverage`
+    refuses a `sell_short` beyond the fund's whole blocks, and a `sell_shares`
+    that would leave an open call without 100 shares. It counts from the log
+    (`owned_shares` + `replay_short_calls`), same symbol only, so 100 SPYM + 0 SPY
+    means no SPY call. There is no override. Legacy is unchanged.
+  - **`index_roll_rules.py` + `/api/index/roll-advice`** — a "Call management
+    (index rules)" card on Calibration, ADVISORY · SHADOW. Not imported by any
+    decision path (test-pinned). Per open deck-fund call:
+    - depth from the light (GREEN +0.5 ATR, YELLOW −0.5, RED −1.0) with the
+      0.25 ATR deadband;
+    - the strike floor at cost basis (weighted average of the open lots). It cuts
+      off roll-downs below basis and **never** turns one into a roll-up: a call
+      already under the floor rolls out in time at its own strike;
+    - due when ≥ 80% of its time value is captured, at expiry, or on the ex-div
+      guard;
+    - budget = min(reserve share, 4 × weekly premium per block, 25% of the
+      reserve per week less this week's roll-ups);
+    - ladder: the highest strike ≤ target, out to 6 weeks, whose net fits the
+      budget — (a) credit, (b) reserve debit, (c) escalate with the cheapest
+      assignment-avoiding fallback;
+    - premium floor 0.10%/wk → "let it go";
+    - ex-div guard: ≤ 3 trading days and time value < dividend;
+    - strong-GREEN-uptrend half coverage (2+ blocks).
+  - Floor binds and escalations are appended once per day per leg to
+    `DATA_DIR/index_roll_binds.jsonl` for review.
+  - Cap-cost shadow (upside given away − time value earned, by light at writing).
+  - Premiums are model (BSM at realized vol). The live autopilot is untouched
+    until these rules graduate.
