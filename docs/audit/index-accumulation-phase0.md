@@ -887,7 +887,10 @@ caller.
    TRAVIS_EXTENSION setting (e.g. 25% → $89,333/yr = $7,444/mo). Call extrinsic is
    mostly short-term (ordinary) and qualified dividends are taxed lower, so a split
    rate (`juice_tax_rate`, `dividend_tax_rate`) is more accurate. Q22.
-2. **Starter fund:** IWM or SPYM? Given R7, SPYM has no weeklies, so its starter
+2. *(2026-11-30: Travis doesn't know yet; he'll decide from the Fund Deck. Phase 1
+   must keep `starter_fund` an unset, editable setting rather than a hard-coded
+   default.)*
+   **Starter fund:** IWM or SPYM? Given R7, SPYM has no weeklies, so its starter
    block earns almost no juice. How many `starter_blocks` (default 1)?
 3. *(Partly answered: paydays on the **15th and the 30th**, so model the 15th and the
    last day of the month (Feb has no 30th), shifted to the prior business day.
@@ -1140,7 +1143,10 @@ untouched for legacy.
 19. **Roll-up debits:** paid only from `rollup_reserve` (recommended), or may
     contributions or realized juice also fund them?
 20. ~~Strength signal~~ — **answered:** RED/YELLOW/GREEN regime sets ITM vs OTM.
-22. *(Travis unsure. Proposal: a labelled placeholder blended rate (25%), editable;
+22. *(Account type answered 2026-11-30: **taxable brokerage, for now**, so the
+    gross-up applies. The rate stays an editable estimate on the Fund Deck settings
+    (default 25%).)*
+    *(Travis unsure. Proposal: a labelled placeholder blended rate (25%), editable;
     calibrate from last year's return (total tax ÷ total income) or a tax pro.
     Key unknown: **account type**. In a Roth/traditional IRA the gross-up differs or
     vanishes. Tax nuance for the pro: deep-ITM covered calls can be "unqualified
