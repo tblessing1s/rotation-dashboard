@@ -576,6 +576,8 @@ export const api = {
   // Index-accumulation ledger: contributions, doodads (display only) and their
   // compensating reversals — each an appended event, never an edit.
   indexLedger: () => request("/api/index/ledger"),
+  // Step 3 block metrics — SHADOW (zero authority), shown on the Calibration tab.
+  indexMetrics: () => request("/api/index/metrics"),
   logContribution: (amount, date, note) =>
     request("/api/index/contribution", { method: "POST", body: JSON.stringify({ amount, date, note }) }),
   logDoodad: (amount, note, date) =>

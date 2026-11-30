@@ -1454,3 +1454,28 @@ approves this audit and answers the questions above.
       block) and asks "Paid from", with no circuit-breaker line;
     - the account-gate preview shows the index checks.
   - The reserve-first split of each contribution is derived in Step 4.
+- **Step 3 — derived block metrics (shadow): DONE.**
+  - `index_metrics.py` + `/api/index/metrics`, shown in an "Index blocks" card on
+    the Calibration tab (violet SHADOW · NO AUTHORITY). It is derived on read and
+    never persisted.
+  - **Per deck fund:**
+    - blocks, plus shares and dollars to the next block at the latest quote;
+    - conservative weekly calls per block — the realized median over the fund's
+      own call cycle once it has 20 weeks in the call program (weeks before its
+      first call don't count), **never above the model** (no optimistic input),
+      else the labelled model;
+    - dividends per block: booked trailing-12-month once a year exists, else the
+      quoted yield;
+    - monthly per block at ×365/7/12.
+  - **Book-wide:**
+    - conservative monthly passive (whole blocks only);
+    - weekly realized extrinsic (this week, 8-week average, per block);
+    - 8-week inflow (realized extrinsic + dividends + contributions; doodads
+      excluded);
+    - the next-block target (cashflow-only: best income per dollar, deck funds
+      only) with runner-up and ETA;
+    - the freedom gauge vs the grossed-up $67k after-tax target, plus blocks to
+      freedom.
+  - Non-deck holdings are listed, never counted.
+  - **Rollout:** ~14 days in shadow for Travis to compare against Schwab before
+    Steps 4–6 / the game UI rely on it.

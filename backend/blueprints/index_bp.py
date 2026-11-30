@@ -44,3 +44,13 @@ def api_index_doodad():
 @index_bp.route("/api/index/reverse", methods=["POST"])
 def api_index_reverse():
     return _write(lambda p: index_ledger.reverse_entry(p.get("id", ""), p.get("reason", "")))
+
+
+@index_bp.route("/api/index/metrics", methods=["GET"])
+def api_index_metrics():
+    """Step 3 block metrics — SHADOW, zero authority (index_metrics.py)."""
+    try:
+        import index_metrics
+        return jsonify(index_metrics.live())
+    except Exception as e:  # noqa: BLE001
+        return _err(e)

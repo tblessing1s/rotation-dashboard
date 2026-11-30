@@ -21,6 +21,7 @@ import PayoutsTab from "./components/PayoutsTab.jsx";
 import PnLTab from "./components/PnLTab.jsx";
 import DayTradePanel from "./components/DayTradePanel.jsx";
 import FundDeck from "./components/FundDeck.jsx";
+import IndexShadow from "./components/IndexShadow.jsx";
 
 // "Calibration" is a DIAGNOSTIC surface, deliberately its own tab and
 // deliberately off the daily monitoring path (Overview / Scan): the gate
@@ -364,6 +365,7 @@ export default function App() {
             {tab === "Fund Deck" && <FundDeck key={accountNonce} />}
             {tab === "Calibration" && (
               <div className="space-y-4">
+                <IndexShadow key={accountNonce} />
                 <GateTelemetry />
                 <ShadowCalibration />
                 <DryPowderSleeve />
