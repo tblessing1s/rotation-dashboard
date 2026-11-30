@@ -1309,8 +1309,33 @@ This replaces Step 6's fixed starter → 2×SPY → rotation sequence (Q26).
          30 days (SPYM → SPY are the same index *and* the same issuer — ask a tax
          pro). A cross-index move (S&P → Russell) is not "substantially identical".
 
-    Open: may the Fund Deck show a passive "swap opportunity" line (breakeven <
-    N months)? That is information on the page, never a card or alert.
+    **Decided (2026-11-30):**
+    - **Selling is manual only.** Only Travis can sell shares, never automatically and
+      never via a card or alert. This resolves Q16: the manual exit stays, Travis-
+      initiated; the breaker auto-exit is structurally off in INDEX mode.
+    - **The Fund Deck shows a quiet "swap opportunity" line** (information only) when
+      ALL of these hold:
+      1. **Tax-light shares:** the shares to sell are either held **≥ 1 year**
+         (long-term) or **at a loss** (price < that lot's cost).
+      2. **Proceeds buy ≥ 1 full lot** (100 shares) of the target fund.
+      3. **Cash flow improves:** income gain > 0 and breakeven ≤ `SWAP_BREAKEVEN_MONTHS`
+         (PROPOSED_DEFAULT 12).
+      4. **No call left uncovered:** only whole covered blocks (via `unwind_covered`)
+         or shares with no call on them may be sold.
+      5. **Wash-sale guard (loss sales):**
+         - the target must be a **different index** (S&P → Russell, not SPYM → SPY);
+         - **no buys of the source fund in the 30 days before**, and it warns that
+           the 30 days after are blocked too, which pauses that fund's contributions.
+    - **Prerequisite: per-lot tax tracking.** Derive lots (date, qty, price) from
+      `buy_shares` / `put_assigned` executions. The app's weighted-average basis
+      (`executor.py:5780`) cannot answer "held ≥ 1 year" or "this lot is at a loss".
+      Travis selects those lots at Schwab (specific-lot ID). This resolves Q7: per-lot
+      FIFO tracking is needed.
+    - **Caveat:** deep-ITM calls ("unqualified covered calls") can pause the 1-year
+      holding clock. Lots that carried RED-depth ITM calls get flagged "confirm with
+      a tax pro".
+    - **New setting:** a long-term capital-gains rate (estimate, default 15%), beside
+      the existing income-tax estimate.
 21. **Depth values:** accept the proposed OTM +0.5×ATR / ATM−0.5×ATR / ITM −1.0×ATR
     defaults, or give your own?
 
