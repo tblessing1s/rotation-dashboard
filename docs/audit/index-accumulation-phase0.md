@@ -1598,3 +1598,34 @@ What still gates "live":
    change, per Travis's auto-management + budget decisions.
 3. **Open inputs:** the starter fund, the contribution per paycheck, the tax rate,
    and whether the reserve covers non-index covered blocks.
+
+## Gamification pass (Travis: "more like a mobile game", 2026-11-30)
+
+`index_progression.py` (replayed from the log every read, never stored, zero
+authority) plus `GameBits.jsx` on the Freedom tab.
+
+- **XP and levels:** 250·L·(L+1) XP per level. Titles: Paycheck Player → Block
+  Builder → Income Engineer → Cashflow Captain → Freedom Seeker → Free Agent.
+- **XP sources:**
+  - blocks (+500; +250 for the first block in a fund);
+  - contributions (+1 per $10);
+  - index-fund call income (+1 per $1);
+  - dividends (+2 per $1);
+  - credit rolls (+25);
+  - weeks without a reserve draw (+10);
+  - milestones;
+  - weekly-quest bonuses.
+- **Never rewarded:** selling, swaps, trade count, roll-up debits (test-pinned).
+  Only deck (index) funds count, so legacy single-stock income doesn't level you up.
+- **Weekly quests:** Payday (only in weeks holding the 15th or month-end), Builder,
+  Collector, Steady hands. Past weeks' completions become bonus XP.
+- **Badges:** 21, with locked progress — blocks 1/5/10/25/50, the index trifecta
+  (S&P + Nasdaq + Russell), dividends, call income, freedom % (best reached),
+  credit streaks, Rat Race.
+- **UI:** player card (level, XP bar, chips, next-block and freedom rings), quests,
+  badge grid, a confetti + "Level up!" / "Badge unlocked" pop-up, and a floating
+  "Your turn" button on phones.
+  - The pop-up plays once per new unlock per device; that "already seen" memory is
+    browser-only (a per-viewer convenience). The first visit sets a baseline
+    without confetti.
+  - Respects reduced-motion.

@@ -156,6 +156,13 @@ def view(state: dict | None = None, today: date | None = None) -> dict:
     per_block = {t: f.get("monthly_per_block") for t, f in funds.items()}
     ach = index_achievements.achievements(state, tickers=tickers, per_block_monthly=per_block,
                                           gross_target=fr.get("gross_monthly_target"), today=today)
+    import index_progression
+    gross = fr.get("gross_monthly_target")
+    best_pct = max([fr.get("gauge_pct") or 0.0] +
+                   [m["passive"] / gross * 100 for m in ach.get("monthly_passive", []) if gross])
+    prog = index_progression.progression(state, achievements=ach, tickers=tickers,
+                                         groups=fund_deck.fund_sets(state), gauge_pct=best_pct,
+                                         today=today)
     owned = metrics["blocks_owned_total"]
     to_free = fr.get("blocks_to_freedom")
     try:
@@ -208,6 +215,7 @@ def view(state: dict | None = None, today: date | None = None) -> dict:
                                 achievements=ach, spendable=spendable,
                                 light_change=recent_light_change(today), today=today),
         "achievements": ach,
+        "progression": prog,
         "doodads": doodads,
         "reserve": metrics.get("reserve"),
         "weekly_inflow": metrics["weekly_inflow"],

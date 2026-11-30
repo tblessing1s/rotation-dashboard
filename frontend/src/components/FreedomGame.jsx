@@ -1,6 +1,7 @@
 import React from "react";
-import { api } from "../api.js";
+import { api, getActiveAccount } from "../api.js";
 import { Card, Loading, ErrorState, useApi, money, fmt } from "./ui.jsx";
+import { PlayerCard, Quests, Badges, Celebration, useUnlocks } from "./GameBits.jsx";
 
 // The Cashflow game (index accumulation, Step 7). Blocks are how you get out of
 // the Rat Race: this screen shows how far along you are, what each block pays,
@@ -258,6 +259,8 @@ function Achievements({ a }) {
 export default function FreedomGame({ onOpenTicket, onAction, onNavigate }) {
   const { data, error, loading, reload } = useApi(() => api.indexGame(), []);
   const [showMore, setShowMore] = React.useState(false);
+  const [news, clearNews] = useUnlocks(data?.progression, getActiveAccount());
+  const turnRef = React.useRef(null);
   if (loading && !data) return <Loading label="Setting up the board…" />;
   if (error && !data) return <ErrorState error={error} onRetry={reload} />;
   const g = data;
@@ -265,17 +268,30 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate }) {
   const av = g.secondary?.account_value;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 pb-20 sm:pb-0">
       {legacy && (
         <div className="rounded-xl border border-amber-700/60 bg-amber-500/10 p-3 text-sm text-amber-200">
           This account is in single-stock mode. Switch to <b>Index accumulation</b> in Settings → Trading to play
           for real — the numbers below still show where your index blocks stand.
         </div>
       )}
+      <Celebration news={news} onClose={clearNews} />
+      {g.progression && (
+        <PlayerCard p={g.progression} freedom={g.freedom} nextBlock={g.next_block}
+                    streaks={g.achievements?.streaks} />
+      )}
+      {g.progression?.quests?.length > 0 && (
+        <Card title="This week's quests" right={
+          <span className="text-xs text-slate-500">{g.progression.quests_done}/{g.progression.quests.length} done</span>
+        }>
+          <Quests quests={g.progression.quests} />
+        </Card>
+      )}
       <Card title="Freedom">
         <Gauge f={g.freedom} />
       </Card>
 
+      <div ref={turnRef} />
       <Card title="Your turn" right={<span className="text-xs text-slate-500">{g.cards.length} card{g.cards.length === 1 ? "" : "s"}</span>}>
         <DecisionCards cards={g.cards} onOpenTicket={onOpenTicket} onRoll={onAction} onNavigate={onNavigate} />
       </Card>
@@ -310,6 +326,13 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate }) {
       )}
 
       <Card title="Income statement"><IncomeTable income={g.income} /></Card>
+      {g.progression?.badges?.length > 0 && (
+        <Card title="Badges" right={
+          <span className="text-xs text-slate-500">{g.progression.badges_unlocked}/{g.progression.badges.length} collected</span>
+        }>
+          <Badges badges={g.progression.badges} />
+        </Card>
+      )}
       <Card title="Achievements"><Achievements a={g.achievements} /></Card>
 
       <Card title="More" right={
@@ -333,6 +356,13 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate }) {
           </div>
         ) : <div className="text-xs text-slate-500">Account value, market light, reserve and cash.</div>}
       </Card>
+      {g.cards.length > 0 && (
+        <button type="button"
+                onClick={() => turnRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                className="fixed bottom-4 right-4 z-40 rounded-full bg-emerald-500 px-4 py-3 text-sm font-bold text-slate-950 shadow-xl shadow-emerald-900/50 sm:hidden">
+          Your turn · {g.cards.length}
+        </button>
+      )}
     </div>
   );
 }
