@@ -1,0 +1,46 @@
+"""Index-accumulation ledger (Phase 1, Step 2): contributions, doodads, their
+compensating reversals, and the derived ledger view. Every write appends one
+event to the execution log; nothing is edited in place."""
+from __future__ import annotations
+
+from flask import Blueprint, jsonify, request
+
+from api_common import _err
+
+import index_ledger
+import logging_handler as log
+
+index_bp = Blueprint("index", __name__)
+
+
+def _write(fn):
+    try:
+        entry = fn(request.get_json(silent=True) or {})
+        return jsonify({"entry": entry, "ledger": index_ledger.ledger(log.load_state())})
+    except ValueError as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+@index_bp.route("/api/index/ledger", methods=["GET"])
+def api_index_ledger():
+    try:
+        return jsonify(index_ledger.ledger(log.load_state()))
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+@index_bp.route("/api/index/contribution", methods=["POST"])
+def api_index_contribution():
+    return _write(lambda p: index_ledger.log_contribution(p.get("amount"), p.get("date"), p.get("note", "")))
+
+
+@index_bp.route("/api/index/doodad", methods=["POST"])
+def api_index_doodad():
+    return _write(lambda p: index_ledger.log_doodad(p.get("amount"), p.get("note", ""), p.get("date")))
+
+
+@index_bp.route("/api/index/reverse", methods=["POST"])
+def api_index_reverse():
+    return _write(lambda p: index_ledger.reverse_entry(p.get("id", ""), p.get("reason", "")))

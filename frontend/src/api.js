@@ -573,6 +573,15 @@ export const api = {
   logout: () => request("/api/logout", { method: "POST" }),
   // Fund deck — read-only "title deed" cards for the index funds + its settings.
   fundDeck: () => request("/api/fund-deck"),
+  // Index-accumulation ledger: contributions, doodads (display only) and their
+  // compensating reversals — each an appended event, never an edit.
+  indexLedger: () => request("/api/index/ledger"),
+  logContribution: (amount, date, note) =>
+    request("/api/index/contribution", { method: "POST", body: JSON.stringify({ amount, date, note }) }),
+  logDoodad: (amount, note, date) =>
+    request("/api/index/doodad", { method: "POST", body: JSON.stringify({ amount, note, date }) }),
+  reverseIndexEntry: (id, reason) =>
+    request("/api/index/reverse", { method: "POST", body: JSON.stringify({ id, reason }) }),
   // Strategy mode (per book): SINGLE_STOCK_LEGACY or INDEX_ACCUMULATION.
   strategyMode: () => request("/api/strategy-mode"),
   setStrategyMode: (mode) =>

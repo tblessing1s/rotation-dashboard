@@ -46,6 +46,7 @@ export default function OptionChainModal({ ticker, accountGate, needsManualReaso
   const [weeklyExp, setWeeklyExp] = React.useState(null);
   const [action, setAction] = React.useState(null);
   const [qty, setQty] = React.useState("");
+  const [funding, setFunding] = React.useState("contribution");
   const [execErr, setExecErr] = React.useState(null);
   const [busy, setBusy] = React.useState(false);
   // Level 5 (Account & Juice): entries must store a line-in-the-sand price, and
@@ -168,10 +169,29 @@ export default function OptionChainModal({ ticker, accountGate, needsManualReaso
   // pay back — no extrinsic to cover, no burn.
   const sharesEntry = action === "buy_shares";
   const buyWrite = action === "buy_write";
+  // Index accumulation (per-book strategy mode): a plain share buy is entered in
+  // SHARES — partial blocks allowed, default one 100-share lot — and every buy
+  // names where its cash came from (the backend's Martingale guard checks it).
+  const indexMode = chain?.strategy_mode === "INDEX_ACCUMULATION";
+  const shareUnits = indexMode && sharesEntry;
+  const shareCount = shareUnits ? qtyNum : qtyNum * sharesPerLot;
+  const coveredLots = Math.floor(shareCount / sharesPerLot);
   const spot = chain?.underlying_price ?? null;
-  const sharesCost = spot != null ? spot * sharesPerLot * qtyNum : null;
+  const sharesCost = spot != null ? spot * shareCount : null;
   const ccPremiumPs = chosenWeekly?.extrinsic ?? null;
-  const ccWeeklyPremium = ccPremiumPs != null ? ccPremiumPs * sharesPerLot * qtyNum : null;
+  const ccWeeklyPremium = ccPremiumPs != null ? ccPremiumPs * sharesPerLot * coveredLots : null;
+  // Switching between a block-counted ticket (buy-write: 1 = one block) and the
+  // share-counted index buy keeps the same size: 1 block <-> 100 shares.
+  const prevShareUnits = React.useRef(shareUnits);
+  React.useEffect(() => {
+    if (prevShareUnits.current === shareUnits) return;
+    prevShareUnits.current = shareUnits;
+    setQty((q) => {
+      const n = Number(q) || 0;
+      return shareUnits ? String((n || 1) * sharesPerLot)
+        : String(Math.max(1, Math.floor((n || sharesPerLot) / sharesPerLot)));
+    });
+  }, [shareUnits, sharesPerLot]);
   const ccYieldPct = ccPremiumPs != null && spot ? (ccPremiumPs / spot) * 100 : null;
 
   function buildPayload() {
@@ -181,21 +201,24 @@ export default function OptionChainModal({ ticker, accountGate, needsManualReaso
       // The 100-share base leg (schema v20). The executor's buy_shares reads `qty`
       // (a share count); "Quantity" here is 100-share lots, so qty = lots × 100.
       // The covered call is a SEPARATE next step (sell_short) — not on this ticket.
-      base.qty = qtyNum * sharesPerLot;
-      if (cbPrice !== "" && !Number.isNaN(Number(cbPrice))) base.circuit_breaker_price = Number(cbPrice);
+      base.qty = shareCount;
+      if (shareUnits) base.contracts = coveredLots;
+      if (indexMode) base.funding_source = funding;
+      if (!indexMode && cbPrice !== "" && !Number.isNaN(Number(cbPrice))) base.circuit_breaker_price = Number(cbPrice);
       if (overrideReason.trim()) base.override_reason = overrideReason.trim();
     } else if (action === "buy_write" && chosenWeekly) {
       // Shares + the chosen call on ONE net order. qty is shares (lots × 100);
       // one call per lot. The backend re-prices both legs off fresh quotes.
       base.qty = qtyNum * sharesPerLot;
       base.contracts = qtyNum;
+      if (indexMode) base.funding_source = funding;
       if (chain.underlying_price != null) base.price_per_share = chain.underlying_price;
       base.strike = chosenWeekly.strike;
       const exp = chosenWeekly.expiration || chosenGroup?.expiration || weekly?.expiration;
       if (exp) base.expiration = exp;
       if (chosenWeekly.symbol) base.option_symbol = chosenWeekly.symbol;
       if (chosenWeekly.mark != null) base.premium_per_share = chosenWeekly.mark;
-      if (cbPrice !== "" && !Number.isNaN(Number(cbPrice))) base.circuit_breaker_price = Number(cbPrice);
+      if (!indexMode && cbPrice !== "" && !Number.isNaN(Number(cbPrice))) base.circuit_breaker_price = Number(cbPrice);
       if (overrideReason.trim()) base.override_reason = overrideReason.trim();
     } else if (action === "sell_short" && chosenWeekly) {
       base.strike = chosenWeekly.strike;
@@ -336,7 +359,7 @@ export default function OptionChainModal({ ticker, accountGate, needsManualReaso
                     {Object.entries(actionOptions).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                   </select>
                 </label>
-                <label className="text-slate-400">Quantity ({isEntry ? "100-share lots" : "contracts"})
+                <label className="text-slate-400">Quantity ({shareUnits ? "shares — 100 = one block" : isEntry ? "100-share lots" : "contracts"})
                   <input
                     value={qty}
                     onChange={(e) => setQty(e.target.value.replace(/[^0-9]/g, ""))}
@@ -345,11 +368,36 @@ export default function OptionChainModal({ ticker, accountGate, needsManualReaso
                   />
                 </label>
               </div>
+              {indexMode && isEntry && (
+                <label className="mt-2 block text-sm text-slate-400">Paid from
+                  <select
+                    value={funding}
+                    onChange={(e) => setFunding(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100"
+                  >
+                    <option value="contribution">Contributions (paychecks)</option>
+                    <option value="extrinsic">Call income (realized premium)</option>
+                    <option value="dividend">Dividends</option>
+                    <option value="swap_proceeds">Swap proceeds</option>
+                    <option value="reserve_excess">Released reserve excess</option>
+                  </select>
+                  <span className="mt-0.5 block text-[11px] text-slate-500">
+                    Never roll-down credits — that money is owed back if the price recovers.
+                  </span>
+                </label>
+              )}
 
               {/* Level 5 (Account & Juice): circuit breaker is REQUIRED at entry;
                   a blocked gate needs a typed override reason, logged with the fill. */}
               {isEntry && (
                 <div className="mt-3 rounded-lg border border-slate-800 bg-slate-950 p-3">
+                  {/* Index mode runs no circuit breakers — never sells on its own —
+                      so there is no line-in-the-sand to set. */}
+                  {indexMode ? (
+                    <p className="text-xs text-slate-500">
+                      Index mode: no exit line — the dashboard never sells on its own.
+                    </p>
+                  ) : (<>
                   <label className="text-sm text-slate-400">
                     Circuit breaker — line-in-the-sand exit price (required)
                     <input
@@ -379,6 +427,7 @@ export default function OptionChainModal({ ticker, accountGate, needsManualReaso
                         : "."}
                     </p>
                   )}
+                  </>)}
                   {gateBlocked && (
                     <div className="mt-3 rounded-lg border border-rose-800 bg-rose-500/10 p-2">
                       <p className="text-xs font-semibold text-rose-300">
@@ -405,7 +454,7 @@ export default function OptionChainModal({ ticker, accountGate, needsManualReaso
                 <>
                   <div className="mt-3 grid grid-cols-3 gap-2 rounded-lg border border-slate-800 bg-slate-950 p-3 text-center">
                     <div>
-                      <div className="text-[10px] uppercase tracking-wide text-slate-500">Shares cost ({qtyNum * sharesPerLot} sh)</div>
+                      <div className="text-[10px] uppercase tracking-wide text-slate-500">Shares cost ({shareCount} sh)</div>
                       <div className="text-base font-semibold text-amber-300">{bigDollars(sharesCost)}</div>
                     </div>
                     <div>
@@ -418,7 +467,7 @@ export default function OptionChainModal({ ticker, accountGate, needsManualReaso
                     </div>
                   </div>
                   <p className="mt-1 text-[11px] text-slate-500">
-                    Covered call on {qtyNum} × {sharesPerLot} shares: weekly time premium ÷ share cost.
+                    Covered call on {coveredLots} × {sharesPerLot} shares: weekly time premium ÷ share cost.
                     {sharesEntry ? " The call is NOT on this ticket — until you sell it, the shares are uncovered." : ""}
                     {buyWrite ? " Shares and call go as ONE ticket — both fill together or neither does, so the shares are never uncovered." : ""}
                   </p>
@@ -466,7 +515,7 @@ export default function OptionChainModal({ ticker, accountGate, needsManualReaso
                   <span className="text-xs text-slate-500">delta 1.0 · no extrinsic · no expiry</span>
                 </div>
                 <div className="text-sm text-slate-300">
-                  {qtyNum} × {sharesPerLot} = <span className="font-semibold text-slate-100">{qtyNum * sharesPerLot} shares</span>
+                  {shareUnits ? null : <>{qtyNum} × {sharesPerLot} = </>}<span className="font-semibold text-slate-100">{shareCount} shares</span>
                   {spot != null && <> @ {dollars(spot)} = <span className="font-semibold text-slate-100">{bigDollars(sharesCost)}</span></>}
                 </div>
                 <p className="mt-1 text-xs text-slate-500">

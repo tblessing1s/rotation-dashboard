@@ -1,6 +1,7 @@
 import React from "react";
 import { api } from "../api.js";
 import { Card, Loading, ErrorState, useApi, money, fmt } from "./ui.jsx";
+import IndexLedger from "./IndexLedger.jsx";
 
 // Fund deck — "title deed" cards for the index funds Travis is choosing between.
 // READ-ONLY: nothing here places an order or feeds a decision. Every income figure
@@ -557,6 +558,8 @@ export default function FundDeck() {
           </div>
         )}
       </Card>
+
+      <IndexLedger />
 
       <Card title={`Swap opportunities · ${DEPTH_LABEL[data.default_depth] || ""}`}>
         <SwapLine swaps={data.swaps} />

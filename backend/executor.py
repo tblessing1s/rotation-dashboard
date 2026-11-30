@@ -894,8 +894,20 @@ def _execute(payload: dict, now: datetime | None = None) -> dict:
         import strategy_mode
         _st = log.load_state()
         if strategy_mode.is_index(_st):
-            # Index mode: no position / sector / capital / share caps; whole shares
-            # and no margin only (strategy_mode.index_entry_gate).
+            # Index mode: every share purchase names its funding source, and the
+            # Martingale guard refuses roll-down intrinsic (index_ledger). Then no
+            # position / sector / capital / share caps; whole shares and no margin
+            # only (strategy_mode.index_entry_gate).
+            import index_ledger
+            _px = payload.get("price_per_share")
+            _px = float(_px) if _px is not None else (float(stock_price) if stock_price else None)
+            try:
+                _q = int(payload.get("qty") or payload.get("shares") or 0)
+            except (TypeError, ValueError):
+                _q = 0
+            payload["_funding_source"] = index_ledger.validate_funding_source(
+                payload.get("funding_source") or index_ledger.DEFAULT_FUNDING_SOURCE,
+                cost=(_px * _q) if (_px and _q) else None, state=_st)
             _stash_and_enforce_gate(
                 payload, strategy_mode.index_entry_gate(_st, action, payload, stock_price))
         else:
@@ -4085,7 +4097,7 @@ def _leg_payload(leg, plan, payload, stock_price) -> dict:
     a = leg["action"]
     if a == "buy_shares":
         keep = ("circuit_breaker_price", "override_reason", "_account_gate",
-                "income_profile", "source", "entry_context")
+                "income_profile", "source", "entry_context", "_funding_source")
         return {**base, **{k: payload[k] for k in keep if k in payload},
                 "qty": leg["qty"], "price_per_share": leg["price"]}
     if a == "sell_shares":
@@ -5739,6 +5751,11 @@ def _buy_shares(payload, ticker, stock_price):
     if payload.get("override_reason"):
         execution["override"] = {"reason": str(payload["override_reason"]).strip(),
                                  "failed_checks": gate.get("blocking_failures", [])}
+    # Index mode only (strategy_mode): where the cash came from, already checked by
+    # the Martingale guard (index_ledger.validate_funding_source). Legacy buys
+    # never carry it, so their records are unchanged.
+    if payload.get("_funding_source"):
+        execution["funding_source"] = payload["_funding_source"]
 
     # Line-in-the-sand: the circuit breaker (drawdown / MA legs) is structure-
     # agnostic and still applies to a shares base; resolve it exactly like an entry.

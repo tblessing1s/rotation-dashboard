@@ -60,6 +60,13 @@ def position_management_reserve(state: dict) -> float:
     return 0.0
 
 
+def reserve_excess(state: dict) -> float:
+    """Reserve released for share buys: max(0, reserve - roll-up exposure), held
+    for 2 weekly closes (Step 4). Until that ledger exists it is 0, so a
+    ``reserve_excess`` funding source is refused."""
+    return 0.0
+
+
 def index_entry_gate(state: dict, action: str, payload: dict, stock_price) -> dict:
     """The INDEX-mode entry check that replaces Level 5 for buy_shares/buy_write.
 
@@ -113,3 +120,25 @@ def index_entry_gate(state: dict, action: str, payload: dict, stock_price) -> di
     failures = [c["id"] for c in checks if c["blocking"] and not c["pass"]]
     return {"pass": not failures, "blocking_failures": failures, "checks": checks,
             "mode": INDEX}
+
+
+def index_gate_preview(state: dict, ticker: str) -> dict:
+    """What the order ticket shows BEFORE a quantity is chosen, in index mode:
+    the index entry checks for one 100-share block at the latest price. The cash
+    check is informational here (a smaller, partial-block buy may fit); the real,
+    blocking check runs at execution with the actual share count."""
+    import data_handler
+    q = data_handler.latest_quote(ticker) or {}
+    price = q.get("price")
+    g = index_entry_gate(state, "buy_shares",
+                         {"qty": config.SHARES_PER_LOT, "price_per_share": price}, price)
+    checks = []
+    for c in g["checks"]:
+        c = dict(c)
+        if c["id"] == "no_margin":
+            c["blocking"] = False
+            c["label"] += " — checked again at execution with your share count"
+        checks.append(c)
+    failures = [c["id"] for c in checks if c["blocking"] and not c["pass"]]
+    return {"pass": not failures, "blocking_failures": failures, "checks": checks,
+            "mode": INDEX, "preview": True, "ticker": ticker.upper()}

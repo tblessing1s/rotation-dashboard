@@ -250,6 +250,7 @@ def test_regime_never_locks_the_chain_in_index_mode(monkeypatch):
              "openInterest": 5}]}}})
     out = oc.option_chain("SPY")
     assert out.get("management_only") is False
+    assert out.get("strategy_mode") == strategy_mode.INDEX
 
 
 def test_strategy_mode_api(isolated_state):
@@ -259,3 +260,19 @@ def test_strategy_mode_api(isolated_state):
     r = c.post("/api/strategy-mode", json={"mode": "INDEX_ACCUMULATION"})
     assert r.status_code == 200 and r.get_json()["mode"] == strategy_mode.INDEX
     assert c.post("/api/strategy-mode", json={"mode": "bad"}).status_code == 400
+
+
+def test_index_gate_preview_never_blocks_on_cash(isolated_state, monkeypatch):
+    """The ticket's pre-quantity preview: index checks sized at one block, the cash
+    check informational (a partial-block buy may fit); execution re-checks it."""
+    import account_gate
+    import app as app_module
+    import data_handler
+    monkeypatch.setattr(account_gate, "resolve_operating_cash",
+                        lambda st: {"amount": 1_000.0, "source": "schwab", "error": None})
+    monkeypatch.setattr(data_handler, "latest_quote", lambda t: {"price": 220.0})
+    strategy_mode.set_mode(strategy_mode.INDEX)
+    g = app_module.app.test_client().get("/api/account-gate?ticker=IWM").get_json()
+    assert g["pass"] is True and g["preview"] is True and g["mode"] == strategy_mode.INDEX
+    cash = next(c for c in g["checks"] if c["id"] == "no_margin")
+    assert cash["pass"] is False and cash["blocking"] is False

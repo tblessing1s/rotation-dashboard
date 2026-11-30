@@ -857,6 +857,7 @@ def option_chain(ticker: str, strategy: str = "atr", refresh: bool = False) -> d
         "strategy": strategy,
         "regime": regime_status,
         "management_only": management_only,
+        "strategy_mode": strategy_mode.get(),
         "atr_mult": (weekly or {}).get("atr_mult"),
         "itm_pct": (weekly or {}).get("itm_pct"),
         "posture": (weekly or {}).get("posture"),

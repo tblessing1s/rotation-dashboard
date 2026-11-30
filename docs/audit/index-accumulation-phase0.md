@@ -1434,3 +1434,23 @@ approves this audit and answers the questions above.
   - **Legacy:** the full suite is unchanged (XLK / GDDY-stand-in / SPCX green).
   - **New tests:** `test_strategy_mode.py`, including the −20% / below-200-DMA
     zero-exit fixture with every exit rule booby-trapped.
+- **Step 2 — ledger events: DONE.**
+  - `index_ledger.py` + `/api/index/*`. New append-only events:
+    - `contribution` — never income;
+    - `doodad_logged` — display only; a test pins that no income, payout, P/L or
+      contribution figure moves;
+    - `index_entry_reversal` — a compensating undo, nothing edited in place.
+  - Ledger totals by ISO week / month via `bucket_datetime`.
+  - `buy_shares` / `buy_write` in INDEX mode carry a `funding_source`
+    (contribution | extrinsic | dividend | swap_proceeds | reserve_excess, default
+    contribution). **Martingale guard:** intrinsic / roll-credit / reserve sources
+    raise `MartingaleGuard`, and nothing is booked. `reserve_excess` is refused
+    until Step 4 derives one.
+  - Dividends reuse `dividend_income`, and `SHARES_BOUGHT` reuses `buy_shares` (no
+    duplicate types).
+  - UI:
+    - a Contributions panel on the Fund Deck (log / undo);
+    - the order ticket in INDEX mode counts shares (partial blocks, 100 = one
+      block) and asks "Paid from", with no circuit-breaker line;
+    - the account-gate preview shows the index checks.
+  - The reserve-first split of each contribution is derived in Step 4.
