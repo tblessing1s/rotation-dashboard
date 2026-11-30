@@ -1194,6 +1194,35 @@ time:
 
 This replaces Step 6's fixed starter → 2×SPY → rotation sequence (Q26).
 
+#### Coverage in rallies (Travis asked, 2026-11-30)
+
+**Key point.** With "never sell", the call's downside cushion has no value to
+Travis. The only trade is **premium collected vs roll-up debits paid** (reserve,
+then contributions) when price runs through the strike. So leaving some blocks
+uncovered in a strong uptrend is a cash-flow question, not a risk question.
+
+**Proposed coverage rule** (PROPOSED_DEFAULT, **shadow first**):
+1. **Premium floor:** skip writing a call when the light-depth premium is below
+   `COVERAGE_MIN_PREMIUM_WK_PCT` (0.10% of block value per week). It isn't worth
+   the cap.
+2. **Strong-uptrend partial coverage:** for a fund with ≥ 2 blocks, cover
+   `COVERAGE_STRONG_TREND_PCT` (50%) of its blocks (rounded down) while the light is
+   GREEN and the trend is strong: close > rising 20-DMA and 4-week gain ≥ 2 × ATR%.
+   One-block funds stay covered at GREEN (OTM) depth.
+3. **Back to full coverage** when the light turns YELLOW/RED or the trend test fails.
+   Changes apply only at scheduled rolls; open calls are never bought back just to
+   uncover.
+
+**Shadow metric before it gains authority:** a weekly **"cap cost"** per block:
+
+```
+cap_cost = roll-up cost incurred (or upside given away) − premium collected
+```
+
+It is tracked for covered blocks and for the counterfactual "uncovered". After
+~3 months, compare cumulative cap cost by light / trend state. Doing nothing never
+sells, so the rule only ever decides whether to *write* a call.
+
 #### Questions added
 
 17. **Returns denominator:** cost basis (yield on cost: rises as you hold) or market
@@ -1372,6 +1401,8 @@ This replaces Step 6's fixed starter → 2×SPY → rotation sequence (Q26).
       - Caveats: "substantially identical" is not IRS-defined (tax pro). The wash
         window counts buys in **every** account, IRAs included, and **dividend
         reinvestment**, so DRIP must be off on a fund being loss-swapped.
+28. **Coverage rule:** accept the premium floor + 50% strong-trend coverage,
+    measured in shadow first?
 21. **Depth values:** accept the proposed OTM +0.5×ATR / ATM−0.5×ATR / ITM −1.0×ATR
     defaults, or give your own?
 
