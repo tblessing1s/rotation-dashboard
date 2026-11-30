@@ -1165,6 +1165,35 @@ untouched for legacy.
     value. It is filled first by roll-down intrinsic (derived). Topping up from
     contributions is pending Travis (Q24).
 
+#### Accumulation path input (2026-11-30)
+
+> "Start low to acquire to get some cashflow, but then build to different ETF
+> indexes as I get enough for a lot to do calls."
+
+**Conflict found.** The executor refuses any `buy_shares` that isn't a whole
+multiple of 100 (`executor.py:3048-3052`, HARD_CFM_RULE "100-share atomic lots …
+sub-lot fragment … permanently uncoverable"). Partial-block buying (e.g. 12 SPYM
+shares per paycheck) is impossible today.
+
+- The rule's premise was a single-stock trade that might never reach 100 shares.
+- In INDEX mode a fragment is an *in-progress block* that contributions complete.
+- Proposal: in INDEX mode, accept any whole-share `buy_shares`.
+- The 100-share rule moves to where it belongs: calls are only ever written
+  against complete blocks (the coverage invariant), and sub-100 shares earn
+  dividends only.
+- This needs Travis's sign-off because it relaxes a HARD_CFM_RULE in INDEX mode (Q25).
+
+**Allocation, reshaped.** "Cheapest block first, then broaden," one block at a
+time:
+1. **Starter:** the cheapest fund's first block (likely SPYM).
+2. **Each next block** goes to the fund most **underweight vs Travis's target mix**
+   (e.g. S&P 40 / Nasdaq 30 / Russell 30, TRAVIS_EXTENSION). Among that index's
+   funds, use the core fund once its block is affordable within N paychecks,
+   else the clone.
+3. **Never split a paycheck across funds.** Splitting delays every block.
+
+This replaces Step 6's fixed starter → 2×SPY → rotation sequence (Q26).
+
 #### Questions added
 
 17. **Returns denominator:** cost basis (yield on cost: rises as you hold) or market
@@ -1230,6 +1259,10 @@ untouched for legacy.
 24. **Reserve top-up:** when roll-downs haven't built the reserve to its 2%-per-block
     target, should contributions top it up before buying shares, or should it fill
     only from roll-down intrinsic?
+25. **Partial-block buys in INDEX mode:** allow whole-share buys below 100 (calls
+    still only on complete blocks)?
+26. **Target mix** across S&P 500 / Nasdaq-100 / Russell 2000 for the "most
+    underweight next" rule.
 21. **Depth values:** accept the proposed OTM +0.5×ATR / ATM−0.5×ATR / ITM −1.0×ATR
     defaults, or give your own?
 
