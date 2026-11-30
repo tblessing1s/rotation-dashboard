@@ -1,6 +1,7 @@
 """Fund deck — "title deed" cards for the index funds (index-accumulation Step 0.5).
 
-A READ-ONLY comparison page. Each fund on ``config.FUND_DECK_SETS`` gets a deed:
+A READ-ONLY comparison page. Each fund on the book's deck (its edited list, else
+``config.FUND_DECK_SETS``) gets a deed:
 its block price (100 shares), the income one block pays ("rent": call premium at
 each cadence and strike depth, plus dividends), trailing typical figures, option
 liquidity, risk, what Travis owns, how many paychecks the next block takes, and how
@@ -36,6 +37,7 @@ does not exist in this tree yet (audit §5); the basis is reported, not assumed.
 from __future__ import annotations
 
 import math
+import re
 import statistics
 import threading
 
@@ -142,6 +144,86 @@ def describe_settings(state: dict | None = None) -> list[dict]:
     return [{"key": k, "label": label, "kind": kind, "min": lo, "max": hi,
              "help": help_, "value": values[k], "default": dflt[k]}
             for k, (label, kind, lo, hi, help_, _d) in SETTINGS.items()]
+
+
+# ---------------------------------------------------------------------------
+# The fund list (per book, editable; config.FUND_DECK_SETS is the default)
+# ---------------------------------------------------------------------------
+_FUNDS_KEY = "fund_deck_sets"
+_TICKER_RE = re.compile(r"^[A-Z]{1,5}(\.[A-Z])?$")
+
+
+def default_sets() -> list[dict]:
+    return [{"key": g["key"], "name": g["name"], "color": g["color"],
+             "funds": [{"ticker": t, "role": r} for t, r in g["funds"]]}
+            for g in config.FUND_DECK_SETS]
+
+
+def validate_sets(raw) -> list[dict]:
+    """Normalize and validate an edited fund list. Raises ValueError with a message
+    the page can show. Tickers are upper-cased; a ticker may appear only once
+    across the whole deck."""
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("the deck needs at least one group")
+    out, seen, keys = [], set(), set()
+    for i, g in enumerate(raw):
+        if not isinstance(g, dict):
+            raise ValueError("each group must be an object")
+        name = str(g.get("name") or "").strip()
+        if not name or len(name) > 40:
+            raise ValueError(f"group {i + 1} needs a name (up to 40 characters)")
+        color = str(g.get("color") or "slate").strip().lower()
+        if color not in config.FUND_DECK_COLORS:
+            raise ValueError(f"{name}: color must be one of {', '.join(config.FUND_DECK_COLORS)}")
+        key = str(g.get("key") or "").strip() or re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+        base, n = key or f"group-{i + 1}", 2
+        while key in keys or not key:
+            key, n = f"{base}-{n}", n + 1
+        keys.add(key)
+        funds = []
+        for f in g.get("funds") or []:
+            f = f if isinstance(f, dict) else {"ticker": f}
+            t = str(f.get("ticker") or "").strip().upper()
+            if not _TICKER_RE.match(t):
+                raise ValueError(f"'{t or '(blank)'}' is not a valid ticker")
+            if t in seen:
+                raise ValueError(f"{t} is on the deck twice")
+            role = str(f.get("role") or "other").strip().lower()
+            if role not in config.FUND_DECK_ROLES:
+                raise ValueError(f"{t}: role must be one of {', '.join(config.FUND_DECK_ROLES)}")
+            seen.add(t)
+            funds.append({"ticker": t, "role": role})
+        out.append({"key": key, "name": name, "color": color, "funds": funds})
+    if not seen:
+        raise ValueError("the deck needs at least one fund")
+    if len(seen) > config.FUND_DECK_MAX_FUNDS:
+        raise ValueError(f"the deck holds at most {config.FUND_DECK_MAX_FUNDS} funds")
+    return out
+
+
+def fund_sets(state: dict | None = None) -> list[dict]:
+    """This book's fund list: its saved edit, else the default shortlist. A stored
+    list that no longer validates falls back to the default rather than breaking
+    the page."""
+    state = state if state is not None else log.load_state()
+    stored = (state.get("metadata") or {}).get(_FUNDS_KEY)
+    if stored:
+        try:
+            return validate_sets(stored)
+        except ValueError:
+            pass
+    return default_sets()
+
+
+def set_fund_sets(raw) -> list[dict]:
+    clean = validate_sets(raw)
+    log.mutate_state(lambda st: st.setdefault("metadata", {}).__setitem__(_FUNDS_KEY, clean))
+    return clean
+
+
+def reset_fund_sets() -> list[dict]:
+    log.mutate_state(lambda st: (st.setdefault("metadata", {}).pop(_FUNDS_KEY, None), None)[1])
+    return default_sets()
 
 
 # ---------------------------------------------------------------------------
@@ -396,17 +478,20 @@ def deck(state: dict | None = None, *, warm: bool = True) -> dict:
     held = owned_shares(state)
     cold: list[str] = []
     sets = []
-    for group in config.FUND_DECK_SETS:
+    groups = fund_sets(state)
+    for group in groups:
         deeds = []
-        for t in group["funds"]:
+        for fund in group["funds"]:
+            t = fund["ticker"]
             df = data_handler.get_daily(t)
             q = dividends.cached_annual_yield_pct(t, state)
             found, wk = weeklies.cached(t)
             if df is None or df.empty or q is None or not found:
                 cold.append(t)
-            deeds.append(build_deed(t, df, q, shares_owned=held.get(t, 0),
-                                    settings=settings, weeklies=wk,
-                                    weeklies_known=found))
+            deed = build_deed(t, df, q, shares_owned=held.get(t, 0),
+                              settings=settings, weeklies=wk, weeklies_known=found)
+            deed["role"] = fund["role"]
+            deeds.append(deed)
         sets.append({"key": group["key"], "name": group["name"],
                      "color": group["color"], "deeds": deeds})
     if warm and cold:
@@ -414,6 +499,11 @@ def deck(state: dict | None = None, *, warm: bool = True) -> dict:
     regime = current_regime()
     return {
         "sets": sets,
+        "fund_list": groups,
+        "fund_list_is_default": groups == default_sets(),
+        "roles": list(config.FUND_DECK_ROLES),
+        "colors": list(config.FUND_DECK_COLORS),
+        "max_funds": config.FUND_DECK_MAX_FUNDS,
         "settings": describe_settings(state),
         "gross_monthly_target": (round(gross_monthly_target(settings), 2)
                                  if gross_monthly_target(settings) else None),

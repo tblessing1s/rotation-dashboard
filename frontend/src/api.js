@@ -575,4 +575,7 @@ export const api = {
   fundDeck: () => request("/api/fund-deck"),
   saveFundDeckSettings: (values) =>
     request("/api/fund-deck/settings", { method: "POST", body: JSON.stringify({ values }) }),
+  saveFundDeckFunds: (sets) =>
+    request("/api/fund-deck/funds", { method: "POST", body: JSON.stringify({ sets }) }),
+  resetFundDeckFunds: () => request("/api/fund-deck/funds/reset", { method: "POST" }),
 };

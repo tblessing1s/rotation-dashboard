@@ -38,3 +38,24 @@ def api_fund_deck_settings_save():
         return _err(e, 400)
     except Exception as e:  # noqa: BLE001
         return _err(e)
+
+
+@fund_deck_bp.route("/api/fund-deck/funds", methods=["POST"])
+def api_fund_deck_funds_save():
+    """Replace this book's fund list: {sets: [{name, color, funds: [{ticker, role}]}]}."""
+    payload = request.get_json(silent=True) or {}
+    try:
+        return jsonify({"fund_list": fund_deck.set_fund_sets(payload.get("sets"))})
+    except ValueError as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+@fund_deck_bp.route("/api/fund-deck/funds/reset", methods=["POST"])
+def api_fund_deck_funds_reset():
+    """Put this book's deck back to the default shortlist."""
+    try:
+        return jsonify({"fund_list": fund_deck.reset_fund_sets()})
+    except Exception as e:  # noqa: BLE001
+        return _err(e)

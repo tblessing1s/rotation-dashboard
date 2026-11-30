@@ -2016,11 +2016,26 @@ GRAD_MAX_OVERRIDE_RATE = 0.10      # PROPOSED_DEFAULT — plus zero unresolved D
 # TRAVIS_EXTENSION — the funds on the deck, grouped into "color sets" of funds that
 # track the same index (a core fund and its cheaper clone). Each symbol is its OWN
 # symbol for covered-call purposes: SPYM shares never cover a SPY call.
+# Default shortlist (2026-11-30); each book can edit its own copy on the deck page.
 FUND_DECK_SETS = (
-    {"key": "sp500", "name": "S&P 500", "color": "blue", "funds": ("SPY", "SPYM")},
-    {"key": "ndx", "name": "Nasdaq-100", "color": "purple", "funds": ("QQQ", "QQQM")},
-    {"key": "r2k", "name": "Russell 2000", "color": "green", "funds": ("IWM", "VTWO")},
+    {"key": "sp500", "name": "S&P 500", "color": "blue",
+     "funds": (("SPY", "core"), ("SPYM", "clone"), ("SCHX", "partner"))},
+    {"key": "ndx", "name": "Nasdaq-100", "color": "purple",
+     "funds": (("QQQ", "core"), ("QQQM", "clone"), ("SCHG", "partner"))},
+    {"key": "r2k", "name": "Russell 2000", "color": "green",
+     "funds": (("IWM", "core"), ("VTWO", "clone"), ("SCHA", "partner"))},
+    {"key": "dividend", "name": "Dividend", "color": "amber",
+     "funds": (("SCHD", "dividend"),)},
+    {"key": "intl", "name": "International", "color": "cyan",
+     "funds": (("EFA", "international"), ("IEMG", "international"))},
 )
+# Roles a deck fund can carry (a label only — no role changes any number):
+# core = the index's liquid-options fund, clone = cheaper fund on the SAME index,
+# partner = similar holdings on a DIFFERENT index (a wash-sale-safe loss-swap
+# destination), dividend / international / other = diversifiers.
+FUND_DECK_ROLES = ("core", "clone", "partner", "dividend", "international", "other")
+FUND_DECK_COLORS = ("blue", "purple", "green", "amber", "cyan", "rose", "slate")
+FUND_DECK_MAX_FUNDS = 30        # PROPOSED_DEFAULT — keeps the page (and its fetches) bounded
 
 # TRAVIS_EXTENSION (decided 2026-11-29: the RED/YELLOW/GREEN light sets ITM vs OTM)
 # with PROPOSED_DEFAULT values — the short-call strike as spot + mult x ATR:

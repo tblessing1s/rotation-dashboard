@@ -11,6 +11,19 @@ const SET_TONE = {
   blue: { band: "bg-sky-600", ring: "border-sky-700/60", text: "text-sky-300" },
   purple: { band: "bg-violet-600", ring: "border-violet-700/60", text: "text-violet-300" },
   green: { band: "bg-emerald-600", ring: "border-emerald-700/60", text: "text-emerald-300" },
+  amber: { band: "bg-amber-600", ring: "border-amber-700/60", text: "text-amber-300" },
+  cyan: { band: "bg-cyan-600", ring: "border-cyan-700/60", text: "text-cyan-300" },
+  rose: { band: "bg-rose-600", ring: "border-rose-700/60", text: "text-rose-300" },
+  slate: { band: "bg-slate-600", ring: "border-slate-600/60", text: "text-slate-300" },
+};
+
+const ROLE_LABEL = {
+  core: "Core · liquid options",
+  clone: "Cheaper · same index",
+  partner: "Tax partner · different index",
+  dividend: "Dividend",
+  international: "International",
+  other: "Other",
 };
 
 const DEPTH_LABEL = { green: "Green · OTM", yellow: "Yellow · near the money", red: "Red · ITM" };
@@ -21,7 +34,8 @@ const DEPTH_TONE = {
 };
 const CADENCE_LABEL = { weekly: "Weekly", biweekly: "Bi-weekly", monthly: "Monthly" };
 
-const inp = "w-full rounded border border-slate-700 bg-slate-900/60 px-2 py-1 text-sm text-slate-200";
+const box = "rounded border border-slate-700 bg-slate-900/60 px-2 py-1 text-sm text-slate-200";
+const inp = `w-full ${box}`;
 
 function cash(n) {
   if (n === null || n === undefined || Number.isNaN(Number(n))) return "—";
@@ -73,7 +87,10 @@ function Section({ title, children }) {
 function Deed({ deed, tone, depth, cadence }) {
   const head = (
     <div className={`${tone.band} flex items-center justify-between px-3 py-2`}>
-      <span className="text-lg font-bold tracking-wide text-white">{deed.ticker}</span>
+      <span className="flex items-baseline gap-2">
+        <span className="text-lg font-bold tracking-wide text-white">{deed.ticker}</span>
+        {deed.role && <span className="text-[11px] text-white/80">{ROLE_LABEL[deed.role] || deed.role}</span>}
+      </span>
       {deed.blocks_owned > 0 && (
         <span className="rounded bg-black/30 px-2 py-0.5 text-xs text-white">
           You own {deed.blocks_owned} block{deed.blocks_owned === 1 ? "" : "s"}
@@ -175,7 +192,7 @@ function CompareTable({ sets, depth, cadence }) {
     for (const d of s.deeds) {
       if (!d.data_ok) continue;
       const r = (d.rent?.[depth] || {})[cadence] || {};
-      rows.push({ ...d, r, tone: SET_TONE[s.color] || SET_TONE.blue });
+      rows.push({ ...d, r, tone: SET_TONE[s.color] || SET_TONE.slate });
     }
   }
   rows.sort((a, b) => (b.r.yield_on_block_pct_yr ?? -1) - (a.r.yield_on_block_pct_yr ?? -1));
@@ -266,11 +283,125 @@ function SettingsPanel({ settings, onSaved }) {
   );
 }
 
+function FundsEditor({ data, onSaved }) {
+  const [groups, setGroups] = React.useState(() =>
+    data.fund_list.map((g) => ({ ...g, funds: g.funds.map((f) => ({ ...f })) })));
+  const [adding, setAdding] = React.useState({});
+  const [busy, setBusy] = React.useState(false);
+  const [msg, setMsg] = React.useState(null);
+  const total = groups.reduce((n, g) => n + g.funds.length, 0);
+
+  const edit = (i, patch) => setGroups((gs) => gs.map((g, j) => (j === i ? { ...g, ...patch } : g)));
+  const removeFund = (i, t) => edit(i, { funds: groups[i].funds.filter((f) => f.ticker !== t) });
+  const setRole = (i, t, role) =>
+    edit(i, { funds: groups[i].funds.map((f) => (f.ticker === t ? { ...f, role } : f)) });
+  const addFund = (i) => {
+    const a = adding[i] || {};
+    const t = (a.ticker || "").trim().toUpperCase();
+    if (!t) return;
+    edit(i, { funds: [...groups[i].funds, { ticker: t, role: a.role || "other" }] });
+    setAdding((x) => ({ ...x, [i]: { ticker: "", role: a.role || "other" } }));
+  };
+  const addGroup = () =>
+    setGroups((gs) => [...gs, { key: "", name: "New group", color: "slate", funds: [] }]);
+  const removeGroup = (i) => setGroups((gs) => gs.filter((_, j) => j !== i));
+
+  const run = async (fn, okText) => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      await fn();
+      setMsg({ ok: true, text: okText });
+      onSaved();
+    } catch (e) {
+      setMsg({ ok: false, text: e.message });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const save = () => run(() => api.saveFundDeckFunds(
+    groups.filter((g) => g.funds.length).map(({ key, name, color, funds }) => ({ key, name, color, funds }))),
+  "Saved. New funds load their data in the background.");
+  const reset = () => run(() => api.resetFundDeckFunds(), "Back to the default shortlist.");
+
+  return (
+    <div className="space-y-3">
+      <p className="text-xs text-slate-400">
+        Add or remove funds and groups. A group is any set of funds you want side by side — usually one index with its
+        core fund, cheaper version and tax partner. {total} of {data.max_funds} funds.
+      </p>
+      {groups.map((g, i) => {
+        const tone = SET_TONE[g.color] || SET_TONE.slate;
+        const a = adding[i] || { ticker: "", role: "other" };
+        return (
+          <div key={i} className={`rounded-lg border ${tone.ring} p-3`}>
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              <input className={`${box} w-56`} value={g.name} aria-label="Group name"
+                     onChange={(e) => edit(i, { name: e.target.value })} />
+              <select className={box} value={g.color} aria-label="Group color"
+                      onChange={(e) => edit(i, { color: e.target.value })}>
+                {data.colors.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+              <button type="button" onClick={() => removeGroup(i)}
+                      className="ml-auto text-xs text-rose-300 hover:text-rose-200">Remove group</button>
+            </div>
+            <div className="space-y-1">
+              {g.funds.map((f) => (
+                <div key={f.ticker} className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className={`w-16 font-semibold ${tone.text}`}>{f.ticker}</span>
+                  <select className={box} value={f.role} aria-label={`${f.ticker} role`}
+                          onChange={(e) => setRole(i, f.ticker, e.target.value)}>
+                    {data.roles.map((r) => <option key={r} value={r}>{ROLE_LABEL[r] || r}</option>)}
+                  </select>
+                  <button type="button" onClick={() => removeFund(i, f.ticker)}
+                          className="text-xs text-slate-400 hover:text-rose-300">Remove</button>
+                </div>
+              ))}
+              {!g.funds.length && <div className="text-xs text-slate-500">No funds — empty groups are dropped on save.</div>}
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <input className={`${box} w-24 uppercase`} placeholder="Ticker" value={a.ticker} aria-label="Add ticker"
+                     onChange={(e) => setAdding((x) => ({ ...x, [i]: { ...a, ticker: e.target.value } }))}
+                     onKeyDown={(e) => { if (e.key === "Enter") addFund(i); }} />
+              <select className={box} value={a.role} aria-label="New fund role"
+                      onChange={(e) => setAdding((x) => ({ ...x, [i]: { ...a, role: e.target.value } }))}>
+                {data.roles.map((r) => <option key={r} value={r}>{ROLE_LABEL[r] || r}</option>)}
+              </select>
+              <button type="button" onClick={() => addFund(i)}
+                      className="rounded border border-slate-600 px-2 py-1 text-xs text-slate-200 hover:bg-slate-800">
+                Add fund
+              </button>
+            </div>
+          </div>
+        );
+      })}
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="button" onClick={addGroup}
+                className="rounded border border-slate-600 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-800">
+          Add group
+        </button>
+        <button type="button" disabled={busy} onClick={save}
+                className="rounded bg-sky-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-sky-500 disabled:opacity-50">
+          {busy ? "Saving…" : "Save fund list"}
+        </button>
+        {!data.fund_list_is_default && (
+          <button type="button" disabled={busy} onClick={reset}
+                  className="text-sm text-slate-400 underline hover:text-slate-200 disabled:opacity-50">
+            Reset to default shortlist
+          </button>
+        )}
+        {msg && <span className={`text-sm ${msg.ok ? "text-emerald-300" : "text-rose-300"}`}>{msg.text}</span>}
+      </div>
+    </div>
+  );
+}
+
 export default function FundDeck() {
   const { data, error, loading, reload } = useApi(() => api.fundDeck(), []);
   const [depth, setDepth] = React.useState(null);
   const [cadence, setCadence] = React.useState("weekly");
   const [showSettings, setShowSettings] = React.useState(false);
+  const [showFunds, setShowFunds] = React.useState(false);
 
   if (loading && !data) return <Loading label="Dealing the deck…" />;
   if (error && !data) return <ErrorState error={error} onRetry={reload} />;
@@ -283,10 +414,16 @@ export default function FundDeck() {
       <Card
         title="Fund deck"
         right={
-          <button type="button" onClick={() => setShowSettings((v) => !v)}
-                  className="rounded border border-slate-700 px-2 py-1 text-xs text-slate-300 hover:text-white">
-            {showSettings ? "Hide settings" : "Settings"}
-          </button>
+          <div className="flex gap-2">
+            <button type="button" onClick={() => setShowFunds((v) => !v)}
+                    className="rounded border border-slate-700 px-2 py-1 text-xs text-slate-300 hover:text-white">
+              {showFunds ? "Done editing" : "Edit funds"}
+            </button>
+            <button type="button" onClick={() => setShowSettings((v) => !v)}
+                    className="rounded border border-slate-700 px-2 py-1 text-xs text-slate-300 hover:text-white">
+              {showSettings ? "Hide settings" : "Settings"}
+            </button>
+          </div>
         }
       >
         <p className="mb-3 text-xs text-slate-400">
@@ -317,6 +454,11 @@ export default function FundDeck() {
             <SettingsPanel key={JSON.stringify(data.settings)} settings={data.settings} onSaved={reload} />
           </div>
         )}
+        {showFunds && (
+          <div className="mt-4 border-t border-slate-800 pt-4">
+            <FundsEditor key={JSON.stringify(data.fund_list)} data={data} onSaved={reload} />
+          </div>
+        )}
         {data.warming && data.warming.length > 0 && (
           <div className="mt-3 text-xs text-amber-300">
             Still fetching some data (price history, dividends or weekly options) for{" "}
@@ -331,7 +473,7 @@ export default function FundDeck() {
       </Card>
 
       {data.sets.map((s) => {
-        const tone = SET_TONE[s.color] || SET_TONE.blue;
+        const tone = SET_TONE[s.color] || SET_TONE.slate;
         return (
           <div key={s.key}>
             <div className={`mb-2 text-sm font-semibold ${tone.text}`}>{s.name}</div>

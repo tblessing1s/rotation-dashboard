@@ -215,10 +215,14 @@ def test_deck_groups_every_fund_and_warms_cold_ones(isolated_state, monkeypatch)
     weekly = {"SPY": True, "QQQ": True, "IWM": True, "SPYM": False, "QQQM": False}
     warmed = _stub_providers(monkeypatch, frames, yields, weekly)
     out = fd.deck()
-    assert [s["key"] for s in out["sets"]] == ["sp500", "ndx", "r2k"]
+    assert [s["key"] for s in out["sets"]] == ["sp500", "ndx", "r2k", "dividend", "intl"]
     assert [d["ticker"] for s in out["sets"] for d in s["deeds"]] == \
-        ["SPY", "SPYM", "QQQ", "QQQM", "IWM", "VTWO"]
-    assert warmed == ["VTWO"] and out["warming"] == ["VTWO"]
+        ["SPY", "SPYM", "SCHX", "QQQ", "QQQM", "SCHG", "IWM", "VTWO", "SCHA", "SCHD",
+         "EFA", "IEMG"]
+    assert out["sets"][0]["deeds"][2]["role"] == "partner"
+    cold = ["SCHX", "SCHG", "VTWO", "SCHA", "SCHD", "EFA", "IEMG"]
+    assert warmed == cold and out["warming"] == cold
+    assert out["fund_list_is_default"] is True
     assert out["default_depth"] == "green" and out["authority"] == "none"
     assert out["gross_monthly_target"] == pytest.approx(67000 / 0.75 / 12, abs=0.01)
 
@@ -245,3 +249,50 @@ def test_deck_is_never_imported_by_the_decision_path():
                 "recommendation_auto_execute.py", "alerts.py"):
         with open(os.path.join(here, mod)) as f:
             assert "fund_deck" not in f.read(), mod
+
+
+# --- the editable fund list ---------------------------------------------------
+def test_fund_list_edit_validates_and_persists(isolated_state, monkeypatch):
+    assert [f["ticker"] for g in fd.fund_sets() for f in g["funds"]][:3] == ["SPY", "SPYM", "SCHX"]
+    saved = fd.set_fund_sets([
+        {"name": "S&P 500", "color": "blue", "funds": [{"ticker": "spy", "role": "core"},
+                                                       {"ticker": "VOO"}]},
+        {"name": "Mid caps", "color": "rose", "funds": ["ijh"]},
+    ])
+    assert [g["key"] for g in saved] == ["s-p-500", "mid-caps"]
+    assert saved[0]["funds"] == [{"ticker": "SPY", "role": "core"},
+                                 {"ticker": "VOO", "role": "other"}]
+    assert fd.fund_sets() == saved
+    for bad in ([], [{"name": "", "funds": ["SPY"]}],
+                [{"name": "A", "color": "pink", "funds": ["SPY"]}],
+                [{"name": "A", "funds": ["SPY"]}, {"name": "B", "funds": ["spy"]}],
+                [{"name": "A", "funds": ["TOO-LONG"]}],
+                [{"name": "A", "funds": [{"ticker": "SPY", "role": "moonshot"}]}],
+                [{"name": "A", "funds": []}],
+                [{"name": "A", "funds": [f"T{chr(65 + i // 26)}{chr(65 + i % 26)}"
+                                         for i in range(config.FUND_DECK_MAX_FUNDS + 1)]}]):
+        with pytest.raises(ValueError):
+            fd.set_fund_sets(bad)
+    assert fd.reset_fund_sets() == fd.default_sets() == fd.fund_sets()
+
+
+def test_corrupt_stored_list_falls_back_to_default(isolated_state):
+    st = log.load_state()
+    st["metadata"]["fund_deck_sets"] = [{"name": "x", "funds": ["not a ticker!"]}]
+    log.save_state(st)
+    assert fd.fund_sets() == fd.default_sets()
+
+
+def test_fund_list_api(isolated_state, monkeypatch):
+    import app as app_module
+    _stub_providers(monkeypatch, {}, {}, {})
+    client = app_module.app.test_client()
+    r = client.post("/api/fund-deck/funds",
+                    json={"sets": [{"name": "Core", "color": "green", "funds": ["IWM"]}]})
+    assert r.status_code == 200
+    out = client.get("/api/fund-deck").get_json()
+    assert [d["ticker"] for s in out["sets"] for d in s["deeds"]] == ["IWM"]
+    assert out["fund_list_is_default"] is False
+    assert client.post("/api/fund-deck/funds", json={"sets": []}).status_code == 400
+    assert client.post("/api/fund-deck/funds/reset").status_code == 200
+    assert client.get("/api/fund-deck").get_json()["fund_list_is_default"] is True
