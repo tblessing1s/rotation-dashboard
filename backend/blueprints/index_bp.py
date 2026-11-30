@@ -54,3 +54,13 @@ def api_index_metrics():
         return jsonify(index_metrics.live())
     except Exception as e:  # noqa: BLE001
         return _err(e)
+
+
+@index_bp.route("/api/index/reserve", methods=["GET"])
+def api_index_reserve():
+    """Step 4 roll-up reserve — derived from the log, never entered."""
+    try:
+        import rollup_reserve
+        return jsonify(rollup_reserve.summary(log.load_state()))
+    except Exception as e:  # noqa: BLE001
+        return _err(e)

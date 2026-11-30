@@ -54,17 +54,18 @@ def describe(state: dict | None = None) -> dict:
 
 
 def position_management_reserve(state: dict) -> float:
-    """Cash set aside for managing calls, which share buys may never spend.
-    Derived from the ledger in Step 4 (roll-down intrinsic + reserve-first
-    contribution top-ups); until that ledger exists it is 0."""
-    return 0.0
+    """Cash set aside for managing calls, which share buys may never spend: the
+    derived roll-up reserve (rollup_reserve.py — roll-down intrinsic + reserve-
+    first contribution top-ups, less roll-up debits and released excess spent)."""
+    import rollup_reserve
+    return float(rollup_reserve.summary(state)["spendable_floor"])
 
 
 def reserve_excess(state: dict) -> float:
-    """Reserve released for share buys: max(0, reserve - roll-up exposure), held
-    for 2 weekly closes (Step 4). Until that ledger exists it is 0, so a
-    ``reserve_excess`` funding source is refused."""
-    return 0.0
+    """Reserve released for share buys: above max(roll-up exposure, target) at the
+    last 2 weekly closes and now (rollup_reserve.summary)."""
+    import rollup_reserve
+    return float(rollup_reserve.summary(state)["excess_released"])
 
 
 def index_entry_gate(state: dict, action: str, payload: dict, stock_price) -> dict:

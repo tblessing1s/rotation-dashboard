@@ -1479,3 +1479,24 @@ approves this audit and answers the questions above.
   - Non-deck holdings are listed, never counted.
   - **Rollout:** ~14 days in shadow for Travis to compare against Schwab before
     Steps 4–6 / the game UI rely on it.
+- **Step 4 — roll-up reserve and credit split: DONE.**
+  - `rollup_reserve.py` + `/api/index/reserve`, plus a reserve panel on the
+    Calibration "Index blocks" card. Replayed from the log in date order; never
+    entered or stored.
+  - **Roll credit split:** each `roll_id` pair is split by the change in intrinsic
+    between the legs at their own stock prices.
+    - Roll-down intrinsic goes into the reserve (spec fixture: 95→75 @ 80 puts
+      $500 in, $110 of extrinsic is deployable, and exposure is $2,000 per block).
+    - Roll-up intrinsic is paid out of it.
+    - An overdrawn reserve is shown, not hidden.
+  - **Exposure:** per open call, (highest strike in its roll chain − current
+    strike) × contracts × 100.
+  - **Reserve-first contributions:** each paycheck first tops the reserve up to 2%
+    of covered block value (last stock price on the log). The weekly inflow and
+    ETA count only the remainder.
+  - **Excess:** reserve − max(exposure, target), released only if it held at the
+    last 2 Friday closes and now. Shares bought with `reserve_excess` draw it down,
+    and the funding-source check caps it at the released amount.
+  - The index gate's no-margin check now subtracts the real reserve from cash.
+  - **Open choice:** the target counts every covered block, legacy single stocks
+    included.

@@ -273,10 +273,20 @@ def compute(state: dict, *, deeds: dict[str, dict], prices: dict[str, tuple[floa
         for wk, v in per_t.items():
             ext_by_week[wk] = ext_by_week.get(wk, 0.0) + v
     contrib_by_week = index_ledger.ledger(state)["contributions"]["by_week"]
+    import rollup_reserve
+    reserve = rollup_reserve.summary(state, today)
+    # Reserve-first: the part of each contribution that topped the reserve up
+    # can't build blocks, so the inflow counts only what was left over.
+    topup_by_week: dict[str, float] = {}
+    for m in rollup_reserve.replay(state)["moves"]:
+        if m["kind"] == "contribution_topup" and _day(m["date"]):
+            wk = _week_key(_day(m["date"]))
+            topup_by_week[wk] = topup_by_week.get(wk, 0.0) + m["amount"]
     ext_win = sum(ext_by_week.get(w, 0.0) for w in window)
     div_win = sum(div_by_week.get(w, 0.0) for w in window)
     con_win = sum(contrib_by_week.get(w, 0.0) for w in window)
-    inflow = (ext_win + div_win + con_win) / INFLOW_WEEKS
+    top_win = sum(topup_by_week.get(w, 0.0) for w in window)
+    inflow = (ext_win + div_win + con_win - top_win) / INFLOW_WEEKS
     total_blocks = sum(f["blocks_owned"] for f in funds.values())
 
     # Next block: cashflow-only — the best monthly income per dollar of block cost.
@@ -309,7 +319,12 @@ def compute(state: dict, *, deeds: dict[str, dict], prices: dict[str, tuple[floa
             "average": round(inflow, 2), "weeks": INFLOW_WEEKS,
             "extrinsic": round(ext_win, 2), "dividends": round(div_win, 2),
             "contributions": round(con_win, 2),
+            "reserve_topups": round(top_win, 2),
         },
+        "reserve": {k: reserve[k] for k in ("balance", "target", "target_pct", "shortfall",
+                                            "exposure", "exposure_by_ticker", "coverage_pct",
+                                            "excess_now", "excess_released",
+                                            "roll_down_intrinsic_total", "moves")},
         "next_block": ({"target": target["ticker"],
                         "score_income_per_dollar_month": target["income_per_dollar_month"],
                         "runner_up": ranked[1]["ticker"] if len(ranked) > 1 else None,

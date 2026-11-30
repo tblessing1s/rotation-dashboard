@@ -33,6 +33,66 @@ function Tile({ label, value, sub }) {
   );
 }
 
+const MOVE_LABEL = {
+  roll_down_intrinsic: "Roll-down — in-the-money part set aside",
+  roll_up_paid: "Roll-up — paid from the reserve",
+  contribution_topup: "Paycheck — topped up first",
+  spent_on_shares: "Released excess spent on shares",
+};
+
+// Step 4: the roll-up reserve, derived from the log. Money set aside to raise
+// call strikes back up after a drop; share buys can never spend it.
+function ReservePanel({ r }) {
+  const [open, setOpen] = React.useState(false);
+  const covered = r.exposure ? Math.min(100, Math.max(0, (r.balance / r.exposure) * 100)) : 100;
+  return (
+    <div className="mt-3 rounded-lg border border-slate-800 bg-slate-950 p-3 text-sm">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <span className="font-semibold text-slate-200">Roll-up reserve</span>
+        <button type="button" onClick={() => setOpen((v) => !v)} className="text-xs text-slate-400 underline">
+          {open ? "Hide history" : "History"}
+        </button>
+      </div>
+      <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <Tile label="Reserve" value={money(r.balance)}
+              sub={r.balance < 0 ? "overdrawn — roll-ups cost more than was set aside" : `target ${money(r.target)} (${r.target_pct}% of covered blocks)`} />
+        <Tile label="Roll-up exposure" value={money(r.exposure)}
+              sub="cost to climb back to pre-drop strikes" />
+        <Tile label="Covers" value={r.exposure ? `${fmt(r.coverage_pct, 0)}%` : "—"}
+              sub={r.exposure ? "of the exposure" : "no strikes below their high"} />
+        <Tile label="Released for shares" value={money(r.excess_released)}
+              sub={r.excess_now > r.excess_released ? `${money(r.excess_now)} pending 2 weekly closes` : "above exposure & target"} />
+      </div>
+      {r.exposure > 0 && (
+        <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-800">
+          <div className="h-full bg-emerald-500" style={{ width: `${covered}%` }} />
+        </div>
+      )}
+      {r.shortfall > 0 && (
+        <div className="mt-2 text-xs text-amber-300">
+          {money(r.shortfall)} below target — the next paycheck tops it up before buying shares.
+        </div>
+      )}
+      {open && (
+        <div className="mt-2 divide-y divide-slate-800 text-xs">
+          {!r.moves.length && <div className="py-1 text-slate-500">Nothing yet.</div>}
+          {r.moves.slice().reverse().map((m, i) => (
+            <div key={i} className="flex justify-between gap-2 py-1">
+              <span className="text-slate-400">
+                {m.date} · {MOVE_LABEL[m.kind] || m.kind}
+                {m.ticker ? ` · ${m.ticker}` : ""}
+                {m.from_strike != null ? ` ${m.from_strike}→${m.to_strike}` : ""}
+                {m.extrinsic_part != null ? ` (time value ${money(m.extrinsic_part)} is income)` : ""}
+              </span>
+              <span className={m.amount >= 0 ? "text-emerald-300" : "text-rose-300"}>{money(m.amount)}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function IndexShadow() {
   const { data, error, loading, reload } = useApi(() => api.indexMetrics(), []);
   if (loading && !data) return <Card title="Index blocks"><Loading /></Card>;
@@ -56,7 +116,7 @@ export default function IndexShadow() {
         <Tile label="Freedom gauge" value={f.gauge_pct == null ? "—" : `${fmt(f.gauge_pct, 1)}%`}
               sub={f.blocks_to_freedom == null ? null : `${f.blocks_to_freedom} blocks to go`} />
         <Tile label="Weekly inflow" value={`${money(inflow.average)}/wk`}
-              sub={`last ${inflow.weeks} wks: calls ${money(inflow.extrinsic)} · div ${money(inflow.dividends)} · added ${money(inflow.contributions)}`} />
+              sub={`last ${inflow.weeks} wks: calls ${money(inflow.extrinsic)} · div ${money(inflow.dividends)} · added ${money(inflow.contributions)}${inflow.reserve_topups ? ` − reserve ${money(inflow.reserve_topups)}` : ""}`} />
       </div>
       {nb && (
         <div className="mt-3 rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-sm text-slate-300">
@@ -67,6 +127,7 @@ export default function IndexShadow() {
           <span className="text-slate-500"> (best income per dollar)</span>
         </div>
       )}
+      {data.reserve && <ReservePanel r={data.reserve} />}
       {data.passive_incomplete_for?.length > 0 && (
         <div className="mt-2 text-xs text-amber-300">
           No income figure yet for {data.passive_incomplete_for.join(", ")} — not counted in passive income.
