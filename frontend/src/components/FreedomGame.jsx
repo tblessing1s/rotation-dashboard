@@ -484,7 +484,7 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate }) {
         )}
         {scenes[sc.id]}
       </div>
-      <nav className={`${fullscreen ? "absolute" : "sticky"} inset-x-0 bottom-0 z-30 border-t border-white/10 bg-slate-950/95 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur`}>
+      <nav className={`${fullscreen ? "absolute z-30" : "fixed z-40"} inset-x-0 bottom-0 border-t border-white/10 bg-slate-950/95 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur`}>
         <div className="mx-auto flex max-w-xl justify-between">
           {SCENES.map((x) => (
             <button key={x.id} type="button" onClick={() => setScene(x.id)} aria-current={x.id === sc.id ? "page" : undefined}
@@ -505,6 +505,8 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate }) {
     <>
       <Celebration news={news} onClose={clearNews} />
       {shell}
+      {/* Room for the pinned scene bar, so the page's last lines never hide under it. */}
+      {!fullscreen && <div aria-hidden="true" className="h-20" />}
       <TurnSheet open={inbox} onClose={() => setInbox(false)} count={g.cards.length}>
         <DecisionCards cards={g.cards} onOpenTicket={leave(onOpenTicket)} onRoll={leave(onAction)}
                        onNavigate={leave(onNavigate)} />
