@@ -124,6 +124,74 @@ export function Badges({ badges }) {
   );
 }
 
+// --- The Option Field: weekly calls as crops ----------------------------------------
+const PLOT = {
+  sprout: { emoji: "🌱", label: "Growing", tone: "border-emerald-800 bg-emerald-950/40" },
+  leafy: { emoji: "🌿", label: "Growing", tone: "border-emerald-700 bg-emerald-950/50" },
+  grain: { emoji: "🌾", label: "Almost ripe", tone: "border-lime-600 bg-lime-950/40" },
+  ready: { emoji: "🌻", label: "Ready to harvest", tone: "border-amber-400 bg-amber-900/30 ring-2 ring-amber-400/40" },
+  frost: { emoji: "❄️", label: "Frost warning", tone: "border-sky-400 bg-sky-950/50 ring-2 ring-sky-400/40" },
+  storm: { emoji: "⛈️", label: "Storm — your call", tone: "border-rose-500 bg-rose-950/40 ring-2 ring-rose-500/40" },
+  resting: { emoji: "🟫", label: "Resting — free to run", tone: "border-stone-700 bg-stone-900/50" },
+  empty: { emoji: "➕", label: "Ready to plant", tone: "border-slate-700 border-dashed bg-slate-950" },
+};
+
+export function OptionField({ field, onRoll, onPlant }) {
+  if (!field?.plots?.length) {
+    return <div className="text-sm text-slate-500">Your field opens with your first block — each block is a plot for one call.</div>;
+  }
+  return (
+    <div>
+      <div className="mb-3 flex flex-wrap gap-2 text-xs">
+        <span className="rounded-full bg-emerald-500/15 px-2 py-1 font-semibold text-emerald-200">
+          🧺 This week's harvest {money(field.harvest_this_week)}
+        </span>
+        <span className={`rounded-full px-2 py-1 ${field.harvest_streak_weeks ? "bg-orange-500/20 text-orange-200" : "bg-slate-800 text-slate-400"}`}>
+          🔥 {field.harvest_streak_weeks}-week harvest streak
+        </span>
+        {field.counts?.ready ? <span className="rounded-full bg-amber-500/20 px-2 py-1 text-amber-200">🌻 {field.counts.ready} ready</span> : null}
+        {field.counts?.frost ? <span className="rounded-full bg-sky-500/20 px-2 py-1 text-sky-200">❄️ {field.counts.frost} frost</span> : null}
+        {field.counts?.storm ? <span className="rounded-full bg-rose-500/20 px-2 py-1 text-rose-200">⛈️ {field.counts.storm} storm</span> : null}
+      </div>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6">
+        {field.plots.map((p) => {
+          const k = PLOT[p.status] || PLOT.empty;
+          const hasCall = p.strike != null;
+          const act = () => (hasCall ? onRoll?.("roll", p.ticker) : p.status === "empty" ? onPlant?.(p.ticker) : null);
+          const tip = [k.label, ...(p.reasons || []), ...(p.flags || [])].join(" — ");
+          return (
+            <button key={`${p.ticker}-${p.block}`} type="button" onClick={act} title={tip}
+                    disabled={p.status === "resting"}
+                    className={`relative flex flex-col items-center rounded-xl border-2 p-2 text-center transition hover:brightness-125 disabled:cursor-default disabled:hover:brightness-100 ${k.tone}`}>
+              <span className="absolute left-1.5 top-1 text-[10px] font-semibold text-slate-400">{p.ticker} #{p.block}</span>
+              <span className={`mt-3 text-3xl leading-none ${p.status === "ready" ? "motion-safe:animate-bounce" : ""}`}>{k.emoji}</span>
+              <span className="mt-1 text-[11px] font-semibold text-slate-200">{k.label}</span>
+              {hasCall ? (
+                <>
+                  <span className="text-[10px] text-slate-400">{p.strike} call · {p.dte ?? "?"}d left</span>
+                  <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                    <div className="h-full bg-emerald-400" style={{ width: `${Math.min(100, p.captured_pct || 0)}%` }} />
+                  </div>
+                  <span className="mt-0.5 text-[10px] text-slate-400">{money(p.grown)} of {money(p.crop_value)} grown</span>
+                </>
+              ) : (
+                <span className="text-[10px] text-slate-500">
+                  {p.status === "resting" ? "strong uptrend — let it run" : "no call yet · tap to plant"}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+      <div className="mt-2 text-[11px] text-slate-500">
+        Each block is a plot; its call is the crop, growing as its time value is captured. 🌻 means the index
+        rules say it's due to roll — harvest it on Positions. Resting plots are left free on purpose. Tapping only
+        opens a screen; nothing trades.
+      </div>
+    </div>
+  );
+}
+
 // --- Board path: the Rat Race -> Freedom track --------------------------------------
 const SPACE_TONE = {
   blue: "bg-sky-500 text-slate-950 border-sky-300",
@@ -198,7 +266,8 @@ function Space({ s, level }) {
   else cls = "bg-slate-950 text-slate-600 border-slate-800 border-dashed";
   return (
     <div title={title}
-         className={`relative flex aspect-square min-w-0 flex-col items-center justify-center rounded-lg border-2 text-center ${cls}`}>
+         style={s.justFilled && s.kind === "owned" ? { animation: "cfm-fill 600ms ease-out" } : undefined}
+         className={`relative flex aspect-square min-w-0 flex-col items-center justify-center rounded-lg border-2 text-center transition-colors duration-300 ${cls}`}>
       {s.kind === "current" && (
         <div className="absolute inset-x-0 bottom-0 rounded-b-md bg-amber-400/30"
              style={{ height: `${s.progress || 0}%` }} />
@@ -222,16 +291,76 @@ function Space({ s, level }) {
   );
 }
 
-export function BoardPath({ board, level }) {
+// Token hop: when blocks were completed since this device last saw the board, the
+// token walks forward one space at a time and each finished block pops into its
+// color. Only "where the token was last seen" lives in the browser (a per-viewer
+// convenience); the first visit just records it. Skipped under reduced motion.
+const HOP_MS = 550;
+
+function boardSeenKey(account) {
+  return `cfm-board-seen:${account || "primary"}`;
+}
+
+function useTokenHop(owned, account) {
+  const [shown, setShown] = React.useState(owned);
+  const [gain, setGain] = React.useState(0);
+  React.useEffect(() => {
+    let prev = null;
+    try {
+      const raw = localStorage.getItem(boardSeenKey(account));
+      prev = raw == null ? null : Number(raw);
+    } catch { /* storage unavailable: no animation */ }
+    try { localStorage.setItem(boardSeenKey(account), String(owned)); } catch { /* ignore */ }
+    const reduce = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (prev == null || !(owned > prev) || reduce) {
+      setShown(owned);
+      return undefined;
+    }
+    setShown(prev);
+    setGain(owned - prev);
+    let cur = prev;
+    const id = setInterval(() => {
+      cur += 1;
+      setShown(cur);
+      if (cur >= owned) clearInterval(id);
+    }, HOP_MS);
+    const done = setTimeout(() => setGain(0), HOP_MS * (owned - prev) + 3500);
+    return () => { clearInterval(id); clearTimeout(done); };
+  }, [owned, account]);
+  return { shown, gain, animating: shown < owned };
+}
+
+export function BoardPath({ board, level, account }) {
   const cols = useBoardCols();
+  const { shown, gain } = useTokenHop(board?.owned ?? 0, account);
   if (!board || !board.spaces?.length) return null;
+  // While the token walks, blocks it hasn't reached yet still look like road ahead;
+  // each newly completed block pops as the token passes it.
+  const animating = shown < board.owned;
+  const spaces = board.spaces.map((s) => {
+    const fresh = gain > 0 && s.index > board.owned - gain && s.index <= board.owned;
+    if (!animating) return fresh ? { ...s, justFilled: true } : s;
+    if (s.index <= shown) return { ...s, justFilled: fresh };
+    if (s.index === shown + 1) return { ...s, kind: "current", progress: s.kind === "owned" ? 100 : (s.progress || 0) };
+    return { ...s, kind: "future" };
+  });
   const rows = [];
-  for (let i = 0; i < board.spaces.length; i += cols) rows.push(board.spaces.slice(i, i + cols));
+  for (let i = 0; i < spaces.length; i += cols) rows.push(spaces.slice(i, i + cols));
   const flags = board.spaces.flatMap((s) => (s.milestones || []).map((m) => ({ ...m, index: s.index })));
   return (
     <div className="mx-auto max-w-3xl">
+      <style>{`@keyframes cfm-fill { 0% { transform: scale(0.5); opacity: 0.2 } 60% { transform: scale(1.12) }
+        100% { transform: scale(1); opacity: 1 } }
+        @keyframes cfm-rise { 0% { transform: translateY(6px); opacity: 0 } 15% { opacity: 1 }
+        85% { opacity: 1 } 100% { transform: translateY(-6px); opacity: 0 } }`}</style>
       <div className="mb-2 flex items-center gap-2 text-sm">
         <span className="rounded-full bg-slate-800 px-2 py-1 font-semibold text-slate-300">🐀 Rat Race</span>
+        {gain > 0 && (
+          <span className="rounded-full bg-amber-400 px-2 py-0.5 text-xs font-black text-slate-950"
+                style={{ animation: "cfm-rise 4s ease-out forwards" }}>
+            +{gain} block{gain > 1 ? "s" : ""}!
+          </span>
+        )}
         <span className="text-xs text-slate-500">
           {board.owned} of {board.total} spaces · you're on block {Math.min(board.owned + 1, board.total)}
         </span>

@@ -1,7 +1,7 @@
 import React from "react";
 import { api, getActiveAccount } from "../api.js";
 import { Card, Loading, ErrorState, useApi, money, fmt } from "./ui.jsx";
-import { PlayerCard, Quests, Badges, Celebration, useUnlocks, BoardPath } from "./GameBits.jsx";
+import { PlayerCard, Quests, Badges, Celebration, useUnlocks, BoardPath, OptionField } from "./GameBits.jsx";
 
 // The Cashflow game (index accumulation, Step 7). Blocks are how you get out of
 // the Rat Race: this screen shows how far along you are, what each block pays,
@@ -286,7 +286,12 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate }) {
       )}
       {g.board?.spaces?.length > 0 && (
         <Card title="The board — Rat Race to Freedom">
-          <BoardPath board={g.board} level={g.progression?.level ?? 1} />
+          <BoardPath board={g.board} level={g.progression?.level ?? 1} account={getActiveAccount()} />
+        </Card>
+      )}
+      {g.field && (
+        <Card title="The Option Field — your weekly calls">
+          <OptionField field={g.field} onRoll={onAction} onPlant={onOpenTicket} />
         </Card>
       )}
       {g.progression?.quests?.length > 0 && (

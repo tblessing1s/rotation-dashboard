@@ -1667,3 +1667,22 @@ authority) plus `GameBits.jsx` on the Freedom tab.
     shares of the next-block fund, and whether it finishes the block); +200 XP for
     putting a bonus to work (index shares bought within 14 days); "Bonus put to
     work" badges (1 and 4).
+
+## Token hop + the Option Field (2026-12-01)
+
+- **Token hop** (`BoardPath`):
+  - When blocks were completed since this device last saw the board, the token
+    walks forward one space at a time (550 ms per hop), each finished block pops
+    into its fund color, and a "+N blocks!" chip shows.
+  - Only the last-seen position is kept in the browser (a per-viewer
+    convenience); the first visit just records it. Skipped under reduced motion.
+- **The Option Field** (`game.option_field`, `OptionField`): one plot per block;
+  its call is the crop, growing as its time value is captured.
+  - 🌱 / 🌿 / 🌾 by % captured; 🌻 ready when the index rules say it's due;
+    ❄️ frost for ex-dividend risk; ⛈️ storm when it's your call.
+  - 🟫 resting for blocks the coverage rule leaves free in a strong GREEN
+    uptrend; ➕ empty for a block with no call.
+  - Shows this week's harvest (realized index-fund call income) and a harvest
+    streak.
+  - Tapping opens the roll on Positions, or the order ticket to plant a call —
+    never a trade. Status comes only from the index rules; nothing new decides.

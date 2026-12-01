@@ -310,3 +310,55 @@ def test_bonus_round_card_counts_only_what_is_left_after_the_reserve():
     b = next(c for c in cards if c["kind"] == "bonus")
     assert "$3,750 of it topped up the call reserve first, leaving $2,250" in b["body"]
     assert "about 30 SPYM shares" in b["body"] and "30 short of finishing" in b["body"]
+
+
+# --- the Option Field ---------------------------------------------------------------------
+def _field(advice_legs, coverage=None, blocks=4, legs=None):
+    funds = {"IWM": {"blocks_owned": blocks}}
+    legs = legs if legs is not None else [
+        {"strike": 222.0, "contracts": 1, "expiration": "2026-12-04", "entry_extrinsic_per_share": 1.5},
+        {"strike": 218.0, "contracts": 1, "expiration": "2026-12-04", "entry_extrinsic_per_share": 2.0},
+        {"strike": 216.0, "contracts": 1, "expiration": "2026-12-04", "entry_extrinsic_per_share": 1.0}]
+    return game.option_field(funds=funds, legs_by_ticker={"IWM": legs},
+                             advice={"legs": advice_legs, "coverage": coverage or []},
+                             harvest_this_week=120.0, harvest_streak=3)
+
+
+def _adv(strike, **kw):
+    return {"ticker": "IWM", "strike": strike, "expiration": "2026-12-04", "due": False,
+            "action": "hold", "captured_pct": 10.0, "ex_dividend": None, **kw}
+
+
+def test_field_crop_stages_and_statuses():
+    f = _field([_adv(222.0, captured_pct=60.0),
+                _adv(218.0, due=True, action="roll", captured_pct=85.0, due_reasons=["85% captured"]),
+                _adv(216.0, due=True, action="escalate", captured_pct=100.0)])
+    st = [p["status"] for p in f["plots"]]
+    assert st == ["grain", "ready", "storm", "empty"]                 # 4th block has no call
+    grain = f["plots"][0]
+    assert grain["crop_value"] == 150.0 and grain["grown"] == 90.0    # 60% of $150
+    assert f["harvest_this_week"] == 120.0 and f["harvest_streak_weeks"] == 3
+    assert f["counts"] == {"grain": 1, "ready": 1, "storm": 1, "empty": 1}
+
+
+def test_field_sprout_leafy_and_frost():
+    legs = [{"strike": 222.0, "contracts": 1, "expiration": "2026-12-04", "entry_extrinsic_per_share": 1.0},
+            {"strike": 218.0, "contracts": 1, "expiration": "2026-12-04", "entry_extrinsic_per_share": 1.0},
+            {"strike": 216.0, "contracts": 1, "expiration": "2026-12-04", "entry_extrinsic_per_share": 1.0}]
+    f = _field([_adv(222.0, captured_pct=5.0), _adv(218.0, captured_pct=30.0),
+                _adv(216.0, due=True, action="roll", ex_dividend={"ex_date": "2026-12-03"})],
+               blocks=3, legs=legs)
+    assert [p["status"] for p in f["plots"]] == ["sprout", "leafy", "frost"]
+
+
+def test_field_resting_blocks_follow_the_coverage_rule():
+    f = _field([_adv(222.0)], coverage=[{"ticker": "IWM", "suggested_calls": 2}], blocks=4,
+               legs=[{"strike": 222.0, "contracts": 1, "expiration": "2026-12-04",
+                      "entry_extrinsic_per_share": 1.0}])
+    assert [p["status"] for p in f["plots"]] == ["sprout", "empty", "resting", "resting"]
+
+
+def test_harvest_streak():
+    weeks = {"2026-W48": 50.0, "2026-W47": 80.0, "2026-W45": 10.0}
+    assert game.harvest_streak(weeks, TODAY) == 2                     # Nov 30 week has none yet
+    assert game.harvest_streak({**weeks, "2026-W49": 5.0}, TODAY) == 3

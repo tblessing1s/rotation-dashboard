@@ -138,6 +138,82 @@ def decision_cards(*, metrics: dict, advice: dict, swaps: dict, achievements: di
     return cards
 
 
+# --- The Option Field: weekly calls as crops -----------------------------------------
+FIELD_STAGES = ((25.0, "sprout"), (50.0, "leafy"), (80.0, "grain"))
+
+
+def option_field(*, funds: dict[str, dict], legs_by_ticker: dict[str, list], advice: dict,
+                 harvest_this_week: float, harvest_streak: int) -> dict:
+    """One plot per whole block; a call on it is a crop that grows as its time value
+    decays. Status comes from the index roll rules — nothing here decides:
+      growing (sprout/leafy/grain by % of time value captured), ready (due: roll it,
+      or let it go), frost (ex-dividend risk), storm (your call: nothing fits the
+      budget), resting (the coverage rule leaves this block free to run), empty
+      (no call — a block that could carry one). PURE."""
+    by_leg = {(a["ticker"], float(a["strike"]), a.get("expiration")): a for a in advice.get("legs", [])}
+    cover = {c["ticker"]: c for c in advice.get("coverage", [])}
+    plots = []
+    for t, f in sorted(funds.items()):
+        n = int(f.get("blocks_owned") or 0)
+        if not n:
+            continue
+        crops = []
+        for leg in legs_by_ticker.get(t, []):
+            crops += [leg] * int(leg.get("contracts") or 0)
+        keep = (cover.get(t) or {}).get("suggested_calls", n)
+        for i in range(n):
+            plot = {"ticker": t, "block": i + 1}
+            leg = crops[i] if i < len(crops) else None
+            if leg is None:
+                plot.update({"status": "resting" if i >= keep else "empty"})
+                plots.append(plot)
+                continue
+            exp = str(leg.get("expiration") or "")[:10] or None
+            a = by_leg.get((t, float(leg.get("strike") or 0), exp)) or {}
+            captured = a.get("captured_pct")
+            entry = float(leg.get("entry_extrinsic_per_share") or 0)
+            crop_value = round(entry * config.SHARES_PER_LOT, 2)
+            if a.get("ex_dividend"):
+                status = "frost"
+            elif a.get("action") == "escalate":
+                status = "storm"
+            elif a.get("due"):
+                status = "ready"
+            else:
+                pct = captured or 0.0
+                status = next((name for cap, name in FIELD_STAGES if pct < cap), "grain")
+            plot.update({
+                "status": status, "strike": leg.get("strike"), "expiration": exp,
+                "dte": a.get("dte"), "captured_pct": captured,
+                "crop_value": crop_value,
+                "grown": round(crop_value * max(0.0, min(100.0, captured or 0.0)) / 100, 2),
+                "advice": a.get("action"), "reasons": a.get("due_reasons") or [],
+                "flags": a.get("flags") or [],
+            })
+            plots.append(plot)
+    count = {}
+    for p in plots:
+        count[p["status"]] = count.get(p["status"], 0) + 1
+    return {"plots": plots, "counts": count, "harvest_this_week": round(harvest_this_week, 2),
+            "harvest_streak_weeks": harvest_streak}
+
+
+def harvest_streak(realized_by_week: dict[str, float], today: date) -> int:
+    """Consecutive weeks (ending last week, or this week once it has income) with
+    realized call income on the index funds."""
+    def key(d):
+        iso = d.isocalendar()
+        return f"{iso[0]}-W{iso[1]:02d}"
+    wk = today - timedelta(days=today.weekday())
+    if realized_by_week.get(key(wk), 0) <= 0:
+        wk -= timedelta(weeks=1)
+    n = 0
+    while realized_by_week.get(key(wk), 0) > 0:
+        n += 1
+        wk -= timedelta(weeks=1)
+    return n
+
+
 MAX_BOARD_SPACES = 150
 
 
@@ -214,6 +290,16 @@ def board(state: dict, *, funds: dict[str, dict], next_block: dict | None, block
                               "dividend_window_days": index_progression.DIVIDEND_WINDOW_DAYS,
                               "payday_xp": index_progression.XP["payday_space"],
                               "dividend_xp": index_progression.XP["dividend_space"]}}
+
+
+def _index_weekly_realized(state: dict, tickers) -> dict[str, float]:
+    import index_metrics
+    out: dict[str, float] = {}
+    for t, weeks in index_metrics.weekly_realized(state).items():
+        if t in tickers:
+            for wk, v in weeks.items():
+                out[wk] = out.get(wk, 0.0) + v
+    return out
 
 
 def _recent_bonus(state: dict, today: date) -> dict | None:
@@ -322,6 +408,9 @@ def view(state: dict | None = None, today: date | None = None) -> dict:
         },
         "income": index_income.statement(state, tickers, today),
         "block_cards": block_cards(state, funds, legs_by_t),
+        "field": option_field(funds=funds, legs_by_ticker=legs_by_t, advice=advice,
+                              harvest_this_week=metrics["weekly_extrinsic_realized"]["this_week"],
+                              harvest_streak=harvest_streak(_index_weekly_realized(state, tickers), today)),
         "board": board(state, funds=funds, next_block=metrics.get("next_block"),
                        blocks_needed=(owned + to_free) if to_free is not None else None,
                        gross_target=fr.get("gross_monthly_target"),
