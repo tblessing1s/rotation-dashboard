@@ -84,6 +84,8 @@ function StrategyModeRow() {
     try {
       const d = await api.setStrategyMode(next);
       setMode(d.mode);
+      // The app shell shows/hides the single-stock tabs by mode.
+      window.dispatchEvent(new CustomEvent("cfm-strategy-mode", { detail: { mode: d.mode } }));
     } catch (e) {
       setErr(e.message);
     } finally {

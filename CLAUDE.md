@@ -120,7 +120,11 @@ Match the surrounding style; don't introduce a linter unless asked.
   (default; every legacy path byte-identical) or `INDEX_ACCUMULATION`, where the
   single-stock exit rules (kill switch, breakers + auto-exit, whipsaw, etc.), the
   Level 5 limits and single-stock ENTERs are never evaluated and nothing sells on
-  its own. Gate any new exit/limit rule on it. The Fund Deck (`fund_deck.py`,
+  its own. Gate any new exit/limit rule on it. The UI is centered on it: every book lands on
+  the Freedom (game) tab, index tabs come first, and in index mode the
+  single-stock tabs (Recommendations, Scan, Day Trade, Calibration) are hidden
+  (`SINGLE_STOCK_TABS` in `App.jsx`; display only — the mode is the operator's
+  Settings switch). The Fund Deck (`fund_deck.py`,
   `swap_opportunities.py`) is read-only with zero authority, like the shadow
   metrics. Plan + decisions: `docs/audit/index-accumulation-phase0.md`.
 - **Optional deps:** `pywebpush` (web-push) and `boto3` (S3 backup) are lazily
