@@ -116,8 +116,10 @@ Match the surrounding style; don't introduce a linter unless asked.
   metric authority; graduating one is a reviewed code change. Reuse the existing
   pattern (additive row keys → `scan_rejection_log` → violet "NO AUTHORITY"
   display) rather than inventing a parallel one.
-- **Strategy mode (per book):** `strategy_mode.py` — `SINGLE_STOCK_LEGACY`
-  (default; every legacy path byte-identical) or `INDEX_ACCUMULATION`, where the
+- **Strategy mode (per book):** `strategy_mode.py` — `INDEX_ACCUMULATION`
+  (the shipped default for a book that never chose, `config.DEFAULT_STRATEGY_MODE`;
+  the suite's `conftest` pins fresh books to single-stock) or `SINGLE_STOCK_LEGACY`
+  (every legacy path byte-identical; chosen per book in Settings). In index mode the
   single-stock exit rules (kill switch, breakers + auto-exit, whipsaw, etc.), the
   Level 5 limits and single-stock ENTERs are never evaluated and nothing sells on
   its own. Gate any new exit/limit rule on it. The UI is centered on it: every book lands on

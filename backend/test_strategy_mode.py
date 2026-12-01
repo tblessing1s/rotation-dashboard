@@ -276,3 +276,22 @@ def test_index_gate_preview_never_blocks_on_cash(isolated_state, monkeypatch):
     assert g["pass"] is True and g["preview"] is True and g["mode"] == strategy_mode.INDEX
     cash = next(c for c in g["checks"] if c["id"] == "no_margin")
     assert cash["pass"] is False and cash["blocking"] is False
+
+
+def test_app_ships_defaulting_to_index_accumulation(monkeypatch):
+    """The app is centered on index accumulation: a book that never chose runs
+    INDEX_ACCUMULATION. (conftest pins the suite's fresh books to single-stock,
+    so read the shipped value from the source.)"""
+    import ast
+    import pathlib
+    import config
+    import strategy_mode
+    src = pathlib.Path(config.__file__).read_text(encoding="utf-8")
+    shipped = next(n.value.value for n in ast.parse(src).body
+                   if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", None) == "DEFAULT_STRATEGY_MODE")
+    assert shipped == "INDEX_ACCUMULATION"
+    monkeypatch.setattr(config, "DEFAULT_STRATEGY_MODE", shipped)
+    assert strategy_mode.get({}) == "INDEX_ACCUMULATION" and strategy_mode.is_index({"metadata": {}})
+    # A book that chose single-stock in Settings keeps it.
+    assert strategy_mode.get({"metadata": {"strategy_mode": "SINGLE_STOCK_LEGACY"}}) == "SINGLE_STOCK_LEGACY"
+    assert strategy_mode.describe({})["default"] == "INDEX_ACCUMULATION"
