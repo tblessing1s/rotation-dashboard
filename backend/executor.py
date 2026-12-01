@@ -891,7 +891,33 @@ def _execute(payload: dict, now: datetime | None = None) -> dict:
     if action in ("buy_leap", "open_position_atomic"):
         _enforce_account_gate(payload, ticker, contracts)
     elif action in ("buy_shares", "buy_write"):
-        _enforce_shares_account_gate(payload, ticker, stock_price)
+        import strategy_mode
+        _st = log.load_state()
+        if strategy_mode.is_index(_st):
+            # Index mode: every share purchase names its funding source, and the
+            # Martingale guard refuses roll-down intrinsic (index_ledger). Then no
+            # position / sector / capital / share caps; whole shares and no margin
+            # only (strategy_mode.index_entry_gate).
+            import index_ledger
+            _px = payload.get("price_per_share")
+            _px = float(_px) if _px is not None else (float(stock_price) if stock_price else None)
+            try:
+                _q = int(payload.get("qty") or payload.get("shares") or 0)
+            except (TypeError, ValueError):
+                _q = 0
+            payload["_funding_source"] = index_ledger.validate_funding_source(
+                payload.get("funding_source") or index_ledger.DEFAULT_FUNDING_SOURCE,
+                cost=(_px * _q) if (_px and _q) else None, state=_st)
+            _stash_and_enforce_gate(
+                payload, strategy_mode.index_entry_gate(_st, action, payload, stock_price))
+        else:
+            _enforce_shares_account_gate(payload, ticker, stock_price)
+
+    if action in ("sell_short", "sell_shares"):
+        import strategy_mode
+        _cst = log.load_state()
+        if strategy_mode.is_index(_cst):
+            _enforce_index_coverage(_cst, action, payload, ticker, contracts)
 
     state = log.load_state()
     position = _ensure_position(state, ticker)
@@ -3001,6 +3027,34 @@ def acknowledge_diff(diff_id: str, ack_reason: str) -> dict:
     return {"success": True, "status": "acknowledged", "diff_id": diff_id, "diff": d}
 
 
+def _enforce_index_coverage(state, action, payload, ticker, contracts):
+    """INDEX mode coverage invariant [HARD_CFM_RULE]: every short call is covered by
+    100 shares OF THE SAME FUND — counted from the log (index_ledger.owned_shares and
+    replay_short_calls), never the mirror, and never across symbols (SPYM shares
+    can't cover a SPY call). Refuses a new call beyond the fund's whole blocks, and
+    a share sale that would leave an open call uncovered (use the one-ticket
+    unwind for that). No override: there is no reason to be naked."""
+    import index_ledger
+    t = (ticker or "").upper()
+    shares = int(index_ledger.owned_shares(state).get(t, 0))
+    open_c = sum(int(l.get("contracts") or 0) for l in replay_short_calls(t, state))
+    if action == "sell_short":
+        new_c = int(contracts or 0)
+        if open_c + new_c > shares // config.SHARES_PER_LOT:
+            raise ValueError(
+                f"Coverage: {t} has {shares} shares ({shares // config.SHARES_PER_LOT} block(s)) "
+                f"and {open_c} call(s) open — selling {new_c} more would leave a call "
+                f"uncovered. Calls are only written against whole 100-share blocks of the "
+                f"same fund.")
+    else:
+        sell = int(payload.get("qty") or (int(contracts or 0) * config.SHARES_PER_LOT))
+        if open_c and (shares - sell) < open_c * config.SHARES_PER_LOT:
+            raise ValueError(
+                f"Coverage: selling {sell} {t} shares would leave {open_c} open call(s) "
+                f"without 100 shares each. Close the calls with the shares on one ticket "
+                f"(unwind) instead.")
+
+
 def _stash_and_enforce_gate(payload, gate):
     """Stash a Level 5 gate result on the payload (so the booking closure can log
     the override + the checks it overrode) and raise on a blocking failure unless
@@ -4077,7 +4131,7 @@ def _leg_payload(leg, plan, payload, stock_price) -> dict:
     a = leg["action"]
     if a == "buy_shares":
         keep = ("circuit_breaker_price", "override_reason", "_account_gate",
-                "income_profile", "source", "entry_context")
+                "income_profile", "source", "entry_context", "_funding_source")
         return {**base, **{k: payload[k] for k in keep if k in payload},
                 "qty": leg["qty"], "price_per_share": leg["price"]}
     if a == "sell_shares":
@@ -5731,6 +5785,11 @@ def _buy_shares(payload, ticker, stock_price):
     if payload.get("override_reason"):
         execution["override"] = {"reason": str(payload["override_reason"]).strip(),
                                  "failed_checks": gate.get("blocking_failures", [])}
+    # Index mode only (strategy_mode): where the cash came from, already checked by
+    # the Martingale guard (index_ledger.validate_funding_source). Legacy buys
+    # never carry it, so their records are unchanged.
+    if payload.get("_funding_source"):
+        execution["funding_source"] = payload["_funding_source"]
 
     # Line-in-the-sand: the circuit breaker (drawdown / MA legs) is structure-
     # agnostic and still applies to a shares base; resolve it exactly like an entry.

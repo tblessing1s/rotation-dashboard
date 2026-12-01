@@ -571,4 +571,45 @@ export const api = {
   authStatus: () => request("/api/auth/status"),
   login: (password) => request("/api/login", { method: "POST", body: JSON.stringify({ password }) }),
   logout: () => request("/api/logout", { method: "POST" }),
+  // Fund deck — read-only "title deed" cards for the index funds + its settings.
+  fundDeck: () => request("/api/fund-deck"),
+  // Index-accumulation ledger: contributions, doodads (display only) and their
+  // compensating reversals — each an appended event, never an edit.
+  indexLedger: () => request("/api/index/ledger"),
+  // Step 3 block metrics — SHADOW (zero authority), shown on the Calibration tab.
+  indexMetrics: () => request("/api/index/metrics"),
+  // Step 5 index roll rules — ADVISORY / shadow; places nothing.
+  indexRollAdvice: () => request("/api/index/roll-advice"),
+  // Step 7 — the Cashflow game screen in one read.
+  indexGame: () => request("/api/index/game"),
+  // The 'what if' forecast — an estimate, decides nothing.
+  indexForecastDefaults: () => request("/api/index/forecast"),
+  indexForecastGoal: (inputs, byMonth) =>
+    request("/api/index/forecast/goal", { method: "POST", body: JSON.stringify({ inputs, by_month: byMonth }) }),
+  indexForecastPlans: () => request("/api/index/forecast/plans"),
+  saveForecastPlan: (name, inputs) =>
+    request("/api/index/forecast/plans", { method: "POST", body: JSON.stringify({ name, inputs }) }),
+  deleteForecastPlan: (name) =>
+    request(`/api/index/forecast/plans?name=${encodeURIComponent(name)}`, { method: "DELETE" }),
+  indexForecast: (inputs) =>
+    request("/api/index/forecast", { method: "POST", body: JSON.stringify({ inputs }) }),
+  // Step 6 allocation settings (starter / core / scoring mode), per account.
+  saveAllocationSettings: (values) =>
+    request("/api/index/allocation/settings", { method: "POST", body: JSON.stringify({ values }) }),
+  // kind: "paycheck" (default) or "bonus" (kept out of the regular pace).
+  logContribution: (amount, date, note, kind = "paycheck") =>
+    request("/api/index/contribution", { method: "POST", body: JSON.stringify({ amount, date, note, kind }) }),
+  logDoodad: (amount, note, date) =>
+    request("/api/index/doodad", { method: "POST", body: JSON.stringify({ amount, note, date }) }),
+  reverseIndexEntry: (id, reason) =>
+    request("/api/index/reverse", { method: "POST", body: JSON.stringify({ id, reason }) }),
+  // Strategy mode (per book): SINGLE_STOCK_LEGACY or INDEX_ACCUMULATION.
+  strategyMode: () => request("/api/strategy-mode"),
+  setStrategyMode: (mode) =>
+    request("/api/strategy-mode", { method: "POST", body: JSON.stringify({ mode }) }),
+  saveFundDeckSettings: (values) =>
+    request("/api/fund-deck/settings", { method: "POST", body: JSON.stringify({ values }) }),
+  saveFundDeckFunds: (sets) =>
+    request("/api/fund-deck/funds", { method: "POST", body: JSON.stringify({ sets }) }),
+  resetFundDeckFunds: () => request("/api/fund-deck/funds/reset", { method: "POST" }),
 };

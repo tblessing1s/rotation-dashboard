@@ -887,7 +887,10 @@ caller.
    TRAVIS_EXTENSION setting (e.g. 25% → $89,333/yr = $7,444/mo). Call extrinsic is
    mostly short-term (ordinary) and qualified dividends are taxed lower, so a split
    rate (`juice_tax_rate`, `dividend_tax_rate`) is more accurate. Q22.
-2. **Starter fund:** IWM or SPYM? Given R7, SPYM has no weeklies, so its starter
+2. *(2026-11-30: Travis doesn't know yet; he'll decide from the Fund Deck. Phase 1
+   must keep `starter_fund` an unset, editable setting rather than a hard-coded
+   default.)*
+   **Starter fund:** IWM or SPYM? Given R7, SPYM has no weeklies, so its starter
    block earns almost no juice. How many `starter_blocks` (default 1)?
 3. *(Partly answered: paydays on the **15th and the 30th**, so model the 15th and the
    last day of the month (Feb has no 30th), shifted to the prior business day.
@@ -1129,6 +1132,97 @@ untouched for legacy.
   - Strong → weak (OTM → ITM) is a roll-down. The intrinsic in that credit goes to
     `rollup_reserve`, never to income or block funding (Martingale guard).
 
+#### Caps and auto-roll formula input (2026-11-30)
+
+- **Caps — decided:** "There is no cap for the indexes, but have a reserve for
+  managing positions." In INDEX mode, `MAX_CFM_POSITIONS`,
+  `MAX_POSITIONS_PER_SECTOR`, `PER_POSITION_CAP_USD`, `MAX_DEPLOYED_CAPITAL` and
+  `SHARE_CAP` are **bypassed** (constants untouched; legacy keeps them). They are
+  replaced by:
+  1. Share buys may never spend the position-management reserve.
+  2. No margin.
+- **Auto-debit — Travis wants a formula, not a decision at the time.** Proposed
+  (PROPOSED_DEFAULT values):
+
+  ```
+  allowed_debit(block) = min( reserve_share(block),
+                              PAYBACK_WEEKS × typical_weekly_premium(block),
+                              weekly_cap_remaining )
+      reserve_share(block)  = reserve × block_value / Σ covered block_value
+      PAYBACK_WEEKS         = 4      (≈ a month of that block's own premium)
+      weekly_cap            = 25% of the reserve per week
+
+  roll choice = the HIGHEST strike (up to the light's target strike) and an
+                expiration ≤ MAX_ROLL_OUT_WEEKS (6) whose net cost ≤ allowed_debit
+                (a credit always qualifies); ties → best premium/week after spread.
+  if none qualifies → cheapest roll that avoids assignment within the reserve;
+                      else hold + notify (ex-div guard still applies).
+  ```
+
+  - **One rule replaces the card:** it climbs as high as the budget allows and
+    ladders up again next roll.
+  - **The reserve:** a target of `RESERVE_TARGET_PCT` (2%) of each covered block's
+    value. It is filled first by roll-down intrinsic (derived). Topping up from
+    contributions is pending Travis (Q24).
+
+#### Accumulation path input (2026-11-30)
+
+> "Start low to acquire to get some cashflow, but then build to different ETF
+> indexes as I get enough for a lot to do calls."
+
+**Conflict found.** The executor refuses any `buy_shares` that isn't a whole
+multiple of 100 (`executor.py:3048-3052`, HARD_CFM_RULE "100-share atomic lots …
+sub-lot fragment … permanently uncoverable"). Partial-block buying (e.g. 12 SPYM
+shares per paycheck) is impossible today.
+
+- The rule's premise was a single-stock trade that might never reach 100 shares.
+- In INDEX mode a fragment is an *in-progress block* that contributions complete.
+- Proposal: in INDEX mode, accept any whole-share `buy_shares`.
+- The 100-share rule moves to where it belongs: calls are only ever written
+  against complete blocks (the coverage invariant), and sub-100 shares earn
+  dividends only.
+- This needs Travis's sign-off because it relaxes a HARD_CFM_RULE in INDEX mode (Q25).
+
+**Allocation, reshaped.** "Cheapest block first, then broaden," one block at a
+time:
+1. **Starter:** the cheapest fund's first block (likely SPYM).
+2. **Each next block** goes to the fund most **underweight vs Travis's target mix**
+   (e.g. S&P 40 / Nasdaq 30 / Russell 30, TRAVIS_EXTENSION). Among that index's
+   funds, use the core fund once its block is affordable within N paychecks,
+   else the clone.
+3. **Never split a paycheck across funds.** Splitting delays every block.
+
+This replaces Step 6's fixed starter → 2×SPY → rotation sequence (Q26).
+
+#### Coverage in rallies (Travis asked, 2026-11-30)
+
+**Key point.** With "never sell", the call's downside cushion has no value to
+Travis. The only trade is **premium collected vs roll-up debits paid** (reserve,
+then contributions) when price runs through the strike. So leaving some blocks
+uncovered in a strong uptrend is a cash-flow question, not a risk question.
+
+**Proposed coverage rule** (PROPOSED_DEFAULT, **shadow first**):
+1. **Premium floor:** skip writing a call when the light-depth premium is below
+   `COVERAGE_MIN_PREMIUM_WK_PCT` (0.10% of block value per week). It isn't worth
+   the cap.
+2. **Strong-uptrend partial coverage:** for a fund with ≥ 2 blocks, cover
+   `COVERAGE_STRONG_TREND_PCT` (50%) of its blocks (rounded down) while the light is
+   GREEN and the trend is strong: close > rising 20-DMA and 4-week gain ≥ 2 × ATR%.
+   One-block funds stay covered at GREEN (OTM) depth.
+3. **Back to full coverage** when the light turns YELLOW/RED or the trend test fails.
+   Changes apply only at scheduled rolls; open calls are never bought back just to
+   uncover.
+
+**Shadow metric before it gains authority:** a weekly **"cap cost"** per block:
+
+```
+cap_cost = roll-up cost incurred (or upside given away) − premium collected
+```
+
+It is tracked for covered blocks and for the counterfactual "uncovered". After
+~3 months, compare cumulative cap cost by light / trend state. Doing nothing never
+sells, so the rule only ever decides whether to *write* a call.
+
 #### Questions added
 
 17. **Returns denominator:** cost basis (yield on cost: rises as you hold) or market
@@ -1140,7 +1234,10 @@ untouched for legacy.
 19. **Roll-up debits:** paid only from `rollup_reserve` (recommended), or may
     contributions or realized juice also fund them?
 20. ~~Strength signal~~ — **answered:** RED/YELLOW/GREEN regime sets ITM vs OTM.
-22. *(Travis unsure. Proposal: a labelled placeholder blended rate (25%), editable;
+22. *(Account type answered 2026-11-30: **taxable brokerage, for now**, so the
+    gross-up applies. The rate stays an editable estimate on the Fund Deck settings
+    (default 25%).)*
+    *(Travis unsure. Proposal: a labelled placeholder blended rate (25%), editable;
     calibrate from last year's return (total tax ÷ total income) or a tax pro.
     Key unknown: **account type**. In a Roth/traditional IRA the gross-up differs or
     vanishes. Tax nuance for the pro: deep-ITM covered calls can be "unqualified
@@ -1188,6 +1285,124 @@ untouched for legacy.
       - then live behind `CFM_LIVE_TRADING` and the autopilot master switch, which
         remains as the off switch;
       - a push notification after every automatic action.
+24. *(Answered 2026-11-30: **reserve first.** Each contribution tops the
+    position-management reserve up to its target before any of it buys shares.
+    Roll-down intrinsic still flows in automatically. Ledger: a
+    `contribution` split into a reserve top-up + deployable remainder, derived,
+    never hand-entered.)*
+    **Reserve top-up:** when roll-downs haven't built the reserve to its 2%-per-block
+    target, should contributions top it up before buying shares, or should it fill
+    only from roll-down intrinsic?
+25. ~~Partial-block buys~~ — **answered (2026-11-30): yes in INDEX mode**, with the
+    buy ticket's **default quantity = 1 lot (100 shares)**. Any whole-share quantity is
+    accepted. Calls are only ever written on complete blocks. Legacy keeps the
+    round-lot rule (`executor.py:3048-3052`) byte-identical.
+26. *(Answered 2026-11-30: **cashflow-only for now.** Each new block goes to the
+    deck fund with the best conservative income per dollar (Step 6
+    `JUICE_PER_DOLLAR`, dividends included). A target mix stays an optional later
+    setting.)*
+    **Target mix:** Travis is unsure, and asked whether it matters given overlap.
+    - S&P 500 vs Nasdaq-100 overlap heavily: the Nasdaq-100 names are mostly S&P 500
+      members and a large share of its weight. So that split is mostly a **tech
+      tilt**, not diversification.
+    - The Russell 2000 (small caps) has essentially **no** overlap with either. It is
+      the only real diversifier.
+    - Proposed default: S&P 50 / Nasdaq 25 / Russell 25, editable. Alternative: a
+      "cashflow-only" mode, where the next block goes to the best income per dollar.
+27. **Swap (consolidation) what-if.** Travis asked for a way to tell whether moving,
+    e.g., SPYM → SPY, or one index → another, is better or worse for cash flow. This
+    **conflicts with "never sell"** (DO-NOT: "Do NOT recommend selling shares in
+    INDEX mode under any condition"). Proposal:
+    - a Travis-initiated, read-only **calculator**, never a recommendation or card;
+    - it always shows the **no-sale alternative** (keep the shares, send new money to
+      the target fund) beside the swap.
+    Metric:
+
+    ```
+    income_gain/mo = typical_income/mo(target, $ after costs) − typical_income/mo(source, $)
+                     (conservative medians, each fund at its own cadence, net of spread)
+    one_time_cost  = tax on gain (holding period → LT or ST rate)
+                     + est. spreads/fees + buyback of any open calls on the shares sold
+                     + leftover-cash drag (fragments that don't make a whole target lot)
+    breakeven_months = one_time_cost / income_gain   (∞ if gain ≤ 0 → "worse")
+    plus: Δ blocks-to-freedom, Δ freedom gauge, Δ index exposure (same index or a shift)
+    ```
+
+    Open: whether Travis wants a manual consolidation exception to "never sell" at all.
+    **Follow-up (2026-11-30):** Travis asked for a *clean* way to move to a better-
+    cash-flow ETF. Proposed "block swap" (manual, Travis-initiated, never automatic):
+
+    1. **Timing:** at the old block's roll point (little extrinsic left to buy back),
+       in regular hours (settle gate), not across an ex-dividend date.
+    2. **Ticket 1:** `unwind_covered` on the old block. Calls + shares go as ONE net
+       order (`executor._covered`, `schwab_api.build_covered_order`), never naked.
+    3. **Ticket 2:** `buy_write` on the new ETF. Shares + first call go as ONE net
+       order. Leftover proceeds become the next block's partial shares.
+    4. **Ledger:** both tickets share a new `swap_group_id`. The buy's
+       `funding_source = "swap_proceeds"` (share proceeds, not intrinsic, so the
+       Martingale guard holds). The game shows "moved 1 SPYM block → IWM".
+    5. **Tax helper (taxable):**
+       - choose lots at Schwab (specific-lot ID: long-term or loss lots first);
+       - warn on **wash-sale** risk when a loss is sold into a same-index fund within
+         30 days (SPYM → SPY are the same index *and* the same issuer — ask a tax
+         pro). A cross-index move (S&P → Russell) is not "substantially identical".
+
+    **Decided (2026-11-30):**
+    - **Selling is manual only.** Only Travis can sell shares, never automatically and
+      never via a card or alert. This resolves Q16: the manual exit stays, Travis-
+      initiated; the breaker auto-exit is structurally off in INDEX mode.
+    - **The Fund Deck shows a quiet "swap opportunity" line** (information only) when
+      ALL of these hold:
+      1. **Tax-light shares:** the shares to sell are either held **≥ 1 year**
+         (long-term) or **at a loss** (price < that lot's cost).
+      2. **Proceeds buy ≥ 1 full lot** (100 shares) of the target fund.
+      3. **Cash flow improves:** income gain > 0 and breakeven ≤ `SWAP_BREAKEVEN_MONTHS`
+         (PROPOSED_DEFAULT 12).
+      4. **No call left uncovered:** only whole covered blocks (via `unwind_covered`)
+         or shares with no call on them may be sold.
+      5. **Wash-sale guard (loss sales):**
+         - the target must be a **different index** (S&P → Russell, not SPYM → SPY);
+         - **no buys of the source fund in the 30 days before**, and it warns that
+           the 30 days after are blocked too, which pauses that fund's contributions.
+    - **Prerequisite: per-lot tax tracking.** Derive lots (date, qty, price) from
+      `buy_shares` / `put_assigned` executions. The app's weighted-average basis
+      (`executor.py:5780`) cannot answer "held ≥ 1 year" or "this lot is at a loss".
+      Travis selects those lots at Schwab (specific-lot ID). This resolves Q7: per-lot
+      FIFO tracking is needed.
+    - **Caveat:** deep-ITM calls ("unqualified covered calls") can pause the 1-year
+      holding clock. Lots that carried RED-depth ITM calls get flagged "confirm with
+      a tax pro".
+    - **New setting:** a long-term capital-gains rate (estimate, default 15%), beside
+      the existing income-tax estimate.
+    - **Amended (2026-11-30): swap opportunities may also be a card + push alert.**
+      This **amends the prompt's DO-NOT "Do NOT recommend selling shares in INDEX
+      mode under any condition"**, for this case only: an eligible swap (all five
+      rules above).
+      - The card is informational with a "Review swap" action that opens the two
+        prefilled tickets (`unwind_covered` + `buy_write`). **Nothing sells without
+        Travis's tap.**
+      - Never part of autopilot or any grant.
+      - Alerted once per opportunity (dedupe on source lots + target), not daily.
+      - No other sell recommendation exists in INDEX mode.
+    - **Built (2026-11-30): the Fund Deck's swap line** (`swap_opportunities.py`,
+      read-only, tested). It adds per-purchase tax lots replayed from the log
+      (FIFO for past sales) and settings for the LT rate and the payback limit.
+      The card + push alert ship with the Phase 1 game layer (Step 7/8).
+    - **Wash-sale partners (Travis asked).** Only *loss* sales need them; gains are
+      never wash sales. Each color set can carry a **partner fund on a different
+      index** as the loss-swap destination. Candidates to load onto the deck (option
+      liquidity unverified; mostly cheap share prices):
+      - S&P 500 → SCHX (DJ US Large-Cap), VTI / ITOT / SCHB (total market),
+        IWB (Russell 1000)
+      - Nasdaq-100 → SCHG (DJ US Large-Cap Growth), VUG (CRSP Growth),
+        IWF (Russell 1000 Growth)
+      - Russell 2000 → SCHA (DJ US Small-Cap), IJR / SPSM (S&P SmallCap 600),
+        VB (CRSP Small)
+      - Caveats: "substantially identical" is not IRS-defined (tax pro). The wash
+        window counts buys in **every** account, IRAs included, and **dividend
+        reinvestment**, so DRIP must be off on a fund being loss-swapped.
+28. ~~Coverage rule~~ — **answered (2026-11-30): accepted.** The 0.10%/wk premium
+    floor, plus 50% coverage in strong GREEN uptrends, measured in shadow first.
 21. **Depth values:** accept the proposed OTM +0.5×ATR / ATM−0.5×ATR / ITM −1.0×ATR
     defaults, or give your own?
 
@@ -1195,3 +1410,325 @@ untouched for legacy.
 
 **HARD STOP.** Phase 0 is complete. No Phase 1 code will be written until Travis
 approves this audit and answers the questions above.
+
+
+---
+
+## Phase 1 progress
+
+**Approved by Travis 2026-11-30.** Steps land in order, each with tests.
+
+- **Step 1 — strategy mode: DONE.**
+  - `strategy_mode.py`: per-book `SINGLE_STOCK_LEGACY` (default) /
+    `INDEX_ACCUMULATION`, with `/api/strategy-mode` and a Settings switch.
+  - **Never evaluated in INDEX mode:**
+    - the engine's kill switch, circuit breaker, whipsaw, delta-coverage EXIT,
+      planned-exit DTE and juice-hurdle rules (with a hard assert if an EXIT ever
+      appears);
+    - single-stock ENTER recommendations;
+    - the breaker auto-exit;
+    - the kill-switch / whipsaw / breaker / juice-inadequate alerts;
+    - the Level 5 entry gate, replaced by `index_entry_gate` (whole shares, partial
+      blocks allowed, buy-writes in whole blocks, no margin above the reserve);
+    - the RED "management only" chain lock.
+  - **Legacy:** the full suite is unchanged (XLK / GDDY-stand-in / SPCX green).
+  - **New tests:** `test_strategy_mode.py`, including the −20% / below-200-DMA
+    zero-exit fixture with every exit rule booby-trapped.
+- **Step 2 — ledger events: DONE.**
+  - `index_ledger.py` + `/api/index/*`. New append-only events:
+    - `contribution` — never income;
+    - `doodad_logged` — display only; a test pins that no income, payout, P/L or
+      contribution figure moves;
+    - `index_entry_reversal` — a compensating undo, nothing edited in place.
+  - Ledger totals by ISO week / month via `bucket_datetime`.
+  - `buy_shares` / `buy_write` in INDEX mode carry a `funding_source`
+    (contribution | extrinsic | dividend | swap_proceeds | reserve_excess, default
+    contribution). **Martingale guard:** intrinsic / roll-credit / reserve sources
+    raise `MartingaleGuard`, and nothing is booked. `reserve_excess` is refused
+    until Step 4 derives one.
+  - Dividends reuse `dividend_income`, and `SHARES_BOUGHT` reuses `buy_shares` (no
+    duplicate types).
+  - UI:
+    - a Contributions panel on the Fund Deck (log / undo);
+    - the order ticket in INDEX mode counts shares (partial blocks, 100 = one
+      block) and asks "Paid from", with no circuit-breaker line;
+    - the account-gate preview shows the index checks.
+  - The reserve-first split of each contribution is derived in Step 4.
+- **Step 3 — derived block metrics (shadow): DONE.**
+  - `index_metrics.py` + `/api/index/metrics`, shown in an "Index blocks" card on
+    the Calibration tab (violet SHADOW · NO AUTHORITY). It is derived on read and
+    never persisted.
+  - **Per deck fund:**
+    - blocks, plus shares and dollars to the next block at the latest quote;
+    - conservative weekly calls per block — the realized median over the fund's
+      own call cycle once it has 20 weeks in the call program (weeks before its
+      first call don't count), **never above the model** (no optimistic input),
+      else the labelled model;
+    - dividends per block: booked trailing-12-month once a year exists, else the
+      quoted yield;
+    - monthly per block at ×365/7/12.
+  - **Book-wide:**
+    - conservative monthly passive (whole blocks only);
+    - weekly realized extrinsic (this week, 8-week average, per block);
+    - 8-week inflow (realized extrinsic + dividends + contributions; doodads
+      excluded);
+    - the next-block target (cashflow-only: best income per dollar, deck funds
+      only) with runner-up and ETA;
+    - the freedom gauge vs the grossed-up $67k after-tax target, plus blocks to
+      freedom.
+  - Non-deck holdings are listed, never counted.
+  - **Rollout:** ~14 days in shadow for Travis to compare against Schwab before
+    Steps 4–6 / the game UI rely on it.
+- **Step 4 — roll-up reserve and credit split: DONE.**
+  - `rollup_reserve.py` + `/api/index/reserve`, plus a reserve panel on the
+    Calibration "Index blocks" card. Replayed from the log in date order; never
+    entered or stored.
+  - **Roll credit split:** each `roll_id` pair is split by the change in intrinsic
+    between the legs at their own stock prices.
+    - Roll-down intrinsic goes into the reserve (spec fixture: 95→75 @ 80 puts
+      $500 in, $110 of extrinsic is deployable, and exposure is $2,000 per block).
+    - Roll-up intrinsic is paid out of it.
+    - An overdrawn reserve is shown, not hidden.
+  - **Exposure:** per open call, (highest strike in its roll chain − current
+    strike) × contracts × 100.
+  - **Reserve-first contributions:** each paycheck first tops the reserve up to 2%
+    of covered block value (last stock price on the log). The weekly inflow and
+    ETA count only the remainder.
+  - **Excess:** reserve − max(exposure, target), released only if it held at the
+    last 2 Friday closes and now. Shares bought with `reserve_excess` draw it down,
+    and the funding-source check caps it at the released amount.
+  - The index gate's no-margin check now subtracts the real reserve from cash.
+  - **Open choice:** the target counts every covered block, legacy single stocks
+    included.
+- **Step 5 — index roll rules (advisory / shadow) + coverage invariant: DONE.**
+  - **Coverage invariant (ENFORCED in INDEX mode):** `executor._enforce_index_coverage`
+    refuses a `sell_short` beyond the fund's whole blocks, and a `sell_shares`
+    that would leave an open call without 100 shares. It counts from the log
+    (`owned_shares` + `replay_short_calls`), same symbol only, so 100 SPYM + 0 SPY
+    means no SPY call. There is no override. Legacy is unchanged.
+  - **`index_roll_rules.py` + `/api/index/roll-advice`** — a "Call management
+    (index rules)" card on Calibration, ADVISORY · SHADOW. Not imported by any
+    decision path (test-pinned). Per open deck-fund call:
+    - depth from the light (GREEN +0.5 ATR, YELLOW −0.5, RED −1.0) with the
+      0.25 ATR deadband;
+    - the strike floor at cost basis (weighted average of the open lots). It cuts
+      off roll-downs below basis and **never** turns one into a roll-up: a call
+      already under the floor rolls out in time at its own strike;
+    - due when ≥ 80% of its time value is captured, at expiry, or on the ex-div
+      guard;
+    - budget = min(reserve share, 4 × weekly premium per block, 25% of the
+      reserve per week less this week's roll-ups);
+    - ladder: the highest strike ≤ target, out to 6 weeks, whose net fits the
+      budget — (a) credit, (b) reserve debit, (c) escalate with the cheapest
+      assignment-avoiding fallback;
+    - premium floor 0.10%/wk → "let it go";
+    - ex-div guard: ≤ 3 trading days and time value < dividend;
+    - strong-GREEN-uptrend half coverage (2+ blocks).
+  - Floor binds and escalations are appended once per day per leg to
+    `DATA_DIR/index_roll_binds.jsonl` for review.
+  - Cap-cost shadow (upside given away − time value earned, by light at writing).
+  - Premiums are model (BSM at realized vol). The live autopilot is untouched
+    until these rules graduate.
+- **Step 6 — block allocation (advisory): DONE.**
+  - `index_allocation.py`, settings per book (`state.metadata.index_allocation`,
+    `/api/index/allocation/settings`). It feeds `index_metrics` so there is
+    exactly one next-block picker.
+  - **Stages:**
+    1. **Starter** — `starter_blocks` (default 1) of `starter_fund`. While
+       Travis hasn't chosen, it suggests the cheapest block, labelled.
+    2. **Core** — optional `core_fund` / `core_blocks`, OFF by default
+       (cashflow-only decision).
+    3. **Rotation** — `CASHFLOW` (default: conservative monthly income per block,
+       calls + dividends, per dollar) or `DISCOUNT` (% below the 50/200-DMA).
+  - **One block at a time:** a fund with a block in progress keeps new money until
+    it is complete, so there is no target flip-flop and no scattered partials.
+  - Shows target, stage, reason, runner-up and ranking.
+  - **Deals feed:** deck funds ≥ 10% below their 30-day average.
+  - Never sells; cycling happens only through where new money goes.
+  - **UI:** stage badge, reason, deals and an "Allocation settings" form on the
+    Calibration "Index blocks" card.
+- **Step 7 — the game screen: DONE.**
+  - A new **Freedom** tab (`FreedomGame.jsx`, `/api/index/game` → `game.view`). An
+    account in INDEX mode opens on it; a legacy account sees a hint banner.
+  - **Freedom gauge:** conservative passive vs the grossed-up target, with
+    half-nut / freedom / quit-safe markers and "N of M blocks".
+  - **Your turn — decision cards:** accumulate (cash above the reserve → shares of
+    the next-block target, capped at what finishes the block), deal, roll (from the
+    index rules: roll / let it go / your call, ex-div urgent), swap (manual sell
+    only), light change, celebrate.
+    - Each card only OPENS an existing flow (order ticket, Positions roll, Fund
+      Deck). Nothing acts.
+  - Next block (progress, ETA, stage/reason).
+  - Financial statement (calls + dividends, target, gap, blocks as assets).
+  - Block cards: per block — fund, conservative $/mo, the call on it, cost basis.
+  - **Income statement** (`index_income.py`, Step 3b): weekly and monthly realized
+    calls (net of intrinsic covered) + dividends, contributions shown but never
+    income, with yield on cost and yield on market value (both annualized).
+  - Deals feed; doodads with "pushed the next block back ~N days".
+  - **Achievements** (`index_achievements.py`), replayed from the log every read,
+    never stored, so a `txn_correction` revokes them (test-pinned):
+    - first block, each block, first block per fund;
+    - half-nut / quit-safe month reached;
+    - streaks (credit-roll weeks, weeks without a reserve draw);
+    - **Out of the Rat Race:** conservative passive ≥ target at 3 consecutive
+      completed month-ends. 2 months doesn't unlock it, 3 does, a dip resets it,
+      and the month in progress never counts.
+  - A collapsed "More": account value, light, reserve, cash, other holdings.
+- **Step 8 — alerts: DONE.**
+  - `index_alerts.py` builds candidates; `alerts.check_index_game` (index mode only)
+    feeds them through the existing pipeline: per-type on/off settings, fingerprint
+    de-dup (one push per condition), auto-resolve, log, notifier.
+  - **New types:** INDEX_ROLL_DUE, INDEX_EXDIV_RISK (HIGH), INDEX_STRIKE_FLOOR,
+    INDEX_ROLL_ESCALATION (HIGH), INDEX_BLOCK_COMPLETE, INDEX_ACHIEVEMENT,
+    INDEX_SWAP_OPPORTUNITY.
+  - **Deep links:** roll-type alerts open the roll on Positions; blocks and
+    achievements open Freedom; swaps open the Fund Deck.
+  - **No alert ever triggers an execution:** `index_alerts` imports no execution
+    path (test-pinned), and a test booby-traps the executor through a full
+    `alerts.run`.
+  - `alerts.py` still imports none of the zero-authority modules directly.
+
+## Phase 1 status — all 8 steps landed (2026-11-30)
+
+What still gates "live":
+1. **Shadow review (~14 days):** compare the Calibration "Index blocks" numbers
+   with Schwab statements.
+2. **Graduating the index roll rules into autopilot** — they are advisory today;
+   the existing autopilot still rolls by the legacy table — is a reviewed code
+   change, per Travis's auto-management + budget decisions.
+3. **Open inputs:** the starter fund, the contribution per paycheck, the tax rate,
+   and whether the reserve covers non-index covered blocks.
+
+## Gamification pass (Travis: "more like a mobile game", 2026-11-30)
+
+`index_progression.py` (replayed from the log every read, never stored, zero
+authority) plus `GameBits.jsx` on the Freedom tab.
+
+- **XP and levels:** 250·L·(L+1) XP per level. Titles: Paycheck Player → Block
+  Builder → Income Engineer → Cashflow Captain → Freedom Seeker → Free Agent.
+- **XP sources:**
+  - blocks (+500; +250 for the first block in a fund);
+  - contributions (+1 per $10);
+  - index-fund call income (+1 per $1);
+  - dividends (+2 per $1);
+  - credit rolls (+25);
+  - weeks without a reserve draw (+10);
+  - milestones;
+  - weekly-quest bonuses.
+- **Never rewarded:** selling, swaps, trade count, roll-up debits (test-pinned).
+  Only deck (index) funds count, so legacy single-stock income doesn't level you up.
+- **Weekly quests:** Payday (only in weeks holding the 15th or month-end), Builder,
+  Collector, Steady hands. Past weeks' completions become bonus XP.
+- **Badges:** 21, with locked progress — blocks 1/5/10/25/50, the index trifecta
+  (S&P + Nasdaq + Russell), dividends, call income, freedom % (best reached),
+  credit streaks, Rat Race.
+- **UI:** player card (level, XP bar, chips, next-block and freedom rings), quests,
+  badge grid, a confetti + "Level up!" / "Badge unlocked" pop-up, and a floating
+  "Your turn" button on phones.
+  - The pop-up plays once per new unlock per device; that "already seen" memory is
+    browser-only (a per-viewer convenience). The first visit sets a baseline
+    without confetti.
+  - Respects reduced-motion.
+- **Board path** (`game.board`, `BoardPath` in `GameBits.jsx`): a winding track from
+  the Rat Race to Freedom with one space per block needed (owned + blocks to
+  freedom, capped at 150).
+  - Owned spaces are the blocks held now, in completion order, in their fund
+    group's color.
+  - The player token (your level) sits on the block in progress, which fills with
+    its shares.
+  - Future spaces assume the next-block fund at today's conservative per-block
+    income.
+  - 🚩 / 🏁 flags mark where half-nut, quit-safe and the freedom number are
+    crossed.
+  - Rows snake back and forth: 5 per row on phones, 10 on desktop.
+- **Board special spaces (2026-12-01):**
+  - 💵 **Payday** on every 3rd block — +150 XP if a contribution was logged in
+    the 14 days up to that block's completion.
+  - 🪙 **Dividend bonus** on every 5th block — +250 XP if an index fund paid a
+    dividend in the 90 days up to it.
+  - Otherwise the space is "missed" with no XP. Spaces ahead show what they're
+    worth.
+  - The rules live in `index_progression` (one source for the board and the XP);
+    the bonuses are derived from the log like everything else.
+
+## Paydays and bonuses (Travis, 2026-12-01)
+
+- **Paydays are around the 15th and the 30th** (the last day in February); a payday
+  on a weekend lands the Friday before (`index_progression.payday_dates`). The
+  Payday quest uses those exact dates.
+- **Two work bonuses a year:** contributions now have a `kind` — `paycheck`
+  (default; older entries read as paychecks) or `bonus`.
+  - Bonuses are kept **out of the regular inflow run-rate**, so the conservative
+    next-block ETA is paycheck-pace only. They're shown separately, net of any
+    reserve top-up they paid.
+  - An optional, labelled **"with bonuses" ETA** appears when a typical bonus is
+    entered (Fund Deck settings: bonuses per year = 2, typical bonus = blank).
+  - **Game:** a "Bonus round" card (what's left after the reserve top-up, in
+    shares of the next-block fund, and whether it finishes the block); +200 XP for
+    putting a bonus to work (index shares bought within 14 days); "Bonus put to
+    work" badges (1 and 4).
+
+## Token hop + the Option Field (2026-12-01)
+
+- **Token hop** (`BoardPath`):
+  - When blocks were completed since this device last saw the board, the token
+    walks forward one space at a time (550 ms per hop), each finished block pops
+    into its fund color, and a "+N blocks!" chip shows.
+  - Only the last-seen position is kept in the browser (a per-viewer
+    convenience); the first visit just records it. Skipped under reduced motion.
+- **The Option Field** (`game.option_field`, `OptionField`): one plot per block;
+  its call is the crop, growing as its time value is captured.
+  - 🌱 / 🌿 / 🌾 by % captured; 🌻 ready when the index rules say it's due;
+    ❄️ frost for ex-dividend risk; ⛈️ storm when it's your call.
+  - 🟫 resting for blocks the coverage rule leaves free in a strong GREEN
+    uptrend; ➕ empty for a block with no call.
+  - Shows this week's harvest (realized index-fund call income) and a harvest
+    streak.
+  - Tapping opens the roll on Positions, or the order ticket to plant a call —
+    never a trade. Status comes only from the index rules; nothing new decides.
+
+## Game shell (2026-12-01)
+
+The Freedom tab is now a game screen rather than a page of cards:
+
+- **HUD:** level badge, title and XP bar; chips for 💰 passive/mo, ▦ blocks of
+  total, ◎ % free, 🔥 streak and 🏅 badges; a 📬 turn inbox with a count; and a
+  ⛶ full-screen toggle.
+- **Scenes** (tab bar at the bottom): 🗺 Board (home), 🌾 Farm (the Option Field,
+  with a dot when crops are ready), 🎯 Quests (plus streaks / Rat Race), 🏅 Trophies
+  (badges + achievements), 🏦 Bank (gauge, statement, next block, blocks, income
+  statement, deals, doodads, account).
+  - Each scene has its own color theme.
+  - The last scene is remembered per browser.
+- **📬 opens the decision cards** in a bottom sheet. A card's button closes the game
+  and opens the real screen.
+- **Full screen** hides the app's menus (Esc or ✕ to exit).
+
+The numbers and rules are unchanged; this is layout only.
+
+### Forecast — 🔮 Future scene (2026-12-01)
+
+`backend/index_forecast.py` (pure, zero authority) plays a plan forward month by
+month — paychecks + bonuses buy shares, the call reserve fills first, whole
+blocks earn today's conservative income, income is reinvested after tax — and
+runs the same plan without reinvesting so the gap is what compounding adds.
+`/api/index/forecast` (GET = the book's numbers, POST `{inputs}` = what-if).
+UI: the 🔮 Future scene in the game shell (inputs, milestone dates, passive-
+income chart with/without reinvesting, year-by-year table). Labelled an estimate.
+
+**Compounding speed (2026-12-01).** The forecast now shows how compounding speeds
+up the game: months to buy one more block at year 1/5/10/… (with the "× faster"
+figure; flat when not reinvesting), the ❄️ snowball point (first month the
+reinvested after-tax income alone matches the average monthly contribution), and
+a stacked bar per year of what bought shares — paychecks vs the blocks' income.
+
+**Excitement + planning (2026-12-01).** Four additions to the 🔮 Future scene,
+all planning only (zero authority, nothing touches the book's executions):
+▶ *Play my future* (animated month-by-month run with the token racing Rat
+race → Freedom, postcards popping, confetti at freedom); 📬 *Postcards from
+future you* (`index_forecast.postcards` — next block, 10/25/50/100/250 blocks,
+half-nut, snowball, quit-safe, freedom, a-block-a-month, double freedom);
+🎯 *Pick your freedom date* (`needed_contribution` — bisection for the smallest
+per-paycheck amount that reaches freedom by that month; `/api/index/forecast/goal`);
+💾 *My plans* (up to 6 named what-if input sets in `state.metadata.forecast_plans`,
+compared side by side with 🏆 on the fastest; `/api/index/forecast/plans`).

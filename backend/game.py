@@ -1,0 +1,433 @@
+"""The Cashflow game screen (index-accumulation Step 7) — one read of everything.
+
+The dashboard watches and computes; Travis decides. This module assembles the
+game view from the pieces built in Steps 0.5-6 and adds the DECISION CARDS. A card
+never acts: its call-to-action opens an existing flow (the order ticket, the roll
+on Positions, the Fund Deck) where Travis taps. Nothing here is stored — every
+figure, card and achievement is rebuilt from the log on each read.
+
+Cards (the "turn"):
+* accumulate — cash above the reserve can buy shares of the next-block target;
+* deal       — a deck fund is at least 10% below its 30-day average;
+* roll       — the index rules say a call is due (roll, let it go, or your call),
+               including the ex-dividend guard;
+* swap       — an eligible swap opportunity (manual sell only; Travis 2026-11-30);
+* light      — the market light changed in the last few days (strike depth moves);
+* celebrate  — an achievement in the last 7 days.
+"""
+from __future__ import annotations
+
+import math
+from datetime import date, datetime, timedelta, timezone
+
+import config
+import logging_handler as log
+
+LOT = config.SHARES_PER_LOT
+CELEBRATE_DAYS = 7
+LIGHT_CHANGE_DAYS = 3
+
+
+def _day(v) -> date | None:
+    try:
+        return datetime.strptime(str(v)[:10], "%Y-%m-%d").date()
+    except (TypeError, ValueError):
+        return None
+
+
+def block_cards(state: dict, funds: dict[str, dict], legs_by_ticker: dict[str, list]) -> list[dict]:
+    """One card per whole block: fund, conservative monthly income, the call on it
+    (open calls assigned to blocks in order), and its cost basis (small print)."""
+    import index_roll_rules
+    cards = []
+    for t, f in sorted(funds.items()):
+        n = int(f.get("blocks_owned") or 0)
+        if not n:
+            continue
+        legs = []
+        for leg in legs_by_ticker.get(t, []):
+            legs += [leg] * int(leg.get("contracts") or 0)
+        basis = index_roll_rules._cost_basis(state, t)
+        for i in range(n):
+            leg = legs[i] if i < len(legs) else None
+            cards.append({
+                "ticker": t, "block": i + 1,
+                "monthly": f.get("monthly_per_block"),
+                "income_source": f.get("juice_source"),
+                "call": ({"strike": leg.get("strike"), "expiration": leg.get("expiration")}
+                         if leg else None),
+                "cost_basis": basis,
+            })
+    return cards
+
+
+def decision_cards(*, metrics: dict, advice: dict, swaps: dict, achievements: dict,
+                   spendable: float | None, light_change: dict | None, today: date,
+                   bonus: dict | None = None) -> list[dict]:
+    cards = []
+    nb0 = metrics.get("next_block")
+    f0 = (metrics.get("funds") or {}).get(nb0["target"]) if nb0 else None
+    if bonus and nb0 and f0 and f0.get("price"):
+        topup = float(bonus.get("reserve_topup") or 0.0)
+        usable = max(0.0, bonus["amount"] - topup)
+        shares = int(usable // f0["price"])
+        to_go = int(nb0.get("shares_to_go") or 0)
+        finishes = shares >= to_go > 0
+        extra = shares - to_go if finishes else 0
+        cards.append({
+            "id": f"bonus-{bonus['date']}", "kind": "bonus", "urgent": False,
+            "title": f"Bonus round: ${bonus['amount']:,.0f} arrived",
+            "body": ((f"${topup:,.0f} of it topped up the call reserve first, leaving ${usable:,.0f}: "
+                      if topup > 0 else "")
+                     + f"about {shares} {nb0['target']} shares — "
+                     + (f"enough to finish the block ({to_go} to go) with {extra} toward the next."
+                        if finishes else f"{to_go - shares} short of finishing the block.")
+                     + " Put it to work within 2 weeks for +200 XP."),
+            "cta": {"type": "ticket", "ticker": nb0["target"], "label": "Open ticket"}})
+    nb = metrics.get("next_block")
+    f = (metrics.get("funds") or {}).get(nb["target"]) if nb else None
+    if nb and f and f.get("price") and spendable and spendable >= f["price"]:
+        n = min(int(nb.get("shares_to_go") or 0), int(spendable // f["price"]))
+        if n > 0:
+            cards.append({"id": f"accumulate-{nb['target']}", "kind": "accumulate",
+                          "title": f"Buy {n} {nb['target']} share{'s' if n > 1 else ''}",
+                          "body": (f"{nb['reason']} About ${n * f['price']:,.0f} of your "
+                                   f"${spendable:,.0f} cash above the reserve. "
+                                   f"{nb['shares_to_go']} shares finish the block."),
+                          "cta": {"type": "ticket", "ticker": nb["target"], "label": "Open ticket"}})
+    for d in (metrics.get("allocation") or {}).get("deals", []):
+        cards.append({"id": f"deal-{d['ticker']}", "kind": "deal", "title": d["text"],
+                      "body": "A cheaper block than usual. Buying is still your call.",
+                      "cta": {"type": "ticket", "ticker": d["ticker"], "label": "Open ticket"}})
+    for a in advice.get("legs", []):
+        if not a.get("due"):
+            continue
+        what = {"roll": "Roll it", "pause": "Let it go — don't re-write",
+                "escalate": "Your call — nothing fits the budget"}.get(a["action"], a["action"])
+        body = "; ".join(a["due_reasons"]).capitalize() + "."
+        if a.get("choice"):
+            c = a["choice"]
+            cost = f"${c['net']:,.0f} credit" if c["net"] >= 0 else f"${-c['net']:,.0f} debit from the reserve"
+            body += f" Index rules: {c['strike']} strike, {c['dte']} days, {cost}."
+        body += "".join(f" {x}" for x in a.get("flags", []))
+        cards.append({"id": f"roll-{a['ticker']}-{a['strike']}-{a['expiration']}", "kind": "roll",
+                      "title": f"{a['ticker']} {a['strike']} call: {what}", "body": body,
+                      "urgent": bool(a.get("ex_dividend")) or a["action"] == "escalate",
+                      "cta": {"type": "roll", "ticker": a["ticker"], "label": "Manage on Positions"}})
+    for o in swaps.get("opportunities", []):
+        cards.append({"id": f"swap-{o['source']}-{o['target']}", "kind": "swap",
+                      "title": f"Swap opportunity: {o['source']} → {o['target']}",
+                      "body": (f"+${o['income_change_month']:,.0f}/mo, one-time ~${o['one_time_cost']:,.0f}, "
+                               f"pays back in {o['breakeven_months']} months. Selling is always "
+                               "your manual call."),
+                      "cta": {"type": "tab", "tab": "Fund Deck", "label": "See the details"}})
+    if light_change:
+        depth = {"green": "out of the money", "yellow": "near the money", "red": "in the money"}
+        cards.append({"id": f"light-{light_change['date']}", "kind": "light",
+                      "title": f"Market light turned {light_change['to'].upper()}",
+                      "body": (f"From {light_change['from']}. New calls will be written "
+                               f"{depth.get(light_change['to'], '')} at the next roll."),
+                      "cta": None})
+    for a in achievements.get("achievements", []):
+        d = _day(a["date"]) if len(str(a["date"])) == 10 else None
+        if d and (today - d).days <= CELEBRATE_DAYS:
+            cards.append({"id": f"ach-{a['id']}", "kind": "celebrate", "title": a["title"],
+                          "body": a["detail"], "cta": None})
+    order = {"roll": 0, "bonus": 1, "accumulate": 1, "swap": 2, "deal": 3, "light": 4, "celebrate": 5}
+    cards.sort(key=lambda c: (not c.get("urgent"), order.get(c["kind"], 9)))
+    return cards
+
+
+# --- The Option Field: weekly calls as crops -----------------------------------------
+FIELD_STAGES = ((25.0, "sprout"), (50.0, "leafy"), (80.0, "grain"))
+
+
+def option_field(*, funds: dict[str, dict], legs_by_ticker: dict[str, list], advice: dict,
+                 harvest_this_week: float, harvest_streak: int) -> dict:
+    """One plot per whole block; a call on it is a crop that grows as its time value
+    decays. Status comes from the index roll rules — nothing here decides:
+      growing (sprout/leafy/grain by % of time value captured), ready (due: roll it,
+      or let it go), frost (ex-dividend risk), storm (your call: nothing fits the
+      budget), resting (the coverage rule leaves this block free to run), empty
+      (no call — a block that could carry one). PURE."""
+    by_leg = {(a["ticker"], float(a["strike"]), a.get("expiration")): a for a in advice.get("legs", [])}
+    cover = {c["ticker"]: c for c in advice.get("coverage", [])}
+    plots = []
+    for t, f in sorted(funds.items()):
+        n = int(f.get("blocks_owned") or 0)
+        if not n:
+            continue
+        crops = []
+        for leg in legs_by_ticker.get(t, []):
+            crops += [leg] * int(leg.get("contracts") or 0)
+        keep = (cover.get(t) or {}).get("suggested_calls", n)
+        for i in range(n):
+            plot = {"ticker": t, "block": i + 1}
+            leg = crops[i] if i < len(crops) else None
+            if leg is None:
+                plot.update({"status": "resting" if i >= keep else "empty"})
+                plots.append(plot)
+                continue
+            exp = str(leg.get("expiration") or "")[:10] or None
+            a = by_leg.get((t, float(leg.get("strike") or 0), exp)) or {}
+            captured = a.get("captured_pct")
+            entry = float(leg.get("entry_extrinsic_per_share") or 0)
+            crop_value = round(entry * config.SHARES_PER_LOT, 2)
+            if a.get("ex_dividend"):
+                status = "frost"
+            elif a.get("action") == "escalate":
+                status = "storm"
+            elif a.get("due"):
+                status = "ready"
+            else:
+                pct = captured or 0.0
+                status = next((name for cap, name in FIELD_STAGES if pct < cap), "grain")
+            plot.update({
+                "status": status, "strike": leg.get("strike"), "expiration": exp,
+                "dte": a.get("dte"), "captured_pct": captured,
+                "crop_value": crop_value,
+                "grown": round(crop_value * max(0.0, min(100.0, captured or 0.0)) / 100, 2),
+                "advice": a.get("action"), "reasons": a.get("due_reasons") or [],
+                "flags": a.get("flags") or [],
+            })
+            plots.append(plot)
+    count = {}
+    for p in plots:
+        count[p["status"]] = count.get(p["status"], 0) + 1
+    return {"plots": plots, "counts": count, "harvest_this_week": round(harvest_this_week, 2),
+            "harvest_streak_weeks": harvest_streak}
+
+
+def harvest_streak(realized_by_week: dict[str, float], today: date) -> int:
+    """Consecutive weeks (ending last week, or this week once it has income) with
+    realized call income on the index funds."""
+    def key(d):
+        iso = d.isocalendar()
+        return f"{iso[0]}-W{iso[1]:02d}"
+    wk = today - timedelta(days=today.weekday())
+    if realized_by_week.get(key(wk), 0) <= 0:
+        wk -= timedelta(weeks=1)
+    n = 0
+    while realized_by_week.get(key(wk), 0) > 0:
+        n += 1
+        wk -= timedelta(weeks=1)
+    return n
+
+
+MAX_BOARD_SPACES = 150
+
+
+def board(state: dict, *, funds: dict[str, dict], next_block: dict | None, blocks_needed: int | None,
+          gross_target: float | None, colors: dict[str, str]) -> dict:
+    """The board path from the Rat Race to Freedom: one space per block needed.
+
+    Owned spaces are the blocks held now, in the order they were completed, colored
+    by their fund's deck group. The space after them carries the player token and
+    the in-progress block's share count. Future spaces assume the next-block target
+    fund. Milestone flags sit on the space whose block lifts conservative passive
+    income past half-nut, quit-safe and the freedom number. PURE given inputs."""
+    import index_achievements
+    import index_progression
+    dates = index_progression.money_dates(state, list(funds))
+    held_blocks = {t: int(f.get("blocks_owned") or 0) for t, f in funds.items()}
+    events = index_achievements.block_events(state, list(funds))
+    used: dict[str, int] = {}
+    owned = []
+    for e in events:
+        t = e["ticker"]
+        if used.get(t, 0) < held_blocks.get(t, 0):
+            used[t] = used.get(t, 0) + 1
+            owned.append({"kind": "owned", "ticker": t, "date": e["date"]})
+    # Blocks held but not seen as a completion event (e.g. adopted history).
+    for t, n in held_blocks.items():
+        for _ in range(n - used.get(t, 0)):
+            owned.append({"kind": "owned", "ticker": t, "date": None})
+
+    target = (next_block or {}).get("target")
+    t_rate = (funds.get(target) or {}).get("monthly_per_block") if target else None
+    total = max(blocks_needed or 0, len(owned) + 1)
+    total = min(total, MAX_BOARD_SPACES)
+    spaces, passive = [], 0.0
+    lines = [("Half-nut", config.MILESTONE_HALF_NUT), ("Quit-safe", config.MILESTONE_QUIT_SAFE)]
+    if gross_target:
+        lines.append(("Freedom", gross_target))
+    hit = set()
+    have = 100 - int((next_block or {}).get("shares_to_go") or 100) if next_block else 0
+    for i in range(total):
+        if i < len(owned):
+            sp = dict(owned[i])
+            rate = (funds.get(sp["ticker"]) or {}).get("monthly_per_block")
+        else:
+            current = i == len(owned)
+            sp = {"kind": "current" if current else "future", "ticker": target,
+                  "progress": have if current else 0}
+            rate = t_rate
+        passive += rate or 0.0
+        sp["index"] = i + 1
+        sp["color"] = colors.get(sp.get("ticker") or "", "slate")
+        sp["specials"] = []
+        for kind in index_progression.special_kinds(i + 1):
+            if sp["kind"] == "owned":
+                status = index_progression.special_status(kind, _day(sp.get("date")), dates)
+            else:
+                status = "in_play" if sp["kind"] == "current" else "ahead"
+            sp["specials"].append({"kind": kind, "status": status,
+                                   "xp": index_progression.XP[f"{kind}_space"]})
+        sp["passive_after"] = round(passive, 2) if rate else None
+        flags = []
+        for name, line in lines:
+            if name not in hit and rate and passive >= line:
+                hit.add(name)
+                flags.append({"name": name, "monthly": round(line, 2)})
+        sp["milestones"] = flags
+        spaces.append(sp)
+    return {"spaces": spaces, "owned": len(owned), "total": total,
+            "truncated": bool(blocks_needed and blocks_needed > MAX_BOARD_SPACES),
+            "estimated_future": t_rate is not None, "target": target,
+            "special_rules": {"payday_every": index_progression.PAYDAY_EVERY,
+                              "dividend_every": index_progression.DIVIDEND_EVERY,
+                              "payday_window_days": index_progression.PAYDAY_WINDOW_DAYS,
+                              "dividend_window_days": index_progression.DIVIDEND_WINDOW_DAYS,
+                              "payday_xp": index_progression.XP["payday_space"],
+                              "dividend_xp": index_progression.XP["dividend_space"]}}
+
+
+def _index_weekly_realized(state: dict, tickers) -> dict[str, float]:
+    import index_metrics
+    out: dict[str, float] = {}
+    for t, weeks in index_metrics.weekly_realized(state).items():
+        if t in tickers:
+            for wk, v in weeks.items():
+                out[wk] = out.get(wk, 0.0) + v
+    return out
+
+
+def _recent_bonus(state: dict, today: date) -> dict | None:
+    """The latest bonus contribution in the last 2 weeks, if any."""
+    import index_ledger
+    import index_progression
+    import rollup_reserve
+    recs = [r for r in index_ledger.ledger(state)["contributions"]["records"] if r.get("kind") == "bonus"]
+    for r in reversed(recs):
+        d = _day(r.get("date"))
+        if d and 0 <= (today - d).days <= index_progression.BONUS_TO_WORK_DAYS:
+            topup = sum(m["amount"] for m in rollup_reserve.replay(state)["moves"]
+                        if m["kind"] == "contribution_topup" and m.get("id") == r["id"])
+            return {"date": r["date"], "amount": float(r["amount"]), "reserve_topup": round(topup, 2)}
+    return None
+
+
+def recent_light_change(today: date) -> dict | None:
+    try:
+        import regime_history
+        rows = [r for r in regime_history.series() if r.get("published_regime")]
+    except Exception:  # noqa: BLE001 — an informational card only
+        return None
+    for i in range(len(rows) - 1, 0, -1):
+        if rows[i]["published_regime"] != rows[i - 1]["published_regime"]:
+            d = _day(rows[i].get("date"))
+            if d and (today - d).days <= LIGHT_CHANGE_DAYS:
+                return {"date": d.isoformat(), "from": rows[i - 1]["published_regime"],
+                        "to": rows[i]["published_regime"]}
+            return None
+    return None
+
+
+def view(state: dict | None = None, today: date | None = None) -> dict:
+    import account_gate
+    import executor
+    import fund_deck
+    import index_achievements
+    import index_income
+    import index_ledger
+    import index_metrics
+    import index_roll_rules
+    import strategy_mode
+
+    state = state if state is not None else log.load_state()
+    today = today or datetime.now(timezone.utc).date()
+    deck = fund_deck.deck(state, warm=False)
+    metrics = index_metrics.live(state, deck=deck)
+    advice = index_roll_rules.live(state, deck=deck, metrics=metrics)
+    funds = metrics["funds"]
+    tickers = list(funds)
+    fr = metrics["freedom"]
+    per_block = {t: f.get("monthly_per_block") for t, f in funds.items()}
+    ach = index_achievements.achievements(state, tickers=tickers, per_block_monthly=per_block,
+                                          gross_target=fr.get("gross_monthly_target"), today=today)
+    import index_progression
+    gross = fr.get("gross_monthly_target")
+    best_pct = max([fr.get("gauge_pct") or 0.0] +
+                   [m["passive"] / gross * 100 for m in ach.get("monthly_passive", []) if gross])
+    prog = index_progression.progression(state, achievements=ach, tickers=tickers,
+                                         groups=fund_deck.fund_sets(state), gauge_pct=best_pct,
+                                         today=today)
+    owned = metrics["blocks_owned_total"]
+    to_free = fr.get("blocks_to_freedom")
+    try:
+        cash = account_gate.resolve_operating_cash(state)
+        reserve = strategy_mode.position_management_reserve(state)
+        spendable = max(0.0, float(cash.get("amount") or 0) - reserve) if cash.get("amount") else None
+    except Exception:  # noqa: BLE001
+        spendable = None
+    legs_by_t = {t: [l for l in executor.replay_short_calls(t, state) if int(l.get("contracts") or 0) > 0]
+                 for t in tickers}
+    inflow = metrics["weekly_inflow"]["average"]
+    doodads = []
+    for d in index_ledger.ledger(state)["doodads"]["records"][-10:]:
+        days = round(d["amount"] / inflow * 7) if inflow > 0 else None
+        doodads.append({**d, "pushed_back_days": days})
+    try:
+        import position_manager
+        secondary = {"account_value": position_manager.account_value(state)}
+    except Exception as e:  # noqa: BLE001 — the collapsed secondary view is best-effort
+        secondary = {"account_value": None, "error": str(e)}
+    secondary["light"] = deck.get("regime")
+    return {
+        "authority": "advisory",
+        "strategy_mode": strategy_mode.get(state),
+        "as_of": today.isoformat(),
+        "freedom": {
+            **fr,
+            "passive": metrics["conservative_monthly_passive"],
+            "blocks_owned": owned,
+            "blocks_needed": (owned + to_free) if to_free is not None else None,
+            "half_nut": config.MILESTONE_HALF_NUT, "quit_safe": config.MILESTONE_QUIT_SAFE,
+        },
+        "statement": {
+            "passive_monthly": metrics["conservative_monthly_passive"],
+            "calls_monthly": round(sum((f.get("conservative_weekly_juice_per_block") or 0)
+                                       * config.WEEKS_PER_MONTH * f["blocks_owned"]
+                                       for f in funds.values()), 2),
+            "dividends_monthly": round(sum((f.get("monthly_dividend_per_block") or 0) * f["blocks_owned"]
+                                           for f in funds.values()), 2),
+            "target_monthly": fr.get("gross_monthly_target"),
+            "gap_monthly": fr.get("gap_monthly"),
+            "blocks": [{"ticker": t, "blocks": f["blocks_owned"], "monthly_per_block": f["monthly_per_block"]}
+                       for t, f in funds.items() if f["blocks_owned"]],
+        },
+        "income": index_income.statement(state, tickers, today),
+        "block_cards": block_cards(state, funds, legs_by_t),
+        "field": option_field(funds=funds, legs_by_ticker=legs_by_t, advice=advice,
+                              harvest_this_week=metrics["weekly_extrinsic_realized"]["this_week"],
+                              harvest_streak=harvest_streak(_index_weekly_realized(state, tickers), today)),
+        "board": board(state, funds=funds, next_block=metrics.get("next_block"),
+                       blocks_needed=(owned + to_free) if to_free is not None else None,
+                       gross_target=fr.get("gross_monthly_target"),
+                       colors={f["ticker"]: g["color"] for g in fund_deck.fund_sets(state)
+                               for f in g["funds"]}),
+        "next_block": metrics.get("next_block"),
+        "deals": (metrics.get("allocation") or {}).get("deals", []),
+        "cards": decision_cards(metrics=metrics, advice=advice, swaps=deck.get("swaps") or {},
+                                achievements=ach, spendable=spendable,
+                                light_change=recent_light_change(today), today=today,
+                                bonus=_recent_bonus(state, today)),
+        "achievements": ach,
+        "progression": prog,
+        "doodads": doodads,
+        "reserve": metrics.get("reserve"),
+        "weekly_inflow": metrics["weekly_inflow"],
+        "spendable_cash": round(spendable, 2) if spendable is not None else None,
+        "other_holdings": metrics.get("other_holdings", []),
+        "secondary": secondary,
+    }

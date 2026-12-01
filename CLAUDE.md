@@ -116,6 +116,13 @@ Match the surrounding style; don't introduce a linter unless asked.
   metric authority; graduating one is a reviewed code change. Reuse the existing
   pattern (additive row keys → `scan_rejection_log` → violet "NO AUTHORITY"
   display) rather than inventing a parallel one.
+- **Strategy mode (per book):** `strategy_mode.py` — `SINGLE_STOCK_LEGACY`
+  (default; every legacy path byte-identical) or `INDEX_ACCUMULATION`, where the
+  single-stock exit rules (kill switch, breakers + auto-exit, whipsaw, etc.), the
+  Level 5 limits and single-stock ENTERs are never evaluated and nothing sells on
+  its own. Gate any new exit/limit rule on it. The Fund Deck (`fund_deck.py`,
+  `swap_opportunities.py`) is read-only with zero authority, like the shadow
+  metrics. Plan + decisions: `docs/audit/index-accumulation-phase0.md`.
 - **Optional deps:** `pywebpush` (web-push) and `boto3` (S3 backup) are lazily
   imported and not required for the test suite. `pywebpush`'s `http-ece` sub-dep
   may fail to build in some containers; that's expected and non-fatal.

@@ -1,0 +1,247 @@
+"""Index-accumulation Step 5: index roll rules (advisory / shadow) and the
+coverage invariant (enforced)."""
+import os
+import tempfile
+from datetime import date, timedelta
+
+import numpy as np
+import pandas as pd
+import pytest
+
+os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="cfm-test-"))
+os.environ.setdefault("CFM_ALERTS_SCHEDULER", "0")
+os.environ.setdefault("CFM_SKIP_STARTUP_CHECK", "1")
+
+import config  # noqa: E402
+import index_roll_rules as irr  # noqa: E402
+import logging_handler as log  # noqa: E402
+import strategy_mode  # noqa: E402
+
+TODAY = date(2026, 11, 30)          # Monday
+
+
+@pytest.fixture
+def isolated_state(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(config, "STATE_PATH", str(tmp_path / "state.json"))
+    monkeypatch.setattr(config, "_demo_mode", False)
+    return tmp_path
+
+
+def _leg(strike, exp_days=4, contracts=1, entry_ext=2.0):
+    return {"strike": strike, "contracts": contracts,
+            "expiration": (TODAY + timedelta(days=exp_days)).isoformat(),
+            "entry_extrinsic_per_share": entry_ext}
+
+
+def _advise(leg, **kw):
+    base = dict(ticker="IWM", spot=220.0, atr=4.0, sigma=0.20, q=0.0, light="yellow",
+                cost_basis=180.0, mark=None, entry_extrinsic=leg.get("entry_extrinsic_per_share"),
+                dividend=None, cadence="weekly", weekly_premium_block=100.0, reserve=1000.0,
+                block_share=0.5, spent_this_week=0.0, today=TODAY)
+    base.update(kw)
+    return irr.advise_leg(leg, **base)
+
+
+# --- strike depth by light -----------------------------------------------------------------
+def test_light_sets_the_depth():
+    assert irr.light_target(220, 4, "green") == 222.0       # OTM
+    assert irr.light_target(220, 4, "yellow") == 218.0      # slightly ITM
+    assert irr.light_target(220, 4, "red") == 216.0         # deeper ITM
+    assert irr.light_target(220, 4, None) == 218.0          # unknown -> yellow, never thinner
+
+
+# --- strike floor -----------------------------------------------------------------------
+def test_floor_binds_on_a_roll_down_below_cost_basis_and_is_logged(isolated_state):
+    # Fell to 200 under a RED light; the light wants 196 but shares cost 210.
+    a = _advise(_leg(218, exp_days=1), spot=200.0, light="red", cost_basis=210.0, mark=0.05)
+    assert a["light_target"] == 196.0 and a["floor"] == 210.0 and a["target"] == 210.0
+    assert a["binds"][0]["kind"] == "strike_floor"
+    assert all(c >= 210.0 for c in [a["choice"]["strike"]]) if a["choice"] else True
+    # The bind is appended to the review log once per day/leg.
+    advice = {"as_of": TODAY.isoformat(), "light": "red", "legs": [a]}
+    assert irr.record_binds(advice) == 1 and irr.record_binds(advice) == 0
+    assert irr.read_binds()[0]["kind"] == "strike_floor"
+
+
+def test_floor_never_turns_a_roll_down_into_a_roll_up():
+    """Call already below cost basis (150 < 170) and the light wants lower still:
+    the floor means 'roll out in time at 150' — never 'jump up to 170'."""
+    a = _advise(_leg(150, exp_days=1), spot=144.0, atr=3.0, light="green", cost_basis=170.0,
+                mark=0.05)
+    assert a["floor"] == 170.0 and a["target"] == 150.0
+    assert a["binds"][0]["kind"] == "strike_floor"
+    if a["choice"]:
+        assert a["choice"]["strike"] == 150.0
+    plan = irr.best_roll(spot=144.0, sigma=0.2, q=0.0, current_strike=150.0, buyback=0.05,
+                         contracts=1, target=150.0, floor=170.0, budget_amt=0.0, cadence_days=7)
+    assert plan["choice"]["strike"] == 150.0
+
+
+def test_floor_does_not_touch_rolls_that_stay_above_basis():
+    a = _advise(_leg(218), spot=210.0, light="red", cost_basis=150.0)
+    assert a["binds"] == [] and a["target"] == a["light_target"]
+
+
+# --- budget ----------------------------------------------------------------------------
+def test_budget_is_the_smallest_of_three_limits():
+    b = irr.budget(reserve=890, block_share=22000 / 44500, weekly_premium_block=85,
+                   spent_this_week=0, contracts=1)
+    assert b["reserve_share"] == pytest.approx(440.0, abs=0.01)
+    assert b["payback_limit"] == 340.0
+    assert b["weekly_remaining"] == 222.5
+    assert b["amount"] == 222.5 and b["binding"] == "weekly_cap"
+    assert irr.budget(reserve=0, block_share=1, weekly_premium_block=85, spent_this_week=0,
+                      contracts=1)["amount"] == 0.0
+    assert irr.budget(reserve=-500, block_share=1, weekly_premium_block=85, spent_this_week=0,
+                      contracts=1)["amount"] == 0.0
+
+
+# --- the rally ladder ----------------------------------------------------------------------
+def test_rally_climbs_as_high_as_the_budget_allows():
+    """IWM ran from 220 to 232 through a 220 call; GREEN wants ~234. The chosen
+    roll is the highest strike whose net cost fits the budget."""
+    leg = _leg(220, exp_days=1, entry_ext=1.5)
+    a = _advise(leg, spot=232.0, light="green", mark=12.20, reserve=890.0, block_share=1.0,
+                weekly_premium_block=85.0)
+    assert a["due"] and a["action"] in ("roll", "pause")
+    ch = a["choice"]
+    assert ch["net"] >= -a["budget"]["amount"] - 1e-6
+    assert ch["strike"] > 220.0
+    # Nothing higher fits the budget.
+    plan = irr.best_roll(spot=232.0, sigma=0.20, q=0.0, current_strike=220.0, buyback=12.20,
+                         contracts=1, target=a["target"], floor=a["floor"],
+                         budget_amt=a["budget"]["amount"], cadence_days=7)
+    assert plan["choice"]["strike"] == ch["strike"]
+
+
+def test_zero_reserve_means_credit_rolls_only():
+    a = _advise(_leg(220, exp_days=1, entry_ext=1.5), spot=232.0, light="green", mark=12.20,
+                reserve=0.0)
+    assert a["budget"]["amount"] == 0.0
+    assert a["choice"]["net"] >= 0 and a["branch"] == "a_credit"
+
+
+def test_ladder_escalates_when_nothing_fits():
+    # A deep-ITM call worth far more than any 6-week call at or above it, no reserve.
+    p = irr.best_roll(spot=300.0, sigma=0.05, q=0.0, current_strike=200.0, buyback=150.0,
+                      contracts=1, target=305.0, floor=250.0, budget_amt=0.0, cadence_days=7)
+    assert p["choice"] is None and p["branch"] == "c_escalate" and p["fallback"]
+
+
+def test_escalation_is_advice_and_logged(isolated_state, monkeypatch):
+    monkeypatch.setattr(irr, "best_roll", lambda **k: {"choice": None, "branch": "c_escalate",
+                                                       "fallback": {"strike": 220, "net": -50},
+                                                       "candidates": 3})
+    a = _advise(_leg(220, exp_days=1), spot=232.0, light="green", mark=12.2)
+    assert a["action"] == "escalate" and a["binds"][0]["kind"] == "rally_escalation"
+    irr.record_binds({"as_of": TODAY.isoformat(), "legs": [a]})
+    assert irr.read_binds()[-1]["kind"] == "rally_escalation"
+
+
+def test_not_due_means_hold():
+    a = _advise(_leg(218, exp_days=4, entry_ext=2.0), mark=2.5)      # little captured, 4 DTE
+    assert not a["due"] and a["action"] == "hold" and a["choice"] is None
+
+
+# --- ex-dividend guard ---------------------------------------------------------------------
+def test_ex_div_guard_flags_only_when_time_value_is_below_the_dividend():
+    ex = (TODAY + timedelta(days=2)).isoformat()                     # 2 trading days
+    # ITM 210 call at 220, mark 10.05 -> $0.05 time value left < $0.80 dividend.
+    a = _advise(_leg(210, exp_days=4), mark=10.05, dividend={"ex_date": ex, "amount": 0.80})
+    assert a["ex_dividend"] and a["due"] and "ex-dividend" in " ".join(a["due_reasons"])
+    b = _advise(_leg(210, exp_days=4), mark=11.20, dividend={"ex_date": ex, "amount": 0.80})
+    assert b["ex_dividend"] is None
+    far = (TODAY + timedelta(days=10)).isoformat()
+    c = _advise(_leg(210, exp_days=14), mark=10.05, dividend={"ex_date": far, "amount": 0.80})
+    assert c["ex_dividend"] is None
+
+
+def test_trading_days_skip_weekends():
+    assert irr.trading_days_until(date(2026, 12, 7), date(2026, 12, 4)) == 1   # Fri -> Mon
+
+
+# --- coverage rule (shadow) ----------------------------------------------------------------
+def test_premium_floor_pauses_a_call_that_pays_too_little():
+    # Ultra-calm market: the premium can't clear 0.10%/wk of the block.
+    a = _advise(_leg(218, exp_days=1), sigma=0.004, atr=0.5, mark=2.0, light="green")
+    assert a["action"] == "pause"
+
+
+def _uptrend(n=60, start=200.0, step=0.9):
+    c = pd.Series([start + i * step for i in range(n)], index=pd.bdate_range("2026-09-01", periods=n))
+    return pd.DataFrame({"Open": c, "High": c + 1, "Low": c - 1, "Close": c, "Volume": 1e6})
+
+
+def test_strong_green_uptrend_detection():
+    df = _uptrend()
+    assert irr.strong_uptrend(df, 2.0, "green") is True
+    assert irr.strong_uptrend(df, 2.0, "yellow") is False
+    assert irr.strong_uptrend(_uptrend(step=0.0), 2.0, "green") is False
+
+
+# --- cap cost (shadow) -------------------------------------------------------------------
+def test_cap_cost_compares_upside_given_away_with_time_value_earned(monkeypatch):
+    import regime_history
+    monkeypatch.setattr(regime_history, "series",
+                        lambda: [{"date": "2026-11-02", "published_regime": "green"}])
+    st = {"executions": [
+        {"action": "sell_short", "ticker": "IWM", "strike": 222, "stock_price": 220,
+         "contracts": 1, "premium_per_share": 1.2, "date": "2026-11-02T15:00:00Z"},
+        {"action": "close_short", "ticker": "IWM", "strike": 222, "stock_price": 231,
+         "contracts": 1, "close_price_per_share": 9.1, "net_juice_total": 110.0,
+         "date": "2026-11-06T15:00:00Z"}]}
+    g = irr.cap_cost(st)["by_light"]["green"]
+    assert g["given_away"] == 900.0 and g["earned"] == 110.0 and g["cap_cost"] == 790.0
+
+
+# --- the coverage invariant (enforced, index mode only) ---------------------------------
+def _book(execs):
+    st = log.load_state()
+    st["executions"] = execs
+    log.save_state(st)
+
+
+def test_index_mode_refuses_a_call_without_a_whole_block_of_the_same_fund(isolated_state):
+    import executor
+    strategy_mode.set_mode(strategy_mode.INDEX)
+    _book([{"action": "buy_shares", "ticker": "SPYM", "qty": 100, "price_per_share": 75,
+            "execution_total": 7500, "date": "2026-11-02T15:00:00Z"}])
+    # 100 SPYM + 0 SPY -> no SPY call is possible (cross-symbol coverage).
+    with pytest.raises(ValueError, match="Coverage"):
+        executor.execute({"action": "sell_short", "ticker": "SPY", "strike": 600, "contracts": 1,
+                          "premium_per_share": 3.0, "stock_price": 600.0})
+    # Two SPYM calls on one block -> refused.
+    with pytest.raises(ValueError, match="Coverage"):
+        executor.execute({"action": "sell_short", "ticker": "SPYM", "strike": 75, "contracts": 2,
+                          "premium_per_share": 0.5, "stock_price": 75.0})
+
+
+def test_index_mode_refuses_a_share_sale_that_leaves_a_call_naked(isolated_state):
+    import executor
+    strategy_mode.set_mode(strategy_mode.INDEX)
+    _book([{"action": "buy_shares", "ticker": "IWM", "qty": 100, "price_per_share": 220,
+            "execution_total": 22000, "date": "2026-11-02T15:00:00Z"},
+           {"action": "sell_short", "ticker": "IWM", "strike": 222, "contracts": 1,
+            "premium_per_share": 1.2, "premium_total": 120, "stock_price": 220,
+            "date": "2026-11-02T15:05:00Z"}])
+    with pytest.raises(ValueError, match="Coverage"):
+        executor.execute({"action": "sell_shares", "ticker": "IWM", "qty": 50,
+                          "price_per_share": 221.0, "stock_price": 221.0})
+
+
+def test_legacy_mode_keeps_its_old_sell_short_behavior(isolated_state):
+    """Legacy has no executor-side coverage check (unchanged); the call books."""
+    import executor
+    _book([])
+    executor.execute({"action": "sell_short", "ticker": "SPY", "strike": 600, "contracts": 1,
+                      "premium_per_share": 3.0, "stock_price": 600.0})
+    assert [e["action"] for e in log.load_state()["executions"]] == ["sell_short"]
+
+
+def test_advice_is_never_imported_by_the_decision_path():
+    here = os.path.dirname(__file__)
+    for mod in ("recommendation_engine.py", "recommendation_runner.py", "executor.py",
+                "recommendation_auto_execute.py", "autopilot.py", "alerts.py"):
+        with open(os.path.join(here, mod)) as f:
+            assert "index_roll_rules" not in f.read(), mod

@@ -75,6 +75,15 @@ ALERT_TYPES = {
     "RECONCILE_STALE": ("MEDIUM", "PROPOSED_DEFAULT: reconciliation has not run successfully within the expected window -> the safety check is silent"),
     "SNAPSHOT_DATA_QUALITY": ("LOW", "PROPOSED_DEFAULT: >25% of an entry-context snapshot's tracked fields came back null (stale/unavailable) -> the entry telemetry for calibration is thin, not a trade blocker"),
     "REGIME_CHANGE": ("MEDIUM", "HARD_CFM_RULE: the published (dwell-adjusted) market regime transitioned -> re-check entry posture; raw four-light flaps are suppressed by the yellow dwell"),
+    # Index accumulation (Step 8) — index mode only (index_alerts.py). Every one is
+    # a notification: none places, queues or authorizes anything.
+    "INDEX_ROLL_DUE": ("MEDIUM", "TRAVIS_EXTENSION: the index roll rules say a call is due -> roll it (or let it go) within the budget; the existing roll flow does the trade"),
+    "INDEX_EXDIV_RISK": ("HIGH", "PROPOSED_DEFAULT: within 3 trading days of an ex-dividend date a call's remaining time value is below the dividend -> early-assignment risk, roll it"),
+    "INDEX_STRIKE_FLOOR": ("LOW", "PROPOSED_DEFAULT: the cost-basis strike floor stopped a roll-down -> rolled out in time (or paused) instead; logged for review"),
+    "INDEX_ROLL_ESCALATION": ("HIGH", "TRAVIS_EXTENSION: no roll fits the budget (credit, then the reserve) -> your call; the fallback is the cheapest roll that avoids assignment"),
+    "INDEX_BLOCK_COMPLETE": ("LOW", "TRAVIS_EXTENSION: a 100-share block was completed -> it can carry a call now"),
+    "INDEX_ACHIEVEMENT": ("LOW", "TRAVIS_EXTENSION: a game achievement was unlocked"),
+    "INDEX_SWAP_OPPORTUNITY": ("LOW", "TRAVIS_EXTENSION: an eligible swap (long-term or loss shares, a full lot, better cash flow inside the payback limit, wash-sale safe) -> selling stays a manual decision"),
     "PAYOUT_READY": ("MEDIUM", "PROPOSED_DEFAULT: the last short of the month has closed (or the calendar month ended) with net income earned -> the monthly payout can be finalized and withdrawn"),
     "EXTRINSIC_ABOVE_ENTRY": ("LOW", "PROPOSED_DEFAULT: a short's remaining extrinsic rose materially above what it was sold for (a vol/IV event) -> the leg is underwater on time value; the payout capture meter floors this at 0% and hides it"),
     "RECOMMENDATION": ("HIGH", "HARD_CFM_RULE: the engine committed to an actionable recommendation BEFORE the operator acts -> execute or dismiss with a coded reason (never ignore silently)"),
@@ -109,6 +118,10 @@ _ROLL_ACTIONS = {
     "DEFEND_POSITION": "defend",
     "ASSIGNMENT_RISK": "defend",
     "EARNINGS_WINDOW": "earnings",
+    "INDEX_ROLL_DUE": "index-rules",
+    "INDEX_EXDIV_RISK": "ex-dividend",
+    "INDEX_STRIKE_FLOOR": "strike-floor",
+    "INDEX_ROLL_ESCALATION": "your-call",
 }
 _FOCUS_ACTIONS = {
     "KILL_SWITCH_SPY", "CIRCUIT_BREAKER", "SHORT_STOCK_DETECTED",
@@ -151,6 +164,12 @@ def _action_url(type_: str, ticker: str | None) -> str | None:
         # parameter nothing consumes is just cruft in the operator's URL bar.
         return f"/?tab=Scan{acct}"
     return None
+
+
+def _tab_action_url(tab: str) -> str:
+    """A ticker-less deep link that opens one tab (the game screen, the Fund Deck)."""
+    from urllib.parse import quote
+    return f"/?tab={quote(tab)}{_account_param()}"
 
 
 def _payout_action_url() -> str:
@@ -1526,7 +1545,19 @@ def check_monthly_summary(state: dict) -> list[dict]:
     return [a]
 
 
+def check_index_game(state: dict) -> list[dict]:
+    """Index-accumulation alerts (Step 8) — index mode only, so legacy books see
+    nothing new. The evaluation lives in index_alerts (which reads the advisory
+    modules); here it only becomes alert records. No alert ever acts."""
+    import strategy_mode
+    if not strategy_mode.is_index(state):
+        return []
+    import index_alerts
+    return index_alerts.candidates(state, make=_alert, tab_url=_tab_action_url)
+
+
 EVALUATORS = [
+    check_index_game,
     check_daily_outlook,
     check_weekly_summary,
     check_monthly_summary,
@@ -1581,12 +1612,22 @@ def get_settings(state: dict) -> dict:
     }
 
 
+# Evaluators that recommend EXITING a position. strategy_mode INDEX_ACCUMULATION
+# never evaluates them (never sells on its own); legacy runs every one unchanged.
+INDEX_MODE_BYPASSED = (check_kill_switch, check_whipsaw_exit, check_circuit_breaker,
+                       check_juice_inadequate)
+
+
 def evaluate(state: dict) -> list[dict]:
     """All candidate alerts for the current state. One evaluator failing (e.g. a
     provider hiccup inside kill_switch) never sinks the others."""
     enabled = get_settings(state)["enabled"]
     candidates = []
+    import strategy_mode
+    skip = INDEX_MODE_BYPASSED if strategy_mode.is_index(state) else ()
     for fn in EVALUATORS:
+        if fn in skip:
+            continue   # index mode: the single-stock exit rule is never evaluated
         try:
             for a in fn(state):
                 if enabled.get(a["type"], True):

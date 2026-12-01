@@ -62,6 +62,55 @@ function Section({ id, title, summary, defaultOpen = false, children }) {
   );
 }
 
+// Strategy mode (per book). Index mode never runs the single-stock exit rules
+// (kill switch, circuit breakers, whipsaw) or the position/sector/size limits, and
+// never sells on its own; selling stays a manual action. Asks before switching.
+function StrategyModeRow() {
+  const [mode, setMode] = React.useState(null);
+  const [busy, setBusy] = React.useState(false);
+  const [err, setErr] = React.useState(null);
+  React.useEffect(() => {
+    api.strategyMode().then((d) => setMode(d.mode)).catch((e) => setErr(e.message));
+  }, []);
+  const index = mode === "INDEX_ACCUMULATION";
+  const toggle = async () => {
+    const next = index ? "SINGLE_STOCK_LEGACY" : "INDEX_ACCUMULATION";
+    const msg = index
+      ? "Switch this account back to single-stock mode? The exit rules (kill switch, circuit breakers, whipsaw) and position limits come back on."
+      : "Switch this account to index accumulation? The single-stock exit rules and position limits stop running, nothing is ever sold automatically, and partial-block share buys are allowed. Your trade history is unchanged.";
+    if (!window.confirm(msg)) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const d = await api.setStrategyMode(next);
+      setMode(d.mode);
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div>
+      <ToggleRow
+        title="Strategy"
+        desc={index
+          ? "Index accumulation: build 100-share blocks of index funds and manage their calls. No automatic selling; no single-stock exit rules or position limits."
+          : "Single-stock: the original scan → gate → exit rules, with the 2-position and sector limits."}
+        on={index}
+        busy={busy || !mode}
+        onToggle={toggle}
+        onLabel="Index accumulation"
+        offLabel={mode ? "Single-stock" : "Strategy…"}
+        onTone="border-emerald-500/50 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
+        offTone="border-slate-500/50 bg-slate-500/10 text-slate-300 hover:bg-slate-500/20"
+        trackOn="bg-emerald-500/70"
+      />
+      {err && <div className="pb-2 text-xs text-rose-300">{err}</div>}
+    </div>
+  );
+}
+
 export default function SettingsTab({ demo, modeBusy, onToggleDemo, posture, postureBusy,
                                      onTogglePosture, accountRegistry, accountId,
                                      onSelectAccount, onAccountsChanged }) {
@@ -80,6 +129,7 @@ export default function SettingsTab({ demo, modeBusy, onToggleDemo, posture, pos
     <div className="grid gap-4">
       <Card title="Trading">
         <div className="divide-y divide-slate-800">
+          <StrategyModeRow key={accountId} />
           <ToggleRow
             title="Strike posture"
             desc="Aggressive sells weekly calls closer to the stock (more juice, less room). Conservative sells further out (less juice, more protection)."

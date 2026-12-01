@@ -58,6 +58,10 @@ def api_account_gate():
         return float(v) if v not in (None, "") else None
 
     try:
+        import strategy_mode
+        st = log.load_state()
+        if strategy_mode.is_index(st):
+            return jsonify(strategy_mode.index_gate_preview(st, ticker))
         import account_gate
         return jsonify(account_gate.evaluate(
             ticker,

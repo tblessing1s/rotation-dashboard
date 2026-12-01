@@ -690,7 +690,10 @@ def option_chain(ticker: str, strategy: str = "atr", refresh: bool = False) -> d
     open_shorts = [sc for sc in (pos or {}).get("short_calls", []) if sc] if pos else []
     shares_mode = config.LEGACY_LEAP_READONLY
 
-    management_only = regime_status == "red"
+    import strategy_mode
+    # Index mode: the light only sets strike depth; it never blocks buying shares
+    # or writing calls, so there is no RED "management only" lock.
+    management_only = regime_status == "red" and not strategy_mode.is_index()
     if management_only and not (has_leap or has_shares or open_shorts):
         # Nothing to manage and entries are blocked — there's nothing to show.
         raise RegimeBlocked("Market is RED. No entries.")
@@ -854,6 +857,7 @@ def option_chain(ticker: str, strategy: str = "atr", refresh: bool = False) -> d
         "strategy": strategy,
         "regime": regime_status,
         "management_only": management_only,
+        "strategy_mode": strategy_mode.get(),
         "atr_mult": (weekly or {}).get("atr_mult"),
         "itm_pct": (weekly or {}).get("itm_pct"),
         "posture": (weekly or {}).get("posture"),

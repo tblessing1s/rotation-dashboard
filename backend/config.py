@@ -2009,6 +2009,80 @@ GRAD_MAX_OVERRIDE_RATE = 0.10      # PROPOSED_DEFAULT — plus zero unresolved D
 #   - reconciliation green throughout the window; while post-fill
 #     reconciliation is NOT_YET_IMPLEMENTED, no action type may graduate.
 
+# ---- Strategy mode (index-accumulation Phase 1, Step 1) ---------------------
+# Which rulebook a book runs — strategy_mode.py. SINGLE_STOCK_LEGACY keeps every
+# existing code path byte-identical; INDEX_ACCUMULATION never evaluates the
+# single-stock exit machinery or the Level 5 limits. Per book (state.metadata);
+# this is only the default for a book that has never chosen.
+DEFAULT_STRATEGY_MODE = "SINGLE_STOCK_LEGACY"
+
+
+# ---- Fund deck (index-accumulation Step 0.5, READ-ONLY) --------------------
+# A comparison page only: "title deed" cards for the index funds Travis is choosing
+# between. It places nothing, gates nothing and feeds no decision (fund_deck.py).
+#
+# TRAVIS_EXTENSION — the funds on the deck, grouped into "color sets" of funds that
+# track the same index (a core fund and its cheaper clone). Each symbol is its OWN
+# symbol for covered-call purposes: SPYM shares never cover a SPY call.
+# Default shortlist (2026-11-30); each book can edit its own copy on the deck page.
+FUND_DECK_SETS = (
+    {"key": "sp500", "name": "S&P 500", "color": "blue",
+     "funds": (("SPY", "core"), ("SPYM", "clone"), ("SCHX", "partner"))},
+    {"key": "ndx", "name": "Nasdaq-100", "color": "purple",
+     "funds": (("QQQ", "core"), ("QQQM", "clone"), ("SCHG", "partner"))},
+    {"key": "r2k", "name": "Russell 2000", "color": "green",
+     "funds": (("IWM", "core"), ("VTWO", "clone"), ("SCHA", "partner"))},
+    {"key": "dividend", "name": "Dividend", "color": "amber",
+     "funds": (("SCHD", "dividend"),)},
+    {"key": "intl", "name": "International", "color": "cyan",
+     "funds": (("EFA", "international"), ("IEMG", "international"))},
+)
+# Roles a deck fund can carry (a label only — no role changes any number):
+# core = the index's liquid-options fund, clone = cheaper fund on the SAME index,
+# partner = similar holdings on a DIFFERENT index (a wash-sale-safe loss-swap
+# destination), dividend / international / other = diversifiers.
+FUND_DECK_ROLES = ("core", "clone", "partner", "dividend", "international", "other")
+FUND_DECK_COLORS = ("blue", "purple", "green", "amber", "cyan", "rose", "slate")
+FUND_DECK_MAX_FUNDS = 30        # PROPOSED_DEFAULT — keeps the page (and its fetches) bounded
+
+# TRAVIS_EXTENSION (decided 2026-11-29: the RED/YELLOW/GREEN light sets ITM vs OTM)
+# with PROPOSED_DEFAULT values — the short-call strike as spot + mult x ATR:
+# GREEN writes OTM (above spot), YELLOW slightly ITM, RED deeper ITM. Deliberately a
+# separate table from STRIKE_TABLE / STRIKE_ATR_MULT_*, which stay untouched.
+INDEX_STRIKE_DEPTH_ATR = {"green": 0.5, "yellow": -0.5, "red": -1.0}
+
+# PROPOSED_DEFAULT — call cadences compared on the deck, as calendar days to expiry.
+FUND_DECK_CADENCE_DAYS = {"weekly": 7, "biweekly": 14, "monthly": 28}
+
+# PROPOSED_DEFAULT (audit §10) — weeks per month on the SAME 7-calendar-day week the
+# juice math uses (365/7/12 = 4.345), not 52/12. One place, so a projected monthly
+# figure can never be built on a different week than the weekly one it scales.
+WEEKS_PER_MONTH = 365.0 / 7.0 / 12.0
+
+# PROPOSED_DEFAULT — the trailing windows the deck's "typical" (median) figures are
+# taken over, in daily observations (~4 / 13 / 52 weeks of trading days).
+FUND_DECK_WINDOWS = {"4wk": 20, "13wk": 65, "52wk": 252}
+
+# Defaults for the deck's editable settings (fund_deck.SETTINGS). Travis's freedom
+# target is $67,000/yr AFTER tax (2026-11-29); the tax rate is a labelled ESTIMATE
+# until he sets his own. Contribution per paycheck is unset until he enters it.
+FUND_DECK_DEFAULT_FREEDOM_AFTER_TAX = 67000.0   # TRAVIS_EXTENSION
+FUND_DECK_DEFAULT_TAX_RATE_PCT = 25.0           # PROPOSED_DEFAULT — an estimate
+FUND_DECK_DEFAULT_PAYCHECKS_PER_MONTH = 2       # TRAVIS_EXTENSION — paid the 15th + 30th
+
+
+# ---- Swap opportunities (Fund Deck, READ-ONLY; Travis 2026-11-30) ----------
+# A swap = Travis MANUALLY selling shares of one deck fund to buy a full lot of
+# another. The deck only ever SHOWS one; nothing sells without his tap. Shown only
+# when every rule in swap_opportunities.py holds (long-term or loss shares, a full
+# target lot, better cash flow inside the breakeven, no wash-sale conflict).
+SWAP_LONG_TERM_DAYS = 366            # HARD (tax law: held MORE than one year)
+SWAP_WASH_SALE_DAYS = 30             # HARD (tax law: 30 days before/after a loss sale)
+SWAP_TRADING_COST_PCT = 0.05         # PROPOSED_DEFAULT — est. spread/fees per side, % of value
+FUND_DECK_DEFAULT_SWAP_BREAKEVEN_MONTHS = 12   # TRAVIS_EXTENSION (editable on the deck)
+FUND_DECK_DEFAULT_LT_TAX_RATE_PCT = 15.0       # PROPOSED_DEFAULT — an estimate
+
+
 # ---- Consistency guards ----------------------------------------------------
 # EOD_MAX_AGE_HOURS is written as a literal up in the tiered-scheduler section
 # (DATA_STALE_HOURS isn't assigned yet at that point); assert they stay in sync so

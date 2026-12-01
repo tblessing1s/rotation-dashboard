@@ -672,7 +672,10 @@ def _check_circuit_breaker_auto_exit(now: datetime, dry_run: bool | None) -> lis
     import autopilot
     import circuit_breaker
     import executor
+    import strategy_mode
     state = log.load_state()
+    if strategy_mode.is_index(state):
+        return []   # index mode never sells on its own: no breaker, no auto-exit
     if not autopilot.enabled(state):
         return []
     perms = circuit_breaker.get_auto_exit_permissions(state)
