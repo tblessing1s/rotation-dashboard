@@ -1732,3 +1732,13 @@ half-nut, snowball, quit-safe, freedom, a-block-a-month, double freedom);
 per-paycheck amount that reaches freedom by that month; `/api/index/forecast/goal`);
 💾 *My plans* (up to 6 named what-if input sets in `state.metadata.forecast_plans`,
 compared side by side with 🏆 on the fastest; `/api/index/forecast/plans`).
+
+**Paycheck detection (2026-12-01).** Incoming Schwab cash (`ACH_RECEIPT`,
+`CASH_RECEIPT`, `WIRE_IN`, `ELECTRONIC_FUND` — LIVE_VERIFY; `JOURNAL` excluded)
+is recognized by the scheduled transaction ingestion and kept open in
+`state.ingestion.deposit_proposals` until acted on. The Freedom inbox offers each
+as Paycheck / Bonus / Not a contribution (guess from the paycheck setting or the
+usual logged paycheck; a same-amount hand-logged contribution within 4 days is
+flagged as a likely duplicate). A tap books the normal index_ledger contribution;
+log or dismiss records the transaction id in the ingestion dedupe ledger. Never
+auto-booked (NO_AUTO_REMEDIATION).

@@ -3,6 +3,8 @@ import { api, getActiveAccount } from "../api.js";
 import { Card, Loading, ErrorState, useApi, money, fmt } from "./ui.jsx";
 import { PlayerCard, Quests, Badges, Celebration, useUnlocks, BoardPath, OptionField } from "./GameBits.jsx";
 import ForecastScene from "./ForecastScene.jsx";
+import SchwabSync from "./SchwabSync.jsx";
+import DepositCards from "./DepositCards.jsx";
 
 // The Cashflow game (index accumulation, Step 7). Blocks are how you get out of
 // the Rat Race: this screen shows how far along you are, what each block pays,
@@ -276,11 +278,12 @@ function readScene() {
 }
 
 // The heads-up display: who you are, how far along, and the inbox of decisions.
-function Hud({ g, onInbox, fullscreen, onFullscreen }) {
+function Hud({ g, onInbox, onOpenDashboard }) {
   const p = g.progression || {};
   const flame = g.achievements?.streaks?.credit_roll_weeks || 0;
+  const todo = g.cards.length + (g.deposits?.length || 0);
   return (
-    <div className="sticky top-0 z-30 border-b border-white/10 bg-slate-950/85 px-3 py-2 backdrop-blur">
+    <div className="px-3 pb-1.5 pt-[max(0.5rem,env(safe-area-inset-top))]">
       <div className="flex items-center gap-2">
         <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-amber-300 to-amber-600 shadow-lg shadow-amber-900/40">
           <span className="text-lg font-black text-slate-950">{p.level ?? 1}</span>
@@ -295,18 +298,19 @@ function Hud({ g, onInbox, fullscreen, onFullscreen }) {
                  style={{ width: `${p.progress_pct ?? 0}%`, transition: "width 900ms ease-out" }} />
           </div>
         </div>
-        <button type="button" onClick={onInbox} aria-label={`Your turn: ${g.cards.length} decisions`}
-                className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-xl ${g.cards.length ? "bg-emerald-500/20" : "bg-slate-800"}`}>
+        <button type="button" onClick={onInbox} aria-label={`Your turn: ${todo} decisions`}
+                className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-xl ${todo ? "bg-emerald-500/20" : "bg-slate-800"}`}>
           📬
-          {g.cards.length > 0 && (
+          {todo > 0 && (
             <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-500 px-1 text-[11px] font-black text-white motion-safe:animate-pulse">
-              {g.cards.length}
+              {todo}
             </span>
           )}
         </button>
-        <button type="button" onClick={onFullscreen} aria-label={fullscreen ? "Exit full screen" : "Play full screen"}
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-800 text-lg text-slate-200">
-          {fullscreen ? "✕" : "⛶"}
+        <button type="button" onClick={onOpenDashboard} aria-label="Open the dashboard" title="Dashboard"
+                className="flex h-11 shrink-0 flex-col items-center justify-center rounded-xl bg-slate-800 px-2 text-slate-200">
+          <span className="text-lg leading-none">📊</span>
+          <span className="text-[9px] font-semibold text-slate-400">Dashboard</span>
         </button>
       </div>
       <div className="mt-2 flex gap-1.5 overflow-x-auto text-[11px]">
@@ -360,25 +364,16 @@ function TurnSheet({ open, onClose, children, count }) {
   );
 }
 
-export default function FreedomGame({ onOpenTicket, onAction, onNavigate }) {
+export default function FreedomGame({ onOpenTicket, onAction, onNavigate, onOpenDashboard, banner }) {
   const { data, error, loading, reload } = useApi(() => api.indexGame(), []);
   const [news, clearNews] = useUnlocks(data?.progression, getActiveAccount());
   const [scene, setSceneState] = React.useState(readScene);
   const [inbox, setInbox] = React.useState(false);
-  const [fullscreen, setFullscreen] = React.useState(false);
   const setScene = (id) => {
     setSceneState(id);
     try { localStorage.setItem(SCENE_KEY, id); } catch { /* ignore */ }
     if (typeof window !== "undefined") window.scrollTo?.({ top: 0, behavior: "smooth" });
   };
-  React.useEffect(() => {
-    if (!fullscreen) return undefined;
-    const onKey = (e) => { if (e.key === "Escape") setFullscreen(false); };
-    window.addEventListener("keydown", onKey);
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => { window.removeEventListener("keydown", onKey); document.body.style.overflow = prev; };
-  }, [fullscreen]);
   if (loading && !data) return <Loading label="Setting up the board…" />;
   if (error && !data) return <ErrorState error={error} onRetry={reload} />;
   const g = data;
@@ -386,7 +381,7 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate }) {
   const av = g.secondary?.account_value;
   const sc = SCENES.find((x) => x.id === scene) || SCENES[0];
   // Card buttons leave the game for the real screen (ticket, Positions, Fund Deck).
-  const leave = (fn) => (...args) => { setInbox(false); setFullscreen(false); fn?.(...args); };
+  const leave = (fn) => (...args) => { setInbox(false); fn?.(...args); };
 
   const scenes = {
     board: (
@@ -427,6 +422,7 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate }) {
     bank: (
       <div className="space-y-3">
         <SceneTitle icon="🏦" title="The bank" sub="The real numbers behind the game." />
+        <SchwabSync onNavigate={leave(onNavigate)} />
         <Panel title="Freedom"><Gauge f={g.freedom} /></Panel>
         <div className="grid gap-3 lg:grid-cols-2">
           <Panel title="Financial statement"><Statement s={g.statement} /></Panel>
@@ -471,11 +467,28 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate }) {
   };
 
   const shell = (
-    <div className={fullscreen
-      ? "fixed inset-0 z-50 flex flex-col overflow-hidden bg-slate-950"
-      : "-mx-4 flex min-h-[80vh] flex-col overflow-hidden rounded-none bg-slate-950 sm:mx-0 sm:rounded-3xl sm:border sm:border-white/10"}>
-      <Hud g={g} onInbox={() => setInbox(true)} fullscreen={fullscreen} onFullscreen={() => setFullscreen((f) => !f)} />
-      <div className={`flex-1 overflow-y-auto bg-gradient-to-b ${sc.bg} px-3 pb-24 pt-3`}>
+    <div className={`flex min-h-screen flex-col bg-gradient-to-b ${sc.bg}`}>
+      <header className="sticky top-0 z-40 border-b border-white/10 bg-slate-950/90 backdrop-blur">
+        <div className="mx-auto max-w-5xl">
+          <Hud g={g} onInbox={() => setInbox(true)} onOpenDashboard={onOpenDashboard} />
+          <nav aria-label="Freedom" className="px-2 pb-1.5">
+            <div className="flex justify-between gap-1">
+              {SCENES.map((x) => (
+                <button key={x.id} type="button" onClick={() => setScene(x.id)} aria-current={x.id === sc.id ? "page" : undefined}
+                        className={`relative flex flex-1 flex-col items-center rounded-xl py-1 text-[11px] font-semibold transition ${x.id === sc.id ? "bg-white/10 text-slate-100" : "text-slate-500 hover:text-slate-300"}`}>
+                  <span className={`text-xl leading-none ${x.id === sc.id ? "scale-110" : "grayscale-[60%]"}`}>{x.icon}</span>
+                  <span className="mt-0.5">{x.label}</span>
+                  {x.id === "farm" && g.field?.counts?.ready ? (
+                    <span className="absolute right-[30%] top-1 h-2.5 w-2.5 rounded-full bg-amber-400 ring-2 ring-slate-950" />
+                  ) : null}
+                </button>
+              ))}
+            </div>
+          </nav>
+        </div>
+      </header>
+      <main className="mx-auto w-full max-w-5xl flex-1 px-3 pb-[max(2rem,env(safe-area-inset-bottom))] pt-3">
+        {banner}
         {legacy && (
           <div className="mb-3 rounded-xl border border-amber-700/60 bg-amber-500/10 p-3 text-sm text-amber-200">
             This account is in single-stock mode. Switch to <b>Index accumulation</b> in Settings → Trading to play
@@ -483,21 +496,7 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate }) {
           </div>
         )}
         {scenes[sc.id]}
-      </div>
-      <nav className={`${fullscreen ? "absolute z-30" : "fixed z-40"} inset-x-0 bottom-0 border-t border-white/10 bg-slate-950/95 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur`}>
-        <div className="mx-auto flex max-w-xl justify-between">
-          {SCENES.map((x) => (
-            <button key={x.id} type="button" onClick={() => setScene(x.id)} aria-current={x.id === sc.id ? "page" : undefined}
-                    className={`relative flex flex-1 flex-col items-center rounded-xl py-1 text-[11px] font-semibold transition ${x.id === sc.id ? "bg-white/10 text-slate-100" : "text-slate-500 hover:text-slate-300"}`}>
-              <span className={`text-xl leading-none ${x.id === sc.id ? "scale-110" : "grayscale-[60%]"}`}>{x.icon}</span>
-              <span className="mt-0.5">{x.label}</span>
-              {x.id === "farm" && g.field?.counts?.ready ? (
-                <span className="absolute right-[30%] top-1 h-2.5 w-2.5 rounded-full bg-amber-400 ring-2 ring-slate-950" />
-              ) : null}
-            </button>
-          ))}
-        </div>
-      </nav>
+      </main>
     </div>
   );
 
@@ -505,11 +504,12 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate }) {
     <>
       <Celebration news={news} onClose={clearNews} />
       {shell}
-      {/* Room for the pinned scene bar, so the page's last lines never hide under it. */}
-      {!fullscreen && <div aria-hidden="true" className="h-20" />}
-      <TurnSheet open={inbox} onClose={() => setInbox(false)} count={g.cards.length}>
-        <DecisionCards cards={g.cards} onOpenTicket={leave(onOpenTicket)} onRoll={leave(onAction)}
-                       onNavigate={leave(onNavigate)} />
+      <TurnSheet open={inbox} onClose={() => setInbox(false)} count={g.cards.length + (g.deposits?.length || 0)}>
+        <DepositCards deposits={g.deposits} onChanged={reload} />
+        {(g.cards.length > 0 || !g.deposits?.length) && (
+          <DecisionCards cards={g.cards} onOpenTicket={leave(onOpenTicket)} onRoll={leave(onAction)}
+                         onNavigate={leave(onNavigate)} />
+        )}
       </TurnSheet>
     </>
   );

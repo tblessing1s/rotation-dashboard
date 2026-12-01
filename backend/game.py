@@ -333,6 +333,14 @@ def recent_light_change(today: date) -> dict | None:
     return None
 
 
+def _deposits(state: dict) -> list[dict]:
+    try:
+        import index_deposits
+        return index_deposits.open_deposits(state)
+    except Exception:  # noqa: BLE001 — the game never fails on the deposit inbox
+        return []
+
+
 def view(state: dict | None = None, today: date | None = None) -> dict:
     import account_gate
     import executor
@@ -418,6 +426,8 @@ def view(state: dict | None = None, today: date | None = None) -> dict:
                                for f in g["funds"]}),
         "next_block": metrics.get("next_block"),
         "deals": (metrics.get("allocation") or {}).get("deals", []),
+        # Schwab deposits waiting for a tap (paycheck / bonus / not a contribution).
+        "deposits": _deposits(state),
         "cards": decision_cards(metrics=metrics, advice=advice, swaps=deck.get("swaps") or {},
                                 achievements=ach, spendable=spendable,
                                 light_change=recent_light_change(today), today=today,

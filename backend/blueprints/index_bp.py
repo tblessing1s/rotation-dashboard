@@ -122,6 +122,60 @@ def api_index_forecast():
         return _err(e)
 
 
+def _deposits_reply():
+    import index_deposits
+    return jsonify({"deposits": index_deposits.open_deposits(log.load_state())})
+
+
+@index_bp.route("/api/index/deposits")
+def api_index_deposits():
+    """Schwab deposits waiting to be logged as a paycheck or bonus (or dismissed)."""
+    try:
+        return _deposits_reply()
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+@index_bp.route("/api/index/deposits/log", methods=["POST"])
+def api_index_deposit_log():
+    """One tap: book a Schwab deposit as a contribution. {transaction_id, kind}."""
+    try:
+        import index_deposits
+        body = request.get_json(silent=True) or {}
+        entry = index_deposits.log_deposit(body.get("transaction_id"), body.get("kind"))
+        out = _deposits_reply().get_json()
+        out["entry"] = entry
+        return jsonify(out)
+    except ValueError as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+@index_bp.route("/api/index/deposits/dismiss", methods=["POST"])
+def api_index_deposit_dismiss():
+    """Not a contribution (a transfer, a refund): never offered again."""
+    try:
+        import index_deposits
+        index_deposits.dismiss_deposit((request.get_json(silent=True) or {}).get("transaction_id"))
+        return _deposits_reply()
+    except ValueError as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+@index_bp.route("/api/index/sync")
+def api_index_sync():
+    """What the book knows vs what Schwab reports (cash, index-fund shares, trades
+    waiting to be adopted). Read-only — index_sync.py."""
+    try:
+        import index_sync
+        return jsonify(index_sync.status(log.load_state()))
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
 @index_bp.route("/api/index/forecast/goal", methods=["POST"])
 def api_index_forecast_goal():
     """What per-paycheck amount reaches the goal by a date? {inputs, by_month, goal}."""

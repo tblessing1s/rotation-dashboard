@@ -282,7 +282,7 @@ def needed_contribution(raw: dict, defaults: dict, by_month: int, goal: str = "f
             "reachable": True}
 
 
-PLAN_KEYS = ("fund", "start_blocks", "contribution_per_paycheck", "bonuses_per_year", "typical_bonus",
+PLAN_KEYS = ("fund", "start_blocks", "start_cash", "contribution_per_paycheck", "bonuses_per_year", "typical_bonus",
              "reinvest_pct", "tax_rate_pct", "price_growth_pct_yr", "income_per_block", "months")
 MAX_PLANS = 6
 
@@ -345,12 +345,21 @@ def defaults_from_book(state: dict | None = None) -> dict:
     # Today's blocks are a mix of funds; express them in the chosen fund's terms
     # so the starting passive matches the live figure.
     start_blocks = owned
+    # Cash at Schwab today (live when connected; the last known value otherwise).
+    # The plan tops the call reserve up from it first, like real life.
+    try:
+        import account_gate
+        c = account_gate.resolve_operating_cash(state)
+        cash_amount, cash_source = round(float(c.get("amount") or 0), 2), c.get("source")
+    except Exception:  # noqa: BLE001 — a forecast never fails on a cash read
+        cash_amount, cash_source = 0.0, None
     income = f.get("monthly_per_block")
     return {
         "fund": fund,
         "start_blocks": start_blocks,
         "start_partial_shares": int(100 - (nb.get("shares_to_go") or 100)) if nb else 0,
-        "start_cash": 0.0,
+        "start_cash": cash_amount,
+        "start_cash_source": cash_source,
         "block_cost": f.get("block_cost"),
         "income_per_block": income,
         "current_passive": round(passive, 2),
