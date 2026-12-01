@@ -494,7 +494,7 @@ export function Celebration({ news, onClose }) {
         {news.badges.length > 0 && (
           <div className={news.level ? "mt-3" : ""}>
             <div className="text-xs uppercase tracking-widest text-amber-300">
-              Badge{news.badges.length > 1 ? "s" : ""} unlocked
+              {news.heading || `Badge${news.badges.length > 1 ? "s" : ""} unlocked`}
             </div>
             {news.badges.map((b) => (
               <div key={b.id} className="mt-1 text-base font-semibold text-slate-100">{b.icon} {b.name}</div>

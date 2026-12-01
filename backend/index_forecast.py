@@ -156,6 +156,7 @@ def forecast(raw: dict, defaults: dict) -> dict:
     return {"authority": "none", "estimate": True, "inputs": p,
             "with_reinvest": a, "without_reinvest": b, "milestones": ms, "years": years,
             "speed": {k: v for k, v in speed.items() if k != "by_year"},
+            "postcards": postcards(p, a, ms, speed),
             "note": ("A projection at today's conservative income per block — not a promise. Markets, "
                      "premiums and dividends will vary.")}
 
@@ -201,6 +202,127 @@ def compounding_speed(p: dict, a: list[dict], b: list[dict]) -> dict:
                           "times_faster": round(first / row["months_per_block"], 1) if first else None})
     return {"by_year": by_year, "snowball_month": snow,
             "avg_monthly_contribution": round(avg_in, 2), "marks": marks}
+
+
+def _money(x: float) -> str:
+    return f"${x:,.0f}"
+
+
+def postcards(p: dict, a: list[dict], ms: dict, speed: dict) -> list[dict]:
+    """Notes from "future you" at each big moment of the reinvesting path —
+    for excitement and planning, nothing else."""
+    cards = []
+
+    def add(month, icon, title, text, key):
+        if month is not None and 0 < month <= p["months"]:
+            cards.append({"key": key, "month": month, "icon": icon, "title": title, "text": text})
+
+    start = a[0]["blocks"]
+    nxt = next((r for r in a if r["blocks"] > start), None)
+    if nxt:
+        add(nxt["month"], "🧱", "Next block lands",
+            f"Block #{nxt['blocks']} is yours — it starts paying about "
+            f"{_money(p['income_per_block'])}/mo on its own.", "next_block")
+    for n in (10, 25, 50, 100, 250):
+        if n > start:
+            r = next((r for r in a if r["blocks"] >= n), None)
+            if r:
+                add(r["month"], "🏆", f"{n} blocks", f"{r['blocks']} blocks working for you — "
+                    f"{_money(r['passive'])}/mo of income every month.", f"blocks_{n}")
+    words = {"half_nut": ("🚩", "Half the bills covered",
+                          "Your blocks pay about half of what life costs. Every raise from here is optional."),
+             "quit_safe": ("🛟", "Quit-safe", "Enough income to walk away from a bad job without panic."),
+             "freedom": ("🏁", "FREEDOM", "Work is optional. Your blocks pay your whole after-tax target.")}
+    for k, (icon, title, text) in words.items():
+        m = (ms.get(k) or {}).get("with_reinvest")
+        if m:
+            add(m, icon, title, f"{text} ({_money(ms[k]['line'])}/mo)", k)
+    snow = speed.get("snowball_month")
+    if snow:
+        add(snow, "❄️", "Snowball point",
+            "Your blocks now buy more shares each month than your paychecks do.", "snowball")
+    monthly = next((y for y, row in sorted(speed["by_year"].items())
+                    if row["months_per_block"] and row["months_per_block"] <= 1), None)
+    if monthly and monthly > 1:
+        add(monthly * 12, "⚡", "A block every month",
+            "New blocks now arrive faster than once a month.", "monthly_block")
+    target = p.get("target_monthly")
+    if target:
+        r = next((r for r in a if r["passive"] >= 2 * target), None)
+        if r:
+            add(r["month"], "🌴", "Double freedom",
+                "Twice your target — room for the big dreams, or giving it away.", "double_freedom")
+    cards.sort(key=lambda c: (c["month"], c["key"]))
+    return cards
+
+
+def needed_contribution(raw: dict, defaults: dict, by_month: int, goal: str = "freedom") -> dict:
+    """The smallest per-paycheck amount that reaches ``goal`` (reinvesting) by
+    ``by_month`` — the plan's other inputs held as they are."""
+    by_month = int(by_month)
+    if by_month < 1:
+        raise ValueError("pick a goal date in the future")
+
+    def hit(amount):
+        out = forecast({**(raw or {}), "contribution_per_paycheck": amount,
+                        "months": max(by_month, 12)}, defaults)
+        m = (out["milestones"].get(goal) or {}).get("with_reinvest")
+        return m is not None and m <= by_month
+
+    if hit(0):
+        return {"goal": goal, "by_month": by_month, "per_paycheck": 0.0, "reachable": True}
+    hi = 1_000_000.0
+    if not hit(hi):
+        return {"goal": goal, "by_month": by_month, "per_paycheck": None, "reachable": False}
+    lo = 0.0
+    while hi - lo > 5:
+        mid = (lo + hi) / 2
+        lo, hi = (lo, mid) if hit(mid) else (mid, hi)
+    return {"goal": goal, "by_month": by_month, "per_paycheck": float(math.ceil(hi / 10) * 10),
+            "reachable": True}
+
+
+PLAN_KEYS = ("fund", "start_blocks", "contribution_per_paycheck", "bonuses_per_year", "typical_bonus",
+             "reinvest_pct", "tax_rate_pct", "price_growth_pct_yr", "income_per_block", "months")
+MAX_PLANS = 6
+
+
+def clean_plan(plan: dict) -> dict:
+    name = str((plan or {}).get("name") or "").strip()[:40]
+    if not name:
+        raise ValueError("give the plan a name")
+    inputs = {k: v for k, v in ((plan or {}).get("inputs") or {}).items()
+              if k in PLAN_KEYS and v is not None and v != ""}
+    return {"name": name, "inputs": inputs}
+
+
+def compare(plans: list[dict], defaults: dict) -> list[dict]:
+    """Each saved plan's headline numbers, side by side."""
+    rows = []
+    for pl in plans:
+        try:
+            out = forecast(pl.get("inputs") or {}, defaults)
+        except ValueError as e:
+            rows.append({"name": pl.get("name"), "error": str(e)})
+            continue
+        a, ms, p = out["with_reinvest"], out["milestones"], out["inputs"]
+        at = lambda yr: a[min(len(a) - 1, yr * 12)]  # noqa: E731
+        rows.append({
+            "name": pl.get("name"), "inputs": pl.get("inputs") or {},
+            "per_paycheck": p["contribution_per_paycheck"], "bonus_per_year": p["typical_bonus"] * p["bonuses_per_year"],
+            "fund": p["fund"],
+            "freedom_month": (ms.get("freedom") or {}).get("with_reinvest"),
+            "half_nut_month": (ms.get("half_nut") or {}).get("with_reinvest"),
+            "snowball_month": out["speed"]["snowball_month"],
+            "blocks_10y": at(10)["blocks"], "passive_10y": at(10)["passive"],
+            "blocks_20y": at(20)["blocks"], "passive_20y": at(20)["passive"],
+        })
+    done = [r for r in rows if r.get("freedom_month") is not None]
+    if done:
+        best = min(r["freedom_month"] for r in done)
+        for r in done:
+            r["fastest"] = r["freedom_month"] == best
+    return rows
 
 
 def defaults_from_book(state: dict | None = None) -> dict:

@@ -119,3 +119,69 @@ def test_compounding_speed_block_time_shrinks_and_snowball():
     # Nothing to compare against with no contributions; none without reinvesting.
     assert fc.forecast({"contribution_per_paycheck": 0, "start_blocks": 3}, BASE)["speed"]["snowball_month"] is None
     assert fc.forecast({"reinvest_pct": 0}, BASE)["speed"]["snowball_month"] is None
+
+
+def test_postcards_tell_the_story_in_order():
+    cards = fc.forecast({}, BASE)["postcards"]
+    keys = [c["key"] for c in cards]
+    assert keys[0] == "next_block" and cards[0]["month"] == 11
+    assert {"half_nut", "snowball", "freedom", "blocks_10", "double_freedom"} <= set(keys)
+    assert [c["month"] for c in cards] == sorted(c["month"] for c in cards)
+    assert all(0 < c["month"] <= 360 for c in cards)
+    # Already past a milestone today -> no postcard for it.
+    started = fc.forecast({"start_blocks": 12}, BASE)["postcards"]
+    assert "blocks_10" not in {c["key"] for c in started}
+
+
+def test_needed_contribution_hits_the_goal_date():
+    need = fc.needed_contribution({}, BASE, 96)
+    assert need["reachable"] and need["per_paycheck"] == 1000.0      # base plan is free at month 96
+    faster = fc.needed_contribution({}, BASE, 60)
+    assert faster["per_paycheck"] > 1000
+    out = fc.forecast({"contribution_per_paycheck": faster["per_paycheck"]}, BASE)
+    assert out["milestones"]["freedom"]["with_reinvest"] <= 60
+    assert fc.needed_contribution({"start_blocks": 20}, BASE, 12)["per_paycheck"] == 0.0
+    assert fc.needed_contribution({"income_per_block": 0}, BASE, 120)["reachable"] is False
+    with pytest.raises(ValueError):
+        fc.needed_contribution({}, BASE, 0)
+
+
+def test_compare_plans_and_clean_plan():
+    rows = fc.compare([{"name": "Steady", "inputs": {}},
+                       {"name": "Push", "inputs": {"contribution_per_paycheck": 1500}},
+                       {"name": "Broken", "inputs": {"tax_rate_pct": 99}}], BASE)
+    by = {r["name"]: r for r in rows}
+    assert by["Push"]["fastest"] and not by["Steady"]["fastest"]
+    assert by["Push"]["freedom_month"] < by["Steady"]["freedom_month"]
+    assert "error" in by["Broken"]
+    assert fc.clean_plan({"name": " Push ", "inputs": {"contribution_per_paycheck": 1500, "evil": 1}}) == \
+        {"name": "Push", "inputs": {"contribution_per_paycheck": 1500}}
+    with pytest.raises(ValueError):
+        fc.clean_plan({"name": "  "})
+
+
+def test_plans_and_goal_api(tmp_path, monkeypatch):
+    import app as app_module
+    monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(config, "STATE_PATH", str(tmp_path / "state.json"))
+    monkeypatch.setattr(config, "_demo_mode", False)
+    monkeypatch.setattr(fc, "defaults_from_book", lambda state=None: dict(BASE))
+    c = app_module.app.test_client()
+    assert c.get("/api/index/forecast/plans").get_json()["plans"] == []
+    c.post("/api/index/forecast/plans", json={"name": "Steady", "inputs": {}})
+    r = c.post("/api/index/forecast/plans", json={"name": "Push", "inputs": {"contribution_per_paycheck": 1500}})
+    body = r.get_json()
+    assert [p["name"] for p in body["plans"]] == ["Steady", "Push"]
+    assert [x["name"] for x in body["compare"] if x.get("fastest")] == ["Push"]
+    # Same name replaces; delete removes; a nameless plan is refused.
+    c.post("/api/index/forecast/plans", json={"name": "Push", "inputs": {"contribution_per_paycheck": 2000}})
+    plans = c.get("/api/index/forecast/plans").get_json()["plans"]
+    assert len(plans) == 2 and plans[-1]["inputs"]["contribution_per_paycheck"] == 2000
+    assert c.post("/api/index/forecast/plans", json={"name": ""}).status_code == 400
+    assert [p["name"] for p in c.delete("/api/index/forecast/plans?name=Steady").get_json()["plans"]] == ["Push"]
+    # Plans are planning only: no execution was logged.
+    import logging_handler as log
+    assert log.load_state().get("executions", []) == []
+    g = c.post("/api/index/forecast/goal", json={"inputs": {}, "by_month": 96}).get_json()
+    assert g["per_paycheck"] == 1000.0
+    assert c.post("/api/index/forecast/goal", json={"by_month": 0}).status_code == 400

@@ -1,6 +1,7 @@
 import React from "react";
 import { api } from "../api.js";
 import { Loading, ErrorState, money, fmt } from "./ui.jsx";
+import { PlayFuture, Postcards, GoalPlanner, PlansPanel } from "./FutureExtras.jsx";
 
 // 🔮 Future — the "what if" forecast. Plays a plan forward month by month and
 // shows when the lines are crossed, with and without reinvesting the income, so
@@ -246,6 +247,7 @@ export default function ForecastScene() {
   const [busy, setBusy] = React.useState(false);
   const [v, setV] = React.useState(null);
   const [showTable, setShowTable] = React.useState(false);
+  const [playing, setPlaying] = React.useState(false);
 
   const run = React.useCallback(async (inputs) => {
     setBusy(true);
@@ -274,6 +276,16 @@ export default function ForecastScene() {
   if (err && !data) return <ErrorState error={err} onRetry={() => run(null)} />;
   const set = (k) => (e) => setV((x) => ({ ...x, [k]: e.target.value }));
   const go = () => run(v);
+  const loadPlan = (inputs) => {
+    const next = { ...v, income_per_block: "", ...inputs };
+    setV(next);
+    run(next);
+  };
+  const applyPerPaycheck = (amt) => {
+    const next = { ...v, contribution_per_paycheck: amt };
+    setV(next);
+    run(next);
+  };
   const d = data.defaults || {};
   const funds = Object.keys(d.funds || {});
   const ms = data.milestones || {};
@@ -341,6 +353,12 @@ export default function ForecastScene() {
         </div>
       </div>
 
+      <button type="button" onClick={() => setPlaying(true)}
+              className="w-full rounded-2xl bg-gradient-to-r from-fuchsia-600 via-violet-600 to-sky-600 py-3 text-lg font-black text-white shadow-xl">
+        ▶ Play my future
+      </button>
+      {playing && <PlayFuture data={data} onClose={() => setPlaying(false)} />}
+
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
         {[["half_nut", "🚩 Half-nut"], ["quit_safe", "🚩 Quit-safe"], ["freedom", "🏁 Freedom"]].map(([k, label]) => (
           ms[k] ? (
@@ -354,6 +372,8 @@ export default function ForecastScene() {
         ))}
       </div>
 
+      <Postcards cards={data.postcards} />
+
       <div className="rounded-2xl border border-white/10 bg-slate-900/70 p-3">
         <div className="mb-1 text-sm font-bold text-slate-200">Passive income per month</div>
         <Chart a={data.with_reinvest} b={data.without_reinvest} lines={lines} />
@@ -365,6 +385,9 @@ export default function ForecastScene() {
       </div>
 
       <SpeedPanel data={data} />
+      <GoalPlanner inputs={v} current={v?.contribution_per_paycheck} freedomMonth={ms.freedom?.with_reinvest}
+                   onUse={applyPerPaycheck} />
+      <PlansPanel inputs={v} onLoad={loadPlan} />
 
       <div className="rounded-2xl border border-white/10 bg-slate-900/70 p-3">
         <button type="button" onClick={() => setShowTable((s) => !s)} className="text-sm font-bold text-slate-200">

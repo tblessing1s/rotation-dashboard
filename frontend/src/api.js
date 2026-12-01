@@ -584,6 +584,13 @@ export const api = {
   indexGame: () => request("/api/index/game"),
   // The 'what if' forecast — an estimate, decides nothing.
   indexForecastDefaults: () => request("/api/index/forecast"),
+  indexForecastGoal: (inputs, byMonth) =>
+    request("/api/index/forecast/goal", { method: "POST", body: JSON.stringify({ inputs, by_month: byMonth }) }),
+  indexForecastPlans: () => request("/api/index/forecast/plans"),
+  saveForecastPlan: (name, inputs) =>
+    request("/api/index/forecast/plans", { method: "POST", body: JSON.stringify({ name, inputs }) }),
+  deleteForecastPlan: (name) =>
+    request(`/api/index/forecast/plans?name=${encodeURIComponent(name)}`, { method: "DELETE" }),
   indexForecast: (inputs) =>
     request("/api/index/forecast", { method: "POST", body: JSON.stringify({ inputs }) }),
   // Step 6 allocation settings (starter / core / scoring mode), per account.

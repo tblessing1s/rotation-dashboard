@@ -1721,3 +1721,14 @@ up the game: months to buy one more block at year 1/5/10/… (with the "× faste
 figure; flat when not reinvesting), the ❄️ snowball point (first month the
 reinvested after-tax income alone matches the average monthly contribution), and
 a stacked bar per year of what bought shares — paychecks vs the blocks' income.
+
+**Excitement + planning (2026-12-01).** Four additions to the 🔮 Future scene,
+all planning only (zero authority, nothing touches the book's executions):
+▶ *Play my future* (animated month-by-month run with the token racing Rat
+race → Freedom, postcards popping, confetti at freedom); 📬 *Postcards from
+future you* (`index_forecast.postcards` — next block, 10/25/50/100/250 blocks,
+half-nut, snowball, quit-safe, freedom, a-block-a-month, double freedom);
+🎯 *Pick your freedom date* (`needed_contribution` — bisection for the smallest
+per-paycheck amount that reaches freedom by that month; `/api/index/forecast/goal`);
+💾 *My plans* (up to 6 named what-if input sets in `state.metadata.forecast_plans`,
+compared side by side with 🏆 on the fastest; `/api/index/forecast/plans`).

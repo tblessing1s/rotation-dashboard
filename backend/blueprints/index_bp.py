@@ -120,3 +120,55 @@ def api_index_forecast():
         return _err(e, 400)
     except Exception as e:  # noqa: BLE001
         return _err(e)
+
+
+@index_bp.route("/api/index/forecast/goal", methods=["POST"])
+def api_index_forecast_goal():
+    """What per-paycheck amount reaches the goal by a date? {inputs, by_month, goal}."""
+    try:
+        import index_forecast
+        body = request.get_json(silent=True) or {}
+        defaults = index_forecast.defaults_from_book()
+        return jsonify(index_forecast.needed_contribution(
+            body.get("inputs") or {}, defaults, body.get("by_month") or 0, body.get("goal") or "freedom"))
+    except (ValueError, TypeError) as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+def _plans(state):
+    return list(((state.get("metadata") or {}).get("forecast_plans")) or [])
+
+
+@index_bp.route("/api/index/forecast/plans", methods=["GET", "POST", "DELETE"])
+def api_index_forecast_plans():
+    """Saved what-if plans (planning only) and their side-by-side comparison.
+    POST {name, inputs} saves (same name replaces); DELETE ?name= removes."""
+    try:
+        import index_forecast
+        if request.method == "POST":
+            plan = index_forecast.clean_plan(request.get_json(silent=True) or {})
+
+            def _save(state):
+                plans = [p for p in _plans(state) if p.get("name") != plan["name"]]
+                if len(plans) >= index_forecast.MAX_PLANS:
+                    raise ValueError(f"up to {index_forecast.MAX_PLANS} plans — delete one first")
+                plans.append(plan)
+                state.setdefault("metadata", {})["forecast_plans"] = plans
+            log.mutate_state(_save)
+        elif request.method == "DELETE":
+            name = request.args.get("name") or ""
+
+            def _drop(state):
+                state.setdefault("metadata", {})["forecast_plans"] = [
+                    p for p in _plans(state) if p.get("name") != name]
+            log.mutate_state(_drop)
+        plans = _plans(log.load_state())
+        defaults = index_forecast.defaults_from_book()
+        return jsonify({"plans": plans, "compare": index_forecast.compare(plans, defaults),
+                        "max": index_forecast.MAX_PLANS})
+    except ValueError as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
