@@ -3,6 +3,7 @@ import { api, getActiveAccount } from "../api.js";
 import { Card, Loading, ErrorState, useApi, money, fmt } from "./ui.jsx";
 import { PlayerCard, Quests, Badges, Celebration, useUnlocks, BoardPath, OptionField } from "./GameBits.jsx";
 import ForecastScene from "./ForecastScene.jsx";
+import SchwabSync from "./SchwabSync.jsx";
 
 // The Cashflow game (index accumulation, Step 7). Blocks are how you get out of
 // the Rat Race: this screen shows how far along you are, what each block pays,
@@ -427,6 +428,7 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate }) {
     bank: (
       <div className="space-y-3">
         <SceneTitle icon="🏦" title="The bank" sub="The real numbers behind the game." />
+        <SchwabSync onNavigate={leave(onNavigate)} />
         <Panel title="Freedom"><Gauge f={g.freedom} /></Panel>
         <div className="grid gap-3 lg:grid-cols-2">
           <Panel title="Financial statement"><Statement s={g.statement} /></Panel>

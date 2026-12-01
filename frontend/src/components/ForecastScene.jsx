@@ -258,7 +258,7 @@ export default function ForecastScene() {
       if (!inputs) {
         const d = out.defaults || {};
         setV({
-          fund: d.fund || "", start_blocks: d.start_blocks ?? 0, contribution_per_paycheck: d.contribution_per_paycheck ?? 0,
+          fund: d.fund || "", start_blocks: d.start_blocks ?? 0, start_cash: d.start_cash ?? 0, contribution_per_paycheck: d.contribution_per_paycheck ?? 0,
           bonuses_per_year: d.bonuses_per_year ?? 0, typical_bonus: d.typical_bonus ?? 0,
           reinvest_pct: 100, tax_rate_pct: d.tax_rate_pct ?? 25, price_growth_pct_yr: 0,
           income_per_block: "", months: 360,
@@ -309,6 +309,10 @@ export default function ForecastScene() {
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <Field label="Starting blocks" hint={`you have ${d.start_blocks ?? 0} now`}>
             <input className={box} inputMode="numeric" value={v?.start_blocks ?? ""} onChange={set("start_blocks")} />
+          </Field>
+          <Field label="Cash at Schwab ($)"
+                 hint={d.start_cash_source === "schwab" ? "live from Schwab" : d.start_cash_source ? "last known value" : "goes to work in month 1"}>
+            <input className={box} inputMode="decimal" value={v?.start_cash ?? ""} onChange={set("start_cash")} />
           </Field>
           <Field label="Per paycheck ($)" hint="paid the 15th & 30th">
             <input className={box} inputMode="decimal" value={v?.contribution_per_paycheck ?? ""} onChange={set("contribution_per_paycheck")} />

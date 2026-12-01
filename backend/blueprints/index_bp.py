@@ -122,6 +122,17 @@ def api_index_forecast():
         return _err(e)
 
 
+@index_bp.route("/api/index/sync")
+def api_index_sync():
+    """What the book knows vs what Schwab reports (cash, index-fund shares, trades
+    waiting to be adopted). Read-only — index_sync.py."""
+    try:
+        import index_sync
+        return jsonify(index_sync.status(log.load_state()))
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
 @index_bp.route("/api/index/forecast/goal", methods=["POST"])
 def api_index_forecast_goal():
     """What per-paycheck amount reaches the goal by a date? {inputs, by_month, goal}."""

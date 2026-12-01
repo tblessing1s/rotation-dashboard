@@ -584,6 +584,8 @@ export const api = {
   indexGame: () => request("/api/index/game"),
   // The 'what if' forecast — an estimate, decides nothing.
   indexForecastDefaults: () => request("/api/index/forecast"),
+  // The book vs Schwab (cash, index-fund shares, trades to adopt) — read-only.
+  indexSync: () => request("/api/index/sync"),
   indexForecastGoal: (inputs, byMonth) =>
     request("/api/index/forecast/goal", { method: "POST", body: JSON.stringify({ inputs, by_month: byMonth }) }),
   indexForecastPlans: () => request("/api/index/forecast/plans"),
