@@ -87,7 +87,8 @@ def simulate(p: dict, reinvest: bool = True) -> list[dict]:
     shares = p["start_blocks"] * LOT + p["start_partial_shares"]
     cash = p["start_cash"]
     reserve = 0.0
-    contributed = income_total = 0.0
+    contributed = income_total = reinvested_total = 0.0
+    reinvested_month = 0.0
     keep = (p["reinvest_pct"] / 100.0) if reinvest else 0.0
     after_tax = 1 - p["tax_rate_pct"] / 100.0
     bonus_months = _bonus_months(p["bonuses_per_year"])
@@ -99,7 +100,8 @@ def simulate(p: dict, reinvest: bool = True) -> list[dict]:
         return {"month": m, "blocks": blocks, "shares": int(shares),
                 "passive": round(blocks * LOT * price * yield_m, 2),
                 "block_cost": round(price * LOT, 2), "reserve": round(reserve, 2),
-                "contributed": round(contributed, 2), "income_received": round(income_total, 2)}
+                "contributed": round(contributed, 2), "income_received": round(income_total, 2),
+                "reinvested": round(reinvested_total, 2), "reinvested_month": round(reinvested_month, 2)}
 
     rows.append(snap(0))
     for m in range(1, p["months"] + 1):
@@ -108,7 +110,9 @@ def simulate(p: dict, reinvest: bool = True) -> list[dict]:
         income_total += income
         add = pay + (p["typical_bonus"] if (m % 12 or 12) in bonus_months else 0.0)
         contributed += add
-        cash += add + income * after_tax * keep
+        reinvested_month = income * after_tax * keep
+        reinvested_total += reinvested_month
+        cash += add + reinvested_month
         # Reserve first: top up to its target before any shares are bought.
         target = p["reserve_target_pct"] / 100.0 * blocks * LOT * price
         top = min(cash, max(0.0, target - reserve))
@@ -146,10 +150,57 @@ def forecast(raw: dict, defaults: dict) -> dict:
               "blocks_no_reinvest": b[r["month"]]["blocks"], "passive_no_reinvest": b[r["month"]]["passive"],
               "contributed": r["contributed"], "income_received": r["income_received"]}
              for r in a if r["month"] % 12 == 0]
+    speed = compounding_speed(p, a, b)
+    for y in years:
+        y.update(speed["by_year"].get(y["year"], {}))
     return {"authority": "none", "estimate": True, "inputs": p,
             "with_reinvest": a, "without_reinvest": b, "milestones": ms, "years": years,
+            "speed": {k: v for k, v in speed.items() if k != "by_year"},
             "note": ("A projection at today's conservative income per block — not a promise. Markets, "
                      "premiums and dividends will vary.")}
+
+
+def _months_per_block(shares_bought: float) -> float | None:
+    """How long one 100-share block took to buy that year, in months."""
+    return round(12 * LOT / shares_bought, 1) if shares_bought > 0 else None
+
+
+def compounding_speed(p: dict, a: list[dict], b: list[dict]) -> dict:
+    """How compounding speeds the game up, year by year.
+
+    * money_in: what bought shares that year — your paychecks/bonuses vs the
+      blocks' own (after-tax) income;
+    * months_per_block: how long one block took to buy that year (actual shares
+      bought, so the reserve top-up is already counted), with and without
+      reinvesting — the reinvesting one shrinks, the other stays flat;
+    * snowball: the first month the blocks' reinvested income alone is at least
+      your average monthly contribution — from there the blocks buy more of
+      themselves than your paychecks do.
+    """
+    by_year = {}
+    for y in range(1, p["months"] // 12 + 1):
+        e, s = a[y * 12], a[(y - 1) * 12]
+        eb, sb = b[y * 12], b[(y - 1) * 12]
+        by_year[y] = {
+            "from_paychecks": round(e["contributed"] - s["contributed"], 2),
+            "from_income": round(e["reinvested"] - s["reinvested"], 2),
+            "months_per_block": _months_per_block(e["shares"] - s["shares"]),
+            "months_per_block_no_reinvest": _months_per_block(eb["shares"] - sb["shares"]),
+        }
+    avg_in = (p["contribution_per_paycheck"] * p["paychecks_per_month"]
+              + p["typical_bonus"] * p["bonuses_per_year"] / 12)
+    snow = (next((r["month"] for r in a[1:] if r["reinvested_month"] >= avg_in), None)
+            if avg_in > 0 else None)
+    first = by_year.get(1, {}).get("months_per_block")
+    marks = []
+    for y in (1, 5, 10, 15, 20, 25, 30, 40, 50):
+        row = by_year.get(y)
+        if row and row["months_per_block"]:
+            marks.append({"year": y, "months_per_block": row["months_per_block"],
+                          "months_per_block_no_reinvest": row["months_per_block_no_reinvest"],
+                          "times_faster": round(first / row["months_per_block"], 1) if first else None})
+    return {"by_year": by_year, "snowball_month": snow,
+            "avg_monthly_contribution": round(avg_in, 2), "marks": marks}
 
 
 def defaults_from_book(state: dict | None = None) -> dict:

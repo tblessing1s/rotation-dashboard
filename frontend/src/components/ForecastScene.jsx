@@ -61,7 +61,7 @@ function Chart({ a, b, lines }) {
   const hv = hover != null ? { m: hover, a: a[hover], b: b[hover] } : null;
   return (
     <div>
-      <div className="mb-2 flex flex-wrap gap-4 text-xs text-slate-300">
+      <div className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-300">
         <span className="flex items-center gap-1.5"><span className="inline-block h-0.5 w-5" style={{ background: C_REINVEST }} />Reinvesting income</span>
         <span className="flex items-center gap-1.5"><span className="inline-block w-5 border-t-2 border-dashed" style={{ borderColor: C_NO_REINVEST }} />Not reinvesting</span>
       </div>
@@ -114,6 +114,127 @@ function Chart({ a, b, lines }) {
             <div>Not reinvesting: {money(hv.b.passive)}/mo · {hv.b.blocks} blocks</div>
           </div>
         )}
+      </div>
+    </div>
+  );
+}
+
+// What bought shares each year — validated pair (dark, surface #0f172a): all checks pass.
+const C_PAY = "#00a888";
+const C_INCOME = C_REINVEST;
+
+function every(m) {
+  if (m == null) return "—";
+  if (m >= 1) return `${m} mo`;
+  const d = Math.max(1, Math.round(m * 30.4));
+  return `${d} day${d === 1 ? "" : "s"}`;
+}
+
+function MoneyBars({ years, snowYear }) {
+  const rows = years.filter((r) => r.year > 0);
+  const W = 640, H = 220, L = 52, R = 8, T = 16, B = 26;
+  const [hover, setHover] = React.useState(null);
+  const peak = Math.max(...rows.map((r) => (r.from_paychecks || 0) + (r.from_income || 0)), 1);
+  const slot = (W - L - R) / rows.length;
+  const bw = Math.max(3, Math.min(28, slot - 2));
+  const y = (v) => T + (1 - v / peak) * (H - T - B);
+  const ticks = [0, 0.5, 1].map((f) => peak * f);
+  const k = (v) => (v >= 1e6 ? `$${(v / 1e6).toFixed(1)}M` : v >= 1000 ? `$${Math.round(v / 1000)}k` : `$${Math.round(v)}`);
+  const step = rows.length > 20 ? 5 : rows.length > 10 ? 2 : 1;
+  const h = hover != null ? rows[hover] : null;
+  return (
+    <div>
+      <div className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-300">
+        <span className="flex items-center gap-1.5"><span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: C_PAY }} />Your paychecks & bonuses</span>
+        <span className="flex items-center gap-1.5"><span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: C_INCOME }} />Your blocks' income (reinvested)</span>
+      </div>
+      <div className="relative mx-auto max-w-3xl">
+        <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img"
+             aria-label="Money that bought shares each year: paychecks versus reinvested income"
+             onMouseLeave={() => setHover(null)}>
+          {ticks.map((v) => (
+            <g key={v}>
+              <line x1={L} x2={W - R} y1={y(v)} y2={y(v)} stroke="#1e293b" />
+              <text x={L - 6} y={y(v) + 4} textAnchor="end" fontSize="10" fill="#64748b">{k(v)}</text>
+            </g>
+          ))}
+          {rows.map((r, i) => {
+            const cx = L + slot * i + slot / 2;
+            const pay = r.from_paychecks || 0, inc = r.from_income || 0;
+            const yPay = y(pay), yTop = y(pay + inc);
+            const gap = inc > 0 && pay > 0 ? 2 : 0;
+            const dim = h && h !== r ? 0.55 : 1;
+            return (
+              <g key={r.year} onMouseEnter={() => setHover(i)} onTouchStart={() => setHover(i)}>
+                <rect x={L + slot * i} y={T} width={slot} height={H - T - B} fill="transparent" />
+                {pay > 0 && <rect x={cx - bw / 2} y={yPay} width={bw} height={Math.max(0, y(0) - yPay)} fill={C_PAY} rx="1.5" opacity={dim} />}
+                {inc > 0 && <rect x={cx - bw / 2} y={yTop} width={bw} height={Math.max(0, yPay - yTop - gap)} fill={C_INCOME} rx="1.5" opacity={dim} />}
+                {(r.year === 1 || r.year % step === 0) && (
+                  <text x={cx} y={H - 8} textAnchor="middle" fontSize="10" fill="#64748b">{r.year === 1 ? "yr 1" : r.year}</text>
+                )}
+                {snowYear === r.year && <text x={cx} y={yTop - 4} textAnchor="middle" fontSize="12">❄️</text>}
+              </g>
+            );
+          })}
+        </svg>
+        {h && (
+          <div className="pointer-events-none absolute top-1 rounded-lg border border-white/10 bg-slate-900/95 px-2 py-1.5 text-[11px] text-slate-200 shadow-xl"
+               style={{ left: `${Math.min(55, Math.max(0, ((L + slot * hover) / W) * 100 - 15))}%` }}>
+            <div className="font-semibold text-slate-100">Year {h.year}</div>
+            <div>Paychecks & bonuses: {money(h.from_paychecks)}</div>
+            <div>Blocks' income: {money(h.from_income)}</div>
+            <div>A block every {every(h.months_per_block)} (vs {every(h.months_per_block_no_reinvest)} not reinvesting)</div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function SpeedPanel({ data }) {
+  const sp = data.speed || {};
+  const marks = sp.marks || [];
+  const snow = sp.snowball_month;
+  const flat = marks[0]?.months_per_block_no_reinvest;
+  if (!marks.length) return null;
+  return (
+    <div className="space-y-3 rounded-2xl border border-white/10 bg-slate-900/70 p-3">
+      <div>
+        <div className="text-sm font-bold text-slate-200">🚀 How compounding speeds it up</div>
+        <div className="text-[11px] text-slate-400">How long it takes to buy one more 100-share block, reinvesting the income.</div>
+      </div>
+      <div className="flex gap-2 overflow-x-auto pb-1">
+        {marks.map((m, i) => (
+          <div key={m.year} className="flex shrink-0 items-center gap-2">
+            {i > 0 && <span className="text-slate-600">→</span>}
+            <div className={`shrink-0 rounded-xl border px-3 py-2 text-center ${i === 0 ? "border-white/10 bg-slate-950" : "border-sky-500/40 bg-sky-900/20"}`}>
+              <div className="text-[10px] uppercase tracking-wide text-slate-400">Year {m.year}</div>
+              <div className="text-base font-black text-slate-100">{every(m.months_per_block)}</div>
+              <div className="text-[10px] text-emerald-300">{i === 0 ? "per block" : `${m.times_faster}× faster`}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="text-[11px] text-slate-400">
+        Without reinvesting it stays about <b className="text-slate-200">{every(flat)}</b> per block, every year.
+      </div>
+      {snow != null ? (
+        <div className="rounded-xl border border-sky-500/40 bg-sky-900/20 p-3">
+          <div className="text-xs text-slate-300">❄️ Snowball point</div>
+          <div className="text-lg font-black text-slate-100">
+            {when(snow)} <span className="text-xs font-normal text-slate-400">{snow ? dateIn(snow) : ""}</span>
+          </div>
+          <div className="text-[11px] text-slate-300">
+            From here your blocks' income buys more shares each month than your paychecks do
+            ({money(sp.avg_monthly_contribution)}/mo).
+          </div>
+        </div>
+      ) : (
+        <div className="text-[11px] text-slate-500">❄️ The snowball point (income out-buying your paychecks) isn't reached in this plan.</div>
+      )}
+      <div>
+        <div className="mb-1 text-xs font-semibold text-slate-300">What bought your shares each year</div>
+        <MoneyBars years={data.years} snowYear={snow != null ? Math.max(1, Math.ceil(snow / 12)) : null} />
       </div>
     </div>
   );
@@ -243,6 +364,8 @@ export default function ForecastScene() {
         </div>
       </div>
 
+      <SpeedPanel data={data} />
+
       <div className="rounded-2xl border border-white/10 bg-slate-900/70 p-3">
         <button type="button" onClick={() => setShowTable((s) => !s)} className="text-sm font-bold text-slate-200">
           {showTable ? "▾" : "▸"} Year by year
@@ -256,6 +379,7 @@ export default function ForecastScene() {
                   <th className="py-1 pr-3 text-right">Blocks</th>
                   <th className="py-1 pr-3 text-right">Passive/mo</th>
                   <th className="py-1 pr-3 text-right">No reinvest</th>
+                  <th className="py-1 pr-3 text-right">A block every</th>
                   <th className="py-1 text-right">Contributed</th>
                 </tr>
               </thead>
@@ -266,6 +390,7 @@ export default function ForecastScene() {
                     <td className="py-1 pr-3 text-right">{r.blocks}</td>
                     <td className="py-1 pr-3 text-right">{money(r.passive)}</td>
                     <td className="py-1 pr-3 text-right text-slate-500">{r.blocks_no_reinvest} · {money(r.passive_no_reinvest)}</td>
+                    <td className="py-1 pr-3 text-right">{r.year ? every(r.months_per_block) : "—"}</td>
                     <td className="py-1 text-right text-slate-500">{money(r.contributed)}</td>
                   </tr>
                 ))}

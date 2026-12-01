@@ -97,3 +97,25 @@ def test_forecast_api(tmp_path, monkeypatch):
     r = c.post("/api/index/forecast", json={"inputs": {"start_blocks": 5}})
     assert r.status_code == 200 and r.get_json()["with_reinvest"][0]["blocks"] == 5
     assert c.post("/api/index/forecast", json={"inputs": {"reinvest_pct": 500}}).status_code == 400
+
+
+def test_compounding_speed_block_time_shrinks_and_snowball():
+    out = fc.forecast({}, BASE)
+    sp = out["speed"]
+    by = {y["year"]: y for y in out["years"]}
+    # Without reinvesting a block takes the same ~11 months every year.
+    assert by[1]["months_per_block_no_reinvest"] == pytest.approx(by[20]["months_per_block_no_reinvest"], abs=0.5)
+    # Reinvesting, each block comes faster and faster.
+    mpb = [by[y]["months_per_block"] for y in (1, 5, 10, 20)]
+    assert mpb == sorted(mpb, reverse=True) and mpb[0] > 4 * mpb[2]
+    assert sp["marks"][0]["year"] == 1 and sp["marks"][0]["times_faster"] == 1.0
+    assert sp["marks"][-1]["times_faster"] > 10
+    # The money that bought shares: paychecks stay flat, income grows past them.
+    assert by[1]["from_paychecks"] == by[10]["from_paychecks"] == 24000.0
+    assert by[10]["from_income"] > by[10]["from_paychecks"] > by[1]["from_income"]
+    # Snowball: the first month the reinvested income alone matches a month of pay.
+    m = sp["snowball_month"]
+    assert out["with_reinvest"][m]["reinvested_month"] >= 2000 > out["with_reinvest"][m - 1]["reinvested_month"]
+    # Nothing to compare against with no contributions; none without reinvesting.
+    assert fc.forecast({"contribution_per_paycheck": 0, "start_blocks": 3}, BASE)["speed"]["snowball_month"] is None
+    assert fc.forecast({"reinvest_pct": 0}, BASE)["speed"]["snowball_month"] is None

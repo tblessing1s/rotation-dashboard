@@ -1715,3 +1715,9 @@ runs the same plan without reinvesting so the gap is what compounding adds.
 `/api/index/forecast` (GET = the book's numbers, POST `{inputs}` = what-if).
 UI: the 🔮 Future scene in the game shell (inputs, milestone dates, passive-
 income chart with/without reinvesting, year-by-year table). Labelled an estimate.
+
+**Compounding speed (2026-12-01).** The forecast now shows how compounding speeds
+up the game: months to buy one more block at year 1/5/10/… (with the "× faster"
+figure; flat when not reinvesting), the ❄️ snowball point (first month the
+reinvested after-tax income alone matches the average monthly contribution), and
+a stacked bar per year of what bought shares — paychecks vs the blocks' income.
