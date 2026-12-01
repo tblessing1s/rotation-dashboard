@@ -129,7 +129,10 @@ Match the surrounding style; don't introduce a linter unless asked.
   Positions, Settings) switches to the Dashboard. Index tabs come first, and in index mode the
   single-stock tabs (Recommendations, Scan, Day Trade, Calibration) are hidden
   (`SINGLE_STOCK_TABS` in `App.jsx`; display only — the mode is the operator's
-  Settings switch). The Fund Deck (`fund_deck.py`,
+  Settings switch). Schwab cash deposits on the transactions feed
+  (`transaction_ingest.DEPOSIT_TYPES`) are only ever OFFERED as contributions in
+  the Freedom inbox (`index_deposits.py`) — booked on the operator's tap, never
+  automatically. The Fund Deck (`fund_deck.py`,
   `swap_opportunities.py`) is read-only with zero authority, like the shadow
   metrics. Plan + decisions: `docs/audit/index-accumulation-phase0.md`.
 - **Optional deps:** `pywebpush` (web-push) and `boto3` (S3 backup) are lazily

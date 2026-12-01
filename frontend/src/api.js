@@ -586,6 +586,12 @@ export const api = {
   indexForecastDefaults: () => request("/api/index/forecast"),
   // The book vs Schwab (cash, index-fund shares, trades to adopt) — read-only.
   indexSync: () => request("/api/index/sync"),
+  // Schwab deposits -> one-tap contributions (paycheck / bonus / not one).
+  indexDeposits: () => request("/api/index/deposits"),
+  logDeposit: (transactionId, kind) =>
+    request("/api/index/deposits/log", { method: "POST", body: JSON.stringify({ transaction_id: transactionId, kind }) }),
+  dismissDeposit: (transactionId) =>
+    request("/api/index/deposits/dismiss", { method: "POST", body: JSON.stringify({ transaction_id: transactionId }) }),
   indexForecastGoal: (inputs, byMonth) =>
     request("/api/index/forecast/goal", { method: "POST", body: JSON.stringify({ inputs, by_month: byMonth }) }),
   indexForecastPlans: () => request("/api/index/forecast/plans"),

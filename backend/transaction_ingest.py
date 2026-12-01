@@ -409,6 +409,45 @@ def dividend_proposals(feed: list, already: set) -> list[dict]:
     return out
 
 
+# ---------------------------------------------------------------------------
+# Cash deposits (paychecks / bonuses landing at Schwab) — index mode, 2026-12-01
+#
+# LIVE_VERIFY — like DIVIDEND_TYPES, these are the Trader API's documented cash-
+# movement types, not yet confirmed against this account's live feed. A deposit
+# is only ever PROPOSED as a contribution (index_deposits.py); the operator logs
+# it with one tap or dismisses it. JOURNAL (internal transfers) is deliberately
+# excluded so moving money between the operator's own accounts never proposes.
+# ---------------------------------------------------------------------------
+DEPOSIT_TYPES = {"ACH_RECEIPT", "CASH_RECEIPT", "WIRE_IN", "ELECTRONIC_FUND"}
+
+
+def parse_deposit(txn: dict) -> dict | None:
+    """Recognize an incoming cash deposit: {transaction_id, amount, time, type,
+    description}. Money leaving the account (negative) is never a deposit."""
+    if not isinstance(txn, dict):
+        return None
+    kind = (txn.get("type") or "").upper()
+    if kind not in DEPOSIT_TYPES:
+        return None
+    txn_id = txn.get("activityId") or txn.get("transactionId") or txn.get("id")
+    amount = _num(txn.get("netAmount"))
+    if txn_id is None or not amount or amount <= 0:
+        return None
+    return {"transaction_id": str(txn_id), "amount": round(float(amount), 2),
+            "time": txn.get("time") or txn.get("tradeDate") or txn.get("settlementDate"),
+            "type": kind, "description": str(txn.get("description") or "")[:120]}
+
+
+def deposit_proposals(feed: list, already: set) -> list[dict]:
+    """Not-yet-handled deposits from a feed (never auto-booked)."""
+    out = []
+    for txn in feed or []:
+        d = parse_deposit(txn)
+        if d and d["transaction_id"] not in already:
+            out.append(dict(d, proposal_id=f"dep_{d['transaction_id']}"))
+    return out
+
+
 def parse_feed(feed: list) -> tuple[list[dict], list[str]]:
     """Parse a whole transactions feed. Returns ``(records, errors)``."""
     records: list[dict] = []
@@ -754,6 +793,9 @@ def build_report(feed: list, state: dict, as_of: str | None = None) -> dict:
         # Cash dividends on held shares (schema v20) — previously DROPPED. Surfaced
         # as one-click dividend_income proposals; never auto-booked (NO_AUTO_REMEDIATION).
         "dividend_proposals": dividend_proposals(feed, already),
+        # Cash deposits — offered to the index ledger as contributions (paycheck
+        # or bonus) with one tap; never auto-booked.
+        "deposit_proposals": deposit_proposals(feed, already),
         # Option assignment/exercise on a symbol holding an open put (schema v22).
         # Surfaced as one-click put_assigned proposals; never auto-booked.
         "assignment_proposals": assignment_proposals(feed, already, _open_puts),
@@ -834,6 +876,13 @@ def _persist_report(state: dict, report: dict) -> None:
     open_props = [p for p in report["proposals"]
                   if not all(t in already for t in p["transaction_ids"])]
     ing["proposals"] = open_props
+
+    # Deposits: keep every still-open one (the feed only looks back a few days,
+    # so a deposit must survive until the operator logs or dismisses it).
+    deps = {d["transaction_id"]: d for d in ing.get("deposit_proposals") or []}
+    for d in report.get("deposit_proposals") or []:
+        deps[d["transaction_id"]] = d
+    ing["deposit_proposals"] = [d for t, d in deps.items() if t not in already]
 
 
 # ---------------------------------------------------------------------------

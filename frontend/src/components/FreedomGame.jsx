@@ -4,6 +4,7 @@ import { Card, Loading, ErrorState, useApi, money, fmt } from "./ui.jsx";
 import { PlayerCard, Quests, Badges, Celebration, useUnlocks, BoardPath, OptionField } from "./GameBits.jsx";
 import ForecastScene from "./ForecastScene.jsx";
 import SchwabSync from "./SchwabSync.jsx";
+import DepositCards from "./DepositCards.jsx";
 
 // The Cashflow game (index accumulation, Step 7). Blocks are how you get out of
 // the Rat Race: this screen shows how far along you are, what each block pays,
@@ -280,6 +281,7 @@ function readScene() {
 function Hud({ g, onInbox, onOpenDashboard }) {
   const p = g.progression || {};
   const flame = g.achievements?.streaks?.credit_roll_weeks || 0;
+  const todo = g.cards.length + (g.deposits?.length || 0);
   return (
     <div className="px-3 pb-1.5 pt-[max(0.5rem,env(safe-area-inset-top))]">
       <div className="flex items-center gap-2">
@@ -296,12 +298,12 @@ function Hud({ g, onInbox, onOpenDashboard }) {
                  style={{ width: `${p.progress_pct ?? 0}%`, transition: "width 900ms ease-out" }} />
           </div>
         </div>
-        <button type="button" onClick={onInbox} aria-label={`Your turn: ${g.cards.length} decisions`}
-                className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-xl ${g.cards.length ? "bg-emerald-500/20" : "bg-slate-800"}`}>
+        <button type="button" onClick={onInbox} aria-label={`Your turn: ${todo} decisions`}
+                className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-xl ${todo ? "bg-emerald-500/20" : "bg-slate-800"}`}>
           📬
-          {g.cards.length > 0 && (
+          {todo > 0 && (
             <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-500 px-1 text-[11px] font-black text-white motion-safe:animate-pulse">
-              {g.cards.length}
+              {todo}
             </span>
           )}
         </button>
@@ -502,9 +504,12 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate, onOpen
     <>
       <Celebration news={news} onClose={clearNews} />
       {shell}
-      <TurnSheet open={inbox} onClose={() => setInbox(false)} count={g.cards.length}>
-        <DecisionCards cards={g.cards} onOpenTicket={leave(onOpenTicket)} onRoll={leave(onAction)}
-                       onNavigate={leave(onNavigate)} />
+      <TurnSheet open={inbox} onClose={() => setInbox(false)} count={g.cards.length + (g.deposits?.length || 0)}>
+        <DepositCards deposits={g.deposits} onChanged={reload} />
+        {(g.cards.length > 0 || !g.deposits?.length) && (
+          <DecisionCards cards={g.cards} onOpenTicket={leave(onOpenTicket)} onRoll={leave(onAction)}
+                         onNavigate={leave(onNavigate)} />
+        )}
       </TurnSheet>
     </>
   );
