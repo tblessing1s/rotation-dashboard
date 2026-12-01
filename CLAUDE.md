@@ -122,8 +122,11 @@ Match the surrounding style; don't introduce a linter unless asked.
   (every legacy path byte-identical; chosen per book in Settings). In index mode the
   single-stock exit rules (kill switch, breakers + auto-exit, whipsaw, etc.), the
   Level 5 limits and single-stock ENTERs are never evaluated and nothing sells on
-  its own. Gate any new exit/limit rule on it. The UI is centered on it: every book lands on
-  the Freedom (game) tab, index tabs come first, and in index mode the
+  its own. Gate any new exit/limit rule on it. The UI is centered on it: the app has two views over
+  the same data (`view` in `App.jsx`, remembered per device) — **Freedom**, the
+  game as its own screen with its scene bar at the top and no dashboard nav
+  (the default), and the **Dashboard** tabs; anything Freedom opens (a ticket,
+  Positions, Settings) switches to the Dashboard. Index tabs come first, and in index mode the
   single-stock tabs (Recommendations, Scan, Day Trade, Calibration) are hidden
   (`SINGLE_STOCK_TABS` in `App.jsx`; display only — the mode is the operator's
   Settings switch). The Fund Deck (`fund_deck.py`,

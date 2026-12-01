@@ -41,9 +41,21 @@ import FreedomGame from "./components/FreedomGame.jsx";
 // the book's mode is still the operator's switch.
 const TABS = ["Freedom", "Fund Deck", "Positions", "History", "Payouts", "P/L", "Overview", "Recommendations", "Scan", "Day Trade", "Calibration", "Settings"];
 const SINGLE_STOCK_TABS = new Set(["Recommendations", "Scan", "Day Trade", "Calibration"]);
+// Two app views over the same data: "freedom" (the game, its own screen with no
+// dashboard navigation) and "dashboard" (the tabs). Which one is open is a
+// per-device convenience; Freedom is the default.
+const VIEW_KEY = "cfm-view";
+function readView() {
+  try { return localStorage.getItem(VIEW_KEY) === "dashboard" ? "dashboard" : "freedom"; } catch { return "freedom"; }
+}
 
 export default function App() {
-  const [tab, setTab] = React.useState("Freedom");
+  const [tab, setTab] = React.useState("Positions");
+  const [view, setViewState] = React.useState(readView);
+  const setView = React.useCallback((v) => {
+    setViewState(v);
+    try { localStorage.setItem(VIEW_KEY, v); } catch { /* ignore */ }
+  }, []);
   const [indexMode, setIndexMode] = React.useState(false);
   const visibleTabs = React.useMemo(
     () => (indexMode ? TABS.filter((t) => !SINGLE_STOCK_TABS.has(t)) : TABS), [indexMode]);
@@ -125,8 +137,8 @@ export default function App() {
 
   // A hidden single-stock tab (e.g. an old ?tab=Scan push link) lands on Freedom.
   React.useEffect(() => {
-    if (indexMode && SINGLE_STOCK_TABS.has(tab)) setTab("Freedom");
-  }, [indexMode, tab]);
+    if (indexMode && SINGLE_STOCK_TABS.has(tab)) { setTab("Positions"); setView("freedom"); }
+  }, [indexMode, tab, setView]);
 
   React.useEffect(() => {
     api.authStatus()
@@ -139,8 +151,10 @@ export default function App() {
 
   const goToTab = React.useCallback((t) => {
     setExecute(null); // leaving the order flow — a tab tap always lands on the tab
+    if (t === "Freedom") { setView("freedom"); return; }
+    setView("dashboard");
     setTab(t);
-  }, []);
+  }, [setView]);
 
   // Route an alert action (from a tapped push or an in-app "Act" click) to the
   // Positions tab with a prefilled intent. Each call gets a fresh id so the same
@@ -151,6 +165,7 @@ export default function App() {
     if (!action || !ticker) return;
     // "enter" is the one action with no position to land on — it opens the
     // entry-gate + order-ticket flow directly, carrying the rec id with it.
+    setView("dashboard");
     if (action === "enter") {
       setExecute({ ticker, recId, id: Date.now() });
       return;
@@ -158,7 +173,7 @@ export default function App() {
     setPositionIntent({ action, ticker, reason, recId, id: Date.now() });
     setExecute(null);
     setTab("Positions");
-  }, []);
+  }, [setView]);
 
   // On load: a ?action=…&ticker=… deep link (the push's target URL). Consume it
   // and strip the query so a refresh doesn't replay the action.
@@ -177,8 +192,7 @@ export default function App() {
     // land on that tab, then strip the query so a refresh doesn't re-force it.
     const target = params.get("tab");
     if (target && TABS.includes(target)) {
-      setTab(target);
-      setExecute(null);
+      goToTab(target);
       // A scan-transition push targets /?tab=Scan — the Scan tab itself, since
       // the per-name universe row it used to open no longer exists in the UI.
       // Any stray ticker on such a link is dropped rather than left in the URL.
@@ -297,6 +311,7 @@ export default function App() {
   // recId (optional) is the recommendation that staged the entry — it rides into
   // the order payload as source_rec_id, the same way a roll's does.
   function openTicket(ticker = "", recId = undefined) {
+    setView("dashboard");
     setExecute({ ticker, recId, id: Date.now() });
   }
 
@@ -308,6 +323,26 @@ export default function App() {
     );
   }
   if (!authed) return <Login onSuccess={() => setAuthed(true)} />;
+
+  // The Freedom app view: the game is the whole screen, reading the same data
+  // the dashboard uses. Anything that needs a dashboard screen (an order ticket,
+  // Positions, Settings) switches views.
+  if (view === "freedom" && !execute) {
+    return (
+      <div className="min-h-full bg-slate-950 text-slate-100">
+        <ErrorBoundary key={`freedom:${accountNonce}`} label="Freedom">
+          <FreedomGame
+            key={`freedom:${accountNonce}:${execNonce}`}
+            banner={<SchwabStatus demo={demo} />}
+            onOpenTicket={openTicket}
+            onAction={goToAction}
+            onNavigate={goToTab}
+            onOpenDashboard={() => goToTab(tab)}
+          />
+        </ErrorBoundary>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-full bg-slate-950 text-slate-100">
@@ -348,14 +383,6 @@ export default function App() {
           />
         ) : (
           <>
-            {tab === "Freedom" && (
-              <FreedomGame
-                key={`freedom:${accountNonce}:${execNonce}`}
-                onOpenTicket={openTicket}
-                onAction={goToAction}
-                onNavigate={goToTab}
-              />
-            )}
             {tab === "Overview" && (
               <Overview
                 key={`overview:${accountNonce}`}
