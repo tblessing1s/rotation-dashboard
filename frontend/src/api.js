@@ -585,8 +585,9 @@ export const api = {
   // Step 6 allocation settings (starter / core / scoring mode), per account.
   saveAllocationSettings: (values) =>
     request("/api/index/allocation/settings", { method: "POST", body: JSON.stringify({ values }) }),
-  logContribution: (amount, date, note) =>
-    request("/api/index/contribution", { method: "POST", body: JSON.stringify({ amount, date, note }) }),
+  // kind: "paycheck" (default) or "bonus" (kept out of the regular pace).
+  logContribution: (amount, date, note, kind = "paycheck") =>
+    request("/api/index/contribution", { method: "POST", body: JSON.stringify({ amount, date, note, kind }) }),
   logDoodad: (amount, note, date) =>
     request("/api/index/doodad", { method: "POST", body: JSON.stringify({ amount, note, date }) }),
   reverseIndexEntry: (id, reason) =>

@@ -70,6 +70,15 @@ SETTINGS = {
         "Used to gross the after-tax target up to the pre-tax income the blocks must "
         "pay. 0 for a Roth IRA.",
         lambda: float(config.FUND_DECK_DEFAULT_TAX_RATE_PCT)),
+    "bonuses_per_year": (
+        "Work bonuses per year", "int", 0, 12,
+        "Lump-sum bonuses you expect each year. They never count in the regular pace; "
+        "with a typical amount below, a separate 'with bonuses' estimate is shown.",
+        lambda: 2),
+    "typical_bonus": (
+        "Typical bonus (after tax, optional)", "money", 0.0, 10_000_000.0,
+        "Roughly what one bonus adds. Leave blank to keep every estimate paycheck-only.",
+        lambda: None),
     "lt_tax_rate_pct": (
         "Long-term capital-gains rate (estimate)", "pct", 0.0, 40.0,
         "Tax on gains from shares held more than a year — used to price a swap.",
@@ -91,7 +100,7 @@ def defaults() -> dict:
 def _coerce(key: str, value):
     label, kind, lo, hi, _help, _d = SETTINGS[key]
     if value is None or (isinstance(value, str) and not value.strip()):
-        if key == "contribution_per_paycheck":
+        if key in ("contribution_per_paycheck", "typical_bonus"):
             return None                      # "not set" is a real, distinct state
         raise ValueError(f"{label} is required")
     if isinstance(value, bool):

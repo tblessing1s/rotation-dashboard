@@ -33,7 +33,8 @@ def api_index_ledger():
 
 @index_bp.route("/api/index/contribution", methods=["POST"])
 def api_index_contribution():
-    return _write(lambda p: index_ledger.log_contribution(p.get("amount"), p.get("date"), p.get("note", "")))
+    return _write(lambda p: index_ledger.log_contribution(p.get("amount"), p.get("date"), p.get("note", ""),
+                                                          p.get("kind", "paycheck")))
 
 
 @index_bp.route("/api/index/doodad", methods=["POST"])

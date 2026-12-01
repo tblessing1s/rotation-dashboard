@@ -219,3 +219,28 @@ def test_non_deck_holdings_are_listed_not_counted(isolated_state):
     out = _compute(st, {"IWM": _deed("IWM", 220.0, 100.0, 22.0)})
     assert set(out["funds"]) == {"IWM"} and out["blocks_owned_total"] == 1
     assert out["other_holdings"] == [{"ticker": "AAPL", "shares": 300}]
+
+
+def test_bonuses_stay_out_of_the_regular_pace_and_feed_a_planned_eta(isolated_state):
+    wk0 = TODAY - timedelta(days=TODAY.weekday())
+    st = _state([_buy("IWM", 50, TODAY - timedelta(days=30), 220)])
+    for i in range(4):
+        st["executions"].append({"action": "contribution", "ticker": "", "amount": 1000.0, "id": f"p{i}",
+                                 "kind": "paycheck",
+                                 "date": f"{(wk0 - timedelta(weeks=2 * i)).isoformat()}T12:00:00Z"})
+    st["executions"].append({"action": "contribution", "ticker": "", "amount": 8000.0, "id": "b1",
+                             "kind": "bonus", "date": f"{wk0.isoformat()}T12:00:00Z"})
+    deeds = {"IWM": _deed("IWM", 220.0, 100.0, 22.0)}
+    settings = {**SETTINGS, "bonuses_per_year": 2, "typical_bonus": 8000.0}
+    out = _compute(st, deeds, {"IWM": (220.0, "quote")}, settings=settings)
+    w = out["weekly_inflow"]
+    assert w["average"] == 500.0                    # 4 paychecks / 8 weeks; the bonus isn't averaged in
+    assert w["bonuses"] == 8000.0 and w["bonuses_left_for_shares"] == 8000.0
+    nb = out["next_block"]
+    assert nb["eta_weeks"] == round(50 * 220 / 500, 1)
+    planned = 500 + 2 * 8000 / (365 / 7)
+    assert w["planned_with_bonuses"] == round(planned, 2)
+    assert nb["eta_weeks_with_bonuses"] == round(50 * 220 / planned, 1)
+    # No typical bonus entered -> no planned line at all.
+    out2 = _compute(st, deeds, {"IWM": (220.0, "quote")})
+    assert out2["next_block"]["eta_weeks_with_bonuses"] is None

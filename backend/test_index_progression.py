@@ -141,3 +141,31 @@ def test_only_index_fund_income_earns_xp():
     mine = base + [{"action": "close_short", "ticker": "IWM", "contracts": 1, "net_juice_total": 90.0,
                     "date": f"{d.isoformat()}T16:00:00Z"}]
     assert _prog(_st(mine))["xp"] >= a + 90
+
+
+# --- paydays (15th + 30th) and work bonuses ----------------------------------------------
+def test_payday_dates_15th_and_30th_shifted_off_weekends():
+    assert ip.payday_dates(2026, 12) == [date(2026, 12, 15), date(2026, 12, 30)]
+    assert ip.payday_dates(2027, 2) == [date(2027, 2, 15), date(2027, 2, 26)]      # Feb 28 is a Sunday
+    assert ip.payday_dates(2026, 8) == [date(2026, 8, 14), date(2026, 8, 28)]      # 15th Sat, 30th Sun
+    assert ip.payday_dates(2026, 3)[1] == date(2026, 3, 30)                        # the 30th, not the 31st
+
+
+def test_bonus_put_to_work_earns_xp_and_a_badge():
+    d = TODAY - timedelta(days=60)
+    bonus = {"action": "contribution", "ticker": "", "amount": 5000.0, "id": "b1", "kind": "bonus",
+             "date": f"{d.isoformat()}T12:00:00Z"}
+    idle = _prog(_st([bonus]))
+    worked = _prog(_st([bonus, _buy("IWM", 20, d + timedelta(days=5), 220)]))
+    late = _prog(_st([bonus, _buy("IWM", 20, d + timedelta(days=30), 220)]))
+    assert worked["bonuses_put_to_work"] == 1 and idle["bonuses_put_to_work"] == 0
+    assert late["bonuses_put_to_work"] == 0                                         # outside 2 weeks
+    assert {l["source"] for l in worked["xp_lines"]} >= {"bonus_to_work"}
+    assert next(b for b in worked["badges"] if b["id"] == "bonus_1")["unlocked"]
+
+
+def test_recent_bonus_is_reported():
+    d = TODAY - timedelta(days=3)
+    p = _prog(_st([{"action": "contribution", "ticker": "", "amount": 4000.0, "id": "b1", "kind": "bonus",
+                    "date": f"{d.isoformat()}T12:00:00Z"}]))
+    assert p["recent_bonus"] == d.isoformat()

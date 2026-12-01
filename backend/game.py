@@ -62,8 +62,28 @@ def block_cards(state: dict, funds: dict[str, dict], legs_by_ticker: dict[str, l
 
 
 def decision_cards(*, metrics: dict, advice: dict, swaps: dict, achievements: dict,
-                   spendable: float | None, light_change: dict | None, today: date) -> list[dict]:
+                   spendable: float | None, light_change: dict | None, today: date,
+                   bonus: dict | None = None) -> list[dict]:
     cards = []
+    nb0 = metrics.get("next_block")
+    f0 = (metrics.get("funds") or {}).get(nb0["target"]) if nb0 else None
+    if bonus and nb0 and f0 and f0.get("price"):
+        topup = float(bonus.get("reserve_topup") or 0.0)
+        usable = max(0.0, bonus["amount"] - topup)
+        shares = int(usable // f0["price"])
+        to_go = int(nb0.get("shares_to_go") or 0)
+        finishes = shares >= to_go > 0
+        extra = shares - to_go if finishes else 0
+        cards.append({
+            "id": f"bonus-{bonus['date']}", "kind": "bonus", "urgent": False,
+            "title": f"Bonus round: ${bonus['amount']:,.0f} arrived",
+            "body": ((f"${topup:,.0f} of it topped up the call reserve first, leaving ${usable:,.0f}: "
+                      if topup > 0 else "")
+                     + f"about {shares} {nb0['target']} shares — "
+                     + (f"enough to finish the block ({to_go} to go) with {extra} toward the next."
+                        if finishes else f"{to_go - shares} short of finishing the block.")
+                     + " Put it to work within 2 weeks for +200 XP."),
+            "cta": {"type": "ticket", "ticker": nb0["target"], "label": "Open ticket"}})
     nb = metrics.get("next_block")
     f = (metrics.get("funds") or {}).get(nb["target"]) if nb else None
     if nb and f and f.get("price") and spendable and spendable >= f["price"]:
@@ -113,7 +133,7 @@ def decision_cards(*, metrics: dict, advice: dict, swaps: dict, achievements: di
         if d and (today - d).days <= CELEBRATE_DAYS:
             cards.append({"id": f"ach-{a['id']}", "kind": "celebrate", "title": a["title"],
                           "body": a["detail"], "cta": None})
-    order = {"roll": 0, "accumulate": 1, "swap": 2, "deal": 3, "light": 4, "celebrate": 5}
+    order = {"roll": 0, "bonus": 1, "accumulate": 1, "swap": 2, "deal": 3, "light": 4, "celebrate": 5}
     cards.sort(key=lambda c: (not c.get("urgent"), order.get(c["kind"], 9)))
     return cards
 
@@ -194,6 +214,21 @@ def board(state: dict, *, funds: dict[str, dict], next_block: dict | None, block
                               "dividend_window_days": index_progression.DIVIDEND_WINDOW_DAYS,
                               "payday_xp": index_progression.XP["payday_space"],
                               "dividend_xp": index_progression.XP["dividend_space"]}}
+
+
+def _recent_bonus(state: dict, today: date) -> dict | None:
+    """The latest bonus contribution in the last 2 weeks, if any."""
+    import index_ledger
+    import index_progression
+    import rollup_reserve
+    recs = [r for r in index_ledger.ledger(state)["contributions"]["records"] if r.get("kind") == "bonus"]
+    for r in reversed(recs):
+        d = _day(r.get("date"))
+        if d and 0 <= (today - d).days <= index_progression.BONUS_TO_WORK_DAYS:
+            topup = sum(m["amount"] for m in rollup_reserve.replay(state)["moves"]
+                        if m["kind"] == "contribution_topup" and m.get("id") == r["id"])
+            return {"date": r["date"], "amount": float(r["amount"]), "reserve_topup": round(topup, 2)}
+    return None
 
 
 def recent_light_change(today: date) -> dict | None:
@@ -296,7 +331,8 @@ def view(state: dict | None = None, today: date | None = None) -> dict:
         "deals": (metrics.get("allocation") or {}).get("deals", []),
         "cards": decision_cards(metrics=metrics, advice=advice, swaps=deck.get("swaps") or {},
                                 achievements=ach, spendable=spendable,
-                                light_change=recent_light_change(today), today=today),
+                                light_change=recent_light_change(today), today=today,
+                                bonus=_recent_bonus(state, today)),
         "achievements": ach,
         "progression": prog,
         "doodads": doodads,

@@ -273,20 +273,30 @@ def compute(state: dict, *, deeds: dict[str, dict], prices: dict[str, tuple[floa
             continue
         for wk, v in per_t.items():
             ext_by_week[wk] = ext_by_week.get(wk, 0.0) + v
-    contrib_by_week = index_ledger.ledger(state)["contributions"]["by_week"]
+    led = index_ledger.ledger(state)["contributions"]
+    pay_by_week = led["by_week_kind"]["paycheck"]
+    bonus_by_week = led["by_week_kind"]["bonus"]
+    kind_of = {e.get("id"): index_ledger.contribution_kind(e) for e in state.get("executions", [])
+               if e.get("action") == "contribution"}
     import rollup_reserve
     reserve = rollup_reserve.summary(state, today)
     # Reserve-first: the part of each contribution that topped the reserve up
     # can't build blocks, so the inflow counts only what was left over.
-    topup_by_week: dict[str, float] = {}
+    # Each top-up is charged to the contribution that paid it (paycheck or bonus).
+    topup_by_week: dict[str, dict[str, float]] = {"paycheck": {}, "bonus": {}}
     for m in rollup_reserve.replay(state)["moves"]:
         if m["kind"] == "contribution_topup" and _day(m["date"]):
             wk = _week_key(_day(m["date"]))
-            topup_by_week[wk] = topup_by_week.get(wk, 0.0) + m["amount"]
+            book = topup_by_week[kind_of.get(m.get("id"), "paycheck")]
+            book[wk] = book.get(wk, 0.0) + m["amount"]
     ext_win = sum(ext_by_week.get(w, 0.0) for w in window)
     div_win = sum(div_by_week.get(w, 0.0) for w in window)
-    con_win = sum(contrib_by_week.get(w, 0.0) for w in window)
-    top_win = sum(topup_by_week.get(w, 0.0) for w in window)
+    con_win = sum(pay_by_week.get(w, 0.0) for w in window)
+    top_win = sum(topup_by_week["paycheck"].get(w, 0.0) for w in window)
+    bonus_win = sum(bonus_by_week.get(w, 0.0) for w in window)
+    bonus_top_win = sum(topup_by_week["bonus"].get(w, 0.0) for w in window)
+    # The REGULAR run-rate: call income + dividends + paychecks (after their
+    # reserve top-ups). Bonuses are lumps — shown beside it, never averaged in.
     inflow = (ext_win + div_win + con_win - top_win) / INFLOW_WEEKS
     total_blocks = sum(f["blocks_owned"] for f in funds.values())
 
@@ -300,6 +310,15 @@ def compute(state: dict, *, deeds: dict[str, dict], prices: dict[str, tuple[floa
     target = funds.get(nb["target"]) if nb else None
     eta = (round(target["dollars_to_next_block"] / inflow, 1)
            if target and target["dollars_to_next_block"] and inflow > 0 else None)
+    # Planned (labelled, optional): the same pace plus the typical yearly bonuses
+    # spread over the year — only when Travis has entered a typical bonus.
+    typical_bonus = settings.get("typical_bonus")
+    per_year = int(settings.get("bonuses_per_year") or 0)
+    bonus_weekly = (float(typical_bonus) * per_year / (365 / 7)) if typical_bonus and per_year else 0.0
+    planned_inflow = inflow + bonus_weekly
+    eta_planned = (round(target["dollars_to_next_block"] / planned_inflow, 1)
+                   if bonus_weekly and target and target["dollars_to_next_block"] and planned_inflow > 0
+                   else None)
 
     gross = fund_deck.gross_monthly_target(settings)
     gap = max(0.0, (gross or 0.0) - passive) if gross else None
@@ -325,6 +344,11 @@ def compute(state: dict, *, deeds: dict[str, dict], prices: dict[str, tuple[floa
             "extrinsic": round(ext_win, 2), "dividends": round(div_win, 2),
             "contributions": round(con_win, 2),
             "reserve_topups": round(top_win, 2),
+            "bonuses": round(bonus_win, 2),
+            "bonus_reserve_topups": round(bonus_top_win, 2),
+            "bonuses_left_for_shares": round(max(0.0, bonus_win - bonus_top_win), 2),
+            "planned_with_bonuses": round(planned_inflow, 2) if bonus_weekly else None,
+            "note": "Paychecks, call income and dividends only — bonuses are extra, never averaged in.",
         },
         "reserve": {k: reserve[k] for k in ("balance", "target", "target_pct", "shortfall",
                                             "exposure", "exposure_by_ticker", "coverage_pct",
@@ -333,7 +357,8 @@ def compute(state: dict, *, deeds: dict[str, dict], prices: dict[str, tuple[floa
         "next_block": ({**nb,
                         "runner_up": (nb["runner_up"] or {}).get("ticker"),
                         "runner_up_score": (nb["runner_up"] or {}).get("score"),
-                        "eta_weeks": eta} if nb else None),
+                        "eta_weeks": eta,
+                        "eta_weeks_with_bonuses": eta_planned} if nb else None),
         "allocation": {k: alloc[k] for k in ("ranking", "deals", "settings", "modes",
                                              "deal_threshold_pct")},
         "freedom": {

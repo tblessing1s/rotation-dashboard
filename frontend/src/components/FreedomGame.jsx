@@ -11,6 +11,7 @@ import { PlayerCard, Quests, Badges, Celebration, useUnlocks, BoardPath } from "
 const KIND = {
   roll: { icon: "↻", tone: "border-sky-700/70" },
   accumulate: { icon: "+", tone: "border-emerald-700/70" },
+  bonus: { icon: "🎁", tone: "border-amber-400/80" },
   deal: { icon: "%", tone: "border-emerald-700/70" },
   swap: { icon: "⇄", tone: "border-violet-700/70" },
   light: { icon: "●", tone: "border-amber-700/70" },
@@ -121,8 +122,11 @@ function NextBlock({ nb }) {
       </div>
       <div className="mt-1 text-sm text-slate-300">
         {have}/100 shares · {money(nb.dollars_to_go)} to go
-        {nb.eta_weeks != null ? ` · ~${fmt(nb.eta_weeks, 1)} weeks` : ""}
+        {nb.eta_weeks != null ? ` · ~${fmt(nb.eta_weeks, 1)} weeks at your paycheck pace` : ""}
       </div>
+      {nb.eta_weeks_with_bonuses != null && (
+        <div className="text-xs text-amber-300">🎁 ~{fmt(nb.eta_weeks_with_bonuses, 1)} weeks counting your yearly bonuses (planned)</div>
+      )}
       <div className="mt-1 text-xs text-slate-500">{nb.reason}{nb.runner_up ? ` Runner-up: ${nb.runner_up}.` : ""}</div>
     </div>
   );

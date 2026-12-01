@@ -175,3 +175,13 @@ def test_index_ledger_api(isolated_state):
     assert c.post("/api/index/doodad", json={"amount": 50, "note": "x"}).status_code == 200
     r = c.post("/api/index/reverse", json={"id": eid, "reason": "test"})
     assert r.status_code == 200 and r.get_json()["ledger"]["contributions"]["total"] == 0.0
+
+
+def test_contribution_kinds(isolated_state):
+    il.log_contribution(1000, "2026-11-13")
+    il.log_contribution(6000, "2026-11-20", "year-end bonus", kind="bonus")
+    with pytest.raises(ValueError):
+        il.log_contribution(10, kind="lottery")
+    c = il.ledger(log.load_state())["contributions"]
+    assert c["by_kind"] == {"paycheck": 1000.0, "bonus": 6000.0} and c["total"] == 7000.0
+    assert [r["kind"] for r in c["records"]] == ["paycheck", "bonus"]

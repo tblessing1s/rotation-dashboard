@@ -96,10 +96,26 @@ def validate_funding_source(source, *, cost: float | None, state: dict) -> str:
 # ---------------------------------------------------------------------------
 # Writes (each one appended event; the log is never edited)
 # ---------------------------------------------------------------------------
-def log_contribution(amount, date=None, note: str = "") -> dict:
+# What kind of contribution: a regular PAYCHECK (around the 15th and the 30th) or
+# a work BONUS (Travis: two a year). Bonuses are real money for blocks but are kept
+# OUT of the regular inflow run-rate, so one lump can't make the next-block ETA
+# look faster than the steady pace (the conservative reading).
+CONTRIBUTION_KINDS = ("paycheck", "bonus")
+
+
+def log_contribution(amount, date=None, note: str = "", kind: str = "paycheck") -> dict:
+    kind = str(kind or "paycheck").strip().lower()
+    if kind not in CONTRIBUTION_KINDS:
+        raise ValueError(f"contribution kind must be one of {', '.join(CONTRIBUTION_KINDS)}")
     return log.append_execution({
         "action": CONTRIBUTION, "ticker": "", "amount": _amount(amount, "Contribution"),
-        "date": _when(date), "note": str(note or "").strip()[:200]})
+        "date": _when(date), "note": str(note or "").strip()[:200], "kind": kind})
+
+
+def contribution_kind(e: dict) -> str:
+    """A contribution's kind; entries logged before kinds existed are paychecks."""
+    k = str(e.get("kind") or "paycheck").lower()
+    return k if k in CONTRIBUTION_KINDS else "paycheck"
 
 
 def log_doodad(amount, note: str = "", date=None) -> dict:
@@ -165,7 +181,9 @@ def ledger(state: dict) -> dict:
     execs = [e for e in state.get("executions", [])
              if not e.get("excluded") and not e.get("reversed_by")]
     gone = _reversed_ids(execs)
-    out = {"contributions": {"records": [], "total": 0.0, "by_week": {}, "by_month": {}},
+    out = {"contributions": {"records": [], "total": 0.0, "by_week": {}, "by_month": {},
+                             "by_kind": {k: 0.0 for k in CONTRIBUTION_KINDS},
+                             "by_week_kind": {k: {} for k in CONTRIBUTION_KINDS}},
            "doodads": {"records": [], "total": 0.0},
            "share_buys": {"by_funding_source": {}, "unattributed": 0.0}}
     for e in execs:
@@ -177,12 +195,17 @@ def ledger(state: dict) -> dict:
                "note": e.get("note") or ""}
         if a == CONTRIBUTION:
             c = out["contributions"]
+            kind = contribution_kind(e)
+            rec["kind"] = kind
             c["records"].append(rec)
             c["total"] += amt
+            c["by_kind"][kind] = round(c["by_kind"][kind] + amt, 2)
             wk, mo = _bucket_keys(e)
             if wk:
                 c["by_week"][wk] = round(c["by_week"].get(wk, 0.0) + amt, 2)
                 c["by_month"][mo] = round(c["by_month"].get(mo, 0.0) + amt, 2)
+                bk = c["by_week_kind"][kind]
+                bk[wk] = round(bk.get(wk, 0.0) + amt, 2)
         else:
             out["doodads"]["records"].append(rec)
             out["doodads"]["total"] += amt

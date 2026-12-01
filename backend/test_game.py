@@ -290,3 +290,23 @@ def test_collected_specials_add_xp_and_missed_ones_dont():
                                                               today=TODAY)["xp_lines"]}
     assert xp_lines(with_pay).get("payday_space") == 150
     assert "payday_space" not in xp_lines(no_pay)
+
+
+def test_bonus_round_card():
+    m = _metrics(price=75.0, shares_to_go=60)
+    cards = game.decision_cards(metrics=m, advice={"legs": []}, swaps={}, achievements={"achievements": []},
+                                spendable=None, light_change=None, today=TODAY,
+                                bonus={"date": "2026-11-28", "amount": 6000.0})
+    b = next(c for c in cards if c["kind"] == "bonus")
+    assert "80 SPYM shares" in b["body"] and "finish the block (60 to go) with 20 toward the next" in b["body"]
+    assert b["cta"]["type"] == "ticket"
+
+
+def test_bonus_round_card_counts_only_what_is_left_after_the_reserve():
+    m = _metrics(price=75.0, shares_to_go=60)
+    cards = game.decision_cards(metrics=m, advice={"legs": []}, swaps={}, achievements={"achievements": []},
+                                spendable=None, light_change=None, today=TODAY,
+                                bonus={"date": "2026-11-28", "amount": 6000.0, "reserve_topup": 3750.0})
+    b = next(c for c in cards if c["kind"] == "bonus")
+    assert "$3,750 of it topped up the call reserve first, leaving $2,250" in b["body"]
+    assert "about 30 SPYM shares" in b["body"] and "30 short of finishing" in b["body"]

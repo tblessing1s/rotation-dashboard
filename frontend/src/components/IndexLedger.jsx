@@ -23,7 +23,7 @@ function Entries({ title, rows, onUndo, busy }) {
         {rows.slice().reverse().slice(0, 8).map((r) => (
           <div key={r.id} className="flex items-center justify-between gap-2 py-1">
             <span className="text-slate-300">
-              {r.date} · <span className="text-slate-100">{money(r.amount)}</span>
+              {r.kind === "bonus" ? "🎁 " : ""}{r.date} · <span className="text-slate-100">{money(r.amount)}</span>
               {r.note ? <span className="text-slate-500"> · {r.note}</span> : null}
             </span>
             <button type="button" disabled={busy} onClick={() => onUndo(r)}
@@ -58,11 +58,14 @@ export default function IndexLedger() {
     }
   };
   const save = () => run(async () => {
-    if (kind === "contribution") await api.logContribution(amount, date, note);
+    if (kind === "contribution") await api.logContribution(amount, date, note, "paycheck");
+    else if (kind === "bonus") await api.logContribution(amount, date, note, "bonus");
     else await api.logDoodad(amount, note, date);
     setAmount("");
     setNote("");
-  }, kind === "contribution" ? "Contribution logged." : "Doodad logged (display only).");
+  }, kind === "contribution" ? "Contribution logged."
+    : kind === "bonus" ? "Bonus logged 🎁 — put it to work within 2 weeks for +200 XP."
+      : "Doodad logged (display only).");
   const undo = (r) => {
     const reason = window.prompt(`Undo the ${money(r.amount)} entry from ${r.date}? Why?`);
     if (!reason || !reason.trim()) return;
@@ -78,11 +81,13 @@ export default function IndexLedger() {
     <Card title="Contributions" right={
       <span className="text-xs text-slate-400">
         {money(thisMonth)} this month · {money(c.total)} total
+        {c.by_kind?.bonus ? ` (🎁 ${money(c.by_kind.bonus)} in bonuses)` : ""}
       </span>
     }>
       <div className="flex flex-wrap items-end gap-2">
         <select className={box} value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Entry type">
-          <option value="contribution">Contribution (payday)</option>
+          <option value="contribution">Contribution (payday · 15th / 30th)</option>
+          <option value="bonus">🎁 Work bonus</option>
           <option value="doodad">Doodad (big expense)</option>
         </select>
         <input className={`${box} w-28`} inputMode="decimal" placeholder="$ amount" aria-label="Amount"

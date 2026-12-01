@@ -39,7 +39,10 @@ LOT = config.SHARES_PER_LOT
 XP = {"block": 500, "first_fund_block": 250, "per_10_contributed": 1, "per_call_dollar": 1,
       "per_dividend_dollar": 2, "credit_roll": 25, "steady_week": 10,
       "half_nut": 2000, "quit_safe": 5000, "rat_race": 10000,
-      "payday_space": 150, "dividend_space": 250}
+      "payday_space": 150, "dividend_space": 250, "bonus_to_work": 200}
+# A work bonus is "put to work" when index shares are bought within this many days
+# after it arrives (Travis gets two a year) — the reward is for investing it.
+BONUS_TO_WORK_DAYS = 14
 QUESTS = (
     {"id": "payday", "title": "Payday", "goal": "Log this payday's contribution", "xp": 50},
     {"id": "builder", "title": "Builder", "goal": "Add shares toward your next block", "xp": 75},
@@ -117,13 +120,23 @@ def level_for(xp: int) -> dict:
             "progress_pct": round((xp - floor) / (nxt - floor) * 100, 1)}
 
 
+def payday_dates(year: int, month: int) -> list[date]:
+    """Travis is paid around the 15th and the 30th (the last day in February). A
+    payday on a weekend lands the Friday before."""
+    last = (date(year, month, 28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+    out = []
+    for day in (15, min(30, last.day)):
+        d = date(year, month, day)
+        while d.weekday() >= 5:
+            d -= timedelta(days=1)
+        out.append(d)
+    return out
+
+
 def _has_payday(week_start: date) -> bool:
-    for i in range(7):
-        d = week_start + timedelta(days=i)
-        last = (d.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
-        if d.day == 15 or d == last:
-            return True
-    return False
+    week = {week_start + timedelta(days=i) for i in range(7)}
+    months = {(d.year, d.month) for d in week}
+    return any(p in week for y, m in months for p in payday_dates(y, m))
 
 
 def weekly_facts(state: dict, tickers=None) -> dict[tuple, dict]:
@@ -242,6 +255,22 @@ def progression(state: dict, *, achievements: dict, tickers, groups: list[dict] 
             wk += timedelta(weeks=1)
     lines.append(("quests", quest_xp, None))
 
+    # Bonuses put to work: index shares bought within BONUS_TO_WORK_DAYS of a bonus.
+    import index_ledger
+    gone = {e.get("reverses_id") for e in state.get("executions", [])
+            if e.get("action") == "index_entry_reversal"}
+    bonus_days = sorted(_day(e.get("date")) for e in state.get("executions", [])
+                        if e.get("action") == "contribution" and e.get("id") not in gone
+                        and not e.get("excluded") and index_ledger.contribution_kind(e) == "bonus"
+                        and _day(e.get("date")))
+    buy_days = [_day(e.get("date")) for e in log.derived_executions(state)
+                if e.get("action") == "buy_shares" and str(e.get("ticker") or "").upper() in want]
+    bonuses_worked = 0
+    for bd in bonus_days:
+        if any(d and bd <= d <= bd + timedelta(days=BONUS_TO_WORK_DAYS) for d in buy_days):
+            bonuses_worked += 1
+            lines.append(("bonus_to_work", XP["bonus_to_work"], bd.isoformat()))
+
     # Board bonuses: special spaces collected by the blocks actually built.
     dates = money_dates(state, want)
     for b in blocks:
@@ -286,10 +315,16 @@ def progression(state: dict, *, achievements: dict, tickers, groups: list[dict] 
     for n in (4, 12, 26):
         badge(f"credit_{n}", f"{n}-week credit-roll streak", "🔥",
               int(streak.get("credit_roll_weeks") or 0), n, "Streaks")
+    badge("bonus_1", "Bonus put to work", "🎁", bonuses_worked, 1, "Income")
+    badge("bonus_4", "4 bonuses put to work", "🎁", bonuses_worked, 4, "Income")
     badge("rat_race", "Out of the Rat Race", "★", int(rr.get("run") or 0), int(rr.get("needed") or 3),
           "Freedom")
 
+    recent_bonus = next((bd for bd in reversed(bonus_days)
+                         if (today - bd).days <= BONUS_TO_WORK_DAYS), None)
     return {"authority": "none", **level_for(xp),
+            "bonuses_put_to_work": bonuses_worked,
+            "recent_bonus": recent_bonus.isoformat() if recent_bonus else None,
             "xp_lines": [{"source": s, "xp": v, "date": d} for s, v, d in lines if v],
             "quests": quests, "quests_done": sum(q["done"] for q in quests),
             "badges": badges, "badges_unlocked": sum(b["unlocked"] for b in badges),

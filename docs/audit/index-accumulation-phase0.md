@@ -1650,3 +1650,20 @@ authority) plus `GameBits.jsx` on the Freedom tab.
     worth.
   - The rules live in `index_progression` (one source for the board and the XP);
     the bonuses are derived from the log like everything else.
+
+## Paydays and bonuses (Travis, 2026-12-01)
+
+- **Paydays are around the 15th and the 30th** (the last day in February); a payday
+  on a weekend lands the Friday before (`index_progression.payday_dates`). The
+  Payday quest uses those exact dates.
+- **Two work bonuses a year:** contributions now have a `kind` — `paycheck`
+  (default; older entries read as paychecks) or `bonus`.
+  - Bonuses are kept **out of the regular inflow run-rate**, so the conservative
+    next-block ETA is paycheck-pace only. They're shown separately, net of any
+    reserve top-up they paid.
+  - An optional, labelled **"with bonuses" ETA** appears when a typical bonus is
+    entered (Fund Deck settings: bonuses per year = 2, typical bonus = blank).
+  - **Game:** a "Bonus round" card (what's left after the reserve top-up, in
+    shares of the next-block fund, and whether it finishes the block); +200 XP for
+    putting a bonus to work (index shares bought within 14 days); "Bonus put to
+    work" badges (1 and 4).
