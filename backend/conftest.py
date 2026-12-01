@@ -122,6 +122,16 @@ def _pytest_fixtures():
             config.LEGACY_LEAP_READONLY = prev
 
     @pytest.fixture(autouse=True)
+    def _single_stock_default_in_tests(monkeypatch):
+        """The app ships with INDEX_ACCUMULATION as the default for a book that
+        has never chosen (config.DEFAULT_STRATEGY_MODE). The bulk of the suite
+        exercises the single-stock machinery on fresh books, so here a fresh book
+        defaults to SINGLE_STOCK_LEGACY; index-mode tests set the mode explicitly,
+        and test_strategy_mode pins the shipped default."""
+        import config
+        monkeypatch.setattr(config, "DEFAULT_STRATEGY_MODE", "SINGLE_STOCK_LEGACY")
+
+    @pytest.fixture(autouse=True)
     def _isolated_account_registry(tmp_path_factory, monkeypatch):
         """Every test runs against its own EMPTY account registry.
 
@@ -154,9 +164,9 @@ def _pytest_fixtures():
             _sa.reset_rate_limiter()
             _dh.clear_quote_cache()
 
-    return (mock_schwab, _legacy_leap_open_in_tests, _isolated_account_registry,
-            _unpaced_schwab_and_fresh_quotes)
+    return (mock_schwab, _legacy_leap_open_in_tests, _single_stock_default_in_tests,
+            _isolated_account_registry, _unpaced_schwab_and_fresh_quotes)
 
 
-(mock_schwab, _legacy_leap_open_in_tests, _isolated_account_registry,
- _unpaced_schwab_and_fresh_quotes) = _pytest_fixtures()
+(mock_schwab, _legacy_leap_open_in_tests, _single_stock_default_in_tests,
+ _isolated_account_registry, _unpaced_schwab_and_fresh_quotes) = _pytest_fixtures()

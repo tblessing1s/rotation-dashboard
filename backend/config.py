@@ -2013,8 +2013,11 @@ GRAD_MAX_OVERRIDE_RATE = 0.10      # PROPOSED_DEFAULT — plus zero unresolved D
 # Which rulebook a book runs — strategy_mode.py. SINGLE_STOCK_LEGACY keeps every
 # existing code path byte-identical; INDEX_ACCUMULATION never evaluates the
 # single-stock exit machinery or the Level 5 limits. Per book (state.metadata);
-# this is only the default for a book that has never chosen.
-DEFAULT_STRATEGY_MODE = "SINGLE_STOCK_LEGACY"
+# this is only the default for a book that has never chosen. The app is centered
+# on index accumulation (Travis, 2026-12-01), so a book that never chose runs
+# INDEX_ACCUMULATION; Settings → Strategy switches a book back to single-stock
+# (stored explicitly, so it sticks).
+DEFAULT_STRATEGY_MODE = "INDEX_ACCUMULATION"
 
 
 # ---- Fund deck (index-accumulation Step 0.5, READ-ONLY) --------------------
