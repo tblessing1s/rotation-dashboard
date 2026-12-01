@@ -34,12 +34,19 @@ import FreedomGame from "./components/FreedomGame.jsx";
 // unlike that shadow sleeve, the day-trade engine takes real (paper) trades and
 // has its own daily rhythm (screener, signal feed, trade log) worth a dedicated
 // monitoring surface, not a diagnostic one.
-// "Freedom" is the index-accumulation game screen; an account in index mode opens
-// on it (see the strategy-mode effect below), a single-stock account on Overview.
-const TABS = ["Freedom", "Overview", "Fund Deck", "Recommendations", "Scan", "Positions", "History", "P/L", "Payouts", "Day Trade", "Calibration", "Settings"];
+// The app is centered on index accumulation: "Freedom" (the Cashflow game) is the
+// landing screen for every book, and the index tabs come first. The single-stock
+// tools are hidden while the book is in INDEX_ACCUMULATION mode (they come back
+// when the book is switched to single-stock in Settings). Hiding is display only;
+// the book's mode is still the operator's switch.
+const TABS = ["Freedom", "Fund Deck", "Positions", "History", "Payouts", "P/L", "Overview", "Recommendations", "Scan", "Day Trade", "Calibration", "Settings"];
+const SINGLE_STOCK_TABS = new Set(["Recommendations", "Scan", "Day Trade", "Calibration"]);
 
 export default function App() {
-  const [tab, setTab] = React.useState("Overview");
+  const [tab, setTab] = React.useState("Freedom");
+  const [indexMode, setIndexMode] = React.useState(false);
+  const visibleTabs = React.useMemo(
+    () => (indexMode ? TABS.filter((t) => !SINGLE_STOCK_TABS.has(t)) : TABS), [indexMode]);
   const [regimeStatus, setRegimeStatus] = React.useState("unknown");
   // The order flow: a non-null value renders the entry-gate + ticket view over
   // the current tab (ticker may be "" for a blank gate). Cleared on tab change.
@@ -103,19 +110,23 @@ export default function App() {
     api.version().then(setVersion).catch(() => {});
   }, []);
 
-  // An account in index-accumulation mode opens on the Freedom (game) screen —
-  // but only from the default landing tab, never pulling the operator off a tab
-  // they chose or a deep link they followed.
+  // The book's strategy mode decides which tabs show (fetched per account, and
+  // updated live when Settings flips it).
   React.useEffect(() => {
     if (!authed) return;
     let live = true;
     api.strategyMode()
-      .then((m) => {
-        if (live && m.mode === "INDEX_ACCUMULATION") setTab((t) => (t === "Overview" ? "Freedom" : t));
-      })
+      .then((m) => { if (live) setIndexMode(m.mode === "INDEX_ACCUMULATION"); })
       .catch(() => {});
-    return () => { live = false; };
+    const onMode = (e) => setIndexMode(e.detail?.mode === "INDEX_ACCUMULATION");
+    window.addEventListener("cfm-strategy-mode", onMode);
+    return () => { live = false; window.removeEventListener("cfm-strategy-mode", onMode); };
   }, [authed, accountNonce]);
+
+  // A hidden single-stock tab (e.g. an old ?tab=Scan push link) lands on Freedom.
+  React.useEffect(() => {
+    if (indexMode && SINGLE_STOCK_TABS.has(tab)) setTab("Freedom");
+  }, [indexMode, tab]);
 
   React.useEffect(() => {
     api.authStatus()
@@ -300,7 +311,7 @@ export default function App() {
 
   return (
     <div className="min-h-full bg-slate-950 text-slate-100">
-      <Navbar tabs={TABS} active={tab} onChange={goToTab} regimeStatus={regimeStatus}
+      <Navbar tabs={visibleTabs} active={tab} onChange={goToTab} regimeStatus={regimeStatus}
               onLogout={logout} alertCount={alertCount}
               onAlertsClick={() => setAlertsOpen(true)}
               accounts={accountRegistry?.accounts}
@@ -388,7 +399,17 @@ export default function App() {
             {tab === "P/L" && <PnLTab key={`${accountNonce}:${execNonce}`} />}
             {tab === "Payouts" && <PayoutsTab key={`${accountNonce}:${execNonce}`} />}
             {tab === "Day Trade" && <DayTradePanel key={accountNonce} />}
-            {tab === "Fund Deck" && <FundDeck key={accountNonce} />}
+            {tab === "Fund Deck" && (
+              <div className="space-y-4">
+                <FundDeck key={accountNonce} />
+                {indexMode && (
+                  <>
+                    <IndexRollAdvice key={`roll-${accountNonce}`} />
+                    <IndexShadow key={accountNonce} />
+                  </>
+                )}
+              </div>
+            )}
             {tab === "Calibration" && (
               <div className="space-y-4">
                 <IndexShadow key={accountNonce} />
