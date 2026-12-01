@@ -238,3 +238,55 @@ def test_board_is_capped():
     st, funds, nb = _board_case()
     b = game.board(st, funds=funds, next_block=nb, blocks_needed=500, gross_target=7444.44, colors={})
     assert b["total"] == game.MAX_BOARD_SPACES and b["truncated"] is True
+
+
+# --- board special spaces ---------------------------------------------------------------
+def test_special_space_pattern():
+    import index_progression as ip
+    assert [n for n in range(1, 16) if ip.special_kinds(n)] == [3, 5, 6, 9, 10, 12, 15]
+    assert ip.special_kinds(15) == ["payday", "dividend"] and ip.special_kinds(0) == []
+
+
+def test_special_spaces_collect_only_when_real_money_built_the_block():
+    import index_progression as ip
+    d = date(2026, 6, 1)
+    dates = {"payday": [d - timedelta(days=10)], "dividend": [d - timedelta(days=120)]}
+    assert ip.special_status("payday", d, dates) == "collected"            # paycheck 10 days before
+    assert ip.special_status("payday", d + timedelta(days=10), dates) == "missed"   # 20 days -> missed
+    assert ip.special_status("dividend", d, dates) == "missed"             # 120 days > one quarter
+    assert ip.special_status("dividend", d - timedelta(days=40), dates) == "collected"
+
+
+def test_board_marks_specials_collected_missed_and_ahead():
+    st = _st([_buy("SPYM", 100, date(2026, 3, 2), 70), _buy("SPYM", 100, date(2026, 4, 1), 71),
+              {"action": "contribution", "ticker": "", "amount": 7200.0, "id": "c1",
+               "date": "2026-04-25T12:00:00Z"},
+              _buy("SPYM", 100, date(2026, 5, 1), 72),                    # block 3: payday collected
+              _buy("SPYM", 200, date(2026, 8, 3), 73)])                   # blocks 4-5: block 5 dividend missed
+    funds = {"SPYM": {"blocks_owned": 5, "monthly_per_block": 130.0}}
+    b = game.board(st, funds=funds, next_block={"target": "SPYM", "shares_to_go": 100},
+                   blocks_needed=12, gross_target=7444.44, colors={})
+    sp = {s["index"]: s["specials"] for s in b["spaces"] if s["specials"]}
+    assert sp[3] == [{"kind": "payday", "status": "collected", "xp": 150}]
+    assert sp[5] == [{"kind": "dividend", "status": "missed", "xp": 250}]
+    assert sp[6] == [{"kind": "payday", "status": "in_play", "xp": 150}]   # the token's space
+    assert sp[9][0]["status"] == "ahead" and sp[10][0]["kind"] == "dividend"
+    assert b["special_rules"]["payday_every"] == 3
+
+
+def test_collected_specials_add_xp_and_missed_ones_dont():
+    import index_achievements as ach_mod
+    import index_progression as ip
+    base = [_buy("SPYM", 100, date(2026, 3, 2), 70), _buy("SPYM", 100, date(2026, 4, 1), 71)]
+    with_pay = base + [{"action": "contribution", "ticker": "", "amount": 7200.0, "id": "c1",
+                        "date": "2026-04-25T12:00:00Z"}, _buy("SPYM", 100, date(2026, 5, 1), 72)]
+    no_pay = base + [_buy("SPYM", 100, date(2026, 5, 1), 72)]
+
+    def xp_lines(execs):
+        st = _st(execs)
+        a = ach_mod.achievements(st, tickers=["SPYM"], per_block_monthly={"SPYM": 130.0},
+                                 gross_target=7444.44, today=TODAY)
+        return {l["source"]: l["xp"] for l in ip.progression(st, achievements=a, tickers=["SPYM"],
+                                                              today=TODAY)["xp_lines"]}
+    assert xp_lines(with_pay).get("payday_space") == 150
+    assert "payday_space" not in xp_lines(no_pay)

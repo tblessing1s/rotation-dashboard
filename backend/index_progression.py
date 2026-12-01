@@ -38,7 +38,8 @@ LOT = config.SHARES_PER_LOT
 
 XP = {"block": 500, "first_fund_block": 250, "per_10_contributed": 1, "per_call_dollar": 1,
       "per_dividend_dollar": 2, "credit_roll": 25, "steady_week": 10,
-      "half_nut": 2000, "quit_safe": 5000, "rat_race": 10000}
+      "half_nut": 2000, "quit_safe": 5000, "rat_race": 10000,
+      "payday_space": 150, "dividend_space": 250}
 QUESTS = (
     {"id": "payday", "title": "Payday", "goal": "Log this payday's contribution", "xp": 50},
     {"id": "builder", "title": "Builder", "goal": "Add shares toward your next block", "xp": 75},
@@ -58,6 +59,50 @@ def _day(v) -> date | None:
 
 def _wk(d: date) -> tuple[int, int]:
     return d.isocalendar()[:2]
+
+
+# --- Board special spaces (Travis, 2026-12-01) --------------------------------------
+# Every 3rd block is a PAYDAY space and every 5th a DIVIDEND BONUS space (15, 30…
+# are both). A space's bonus is COLLECTED only when real money built it:
+#   payday   — a contribution was logged in the 14 days up to the block's completion
+#              (one paycheck cycle: the 15th and month-end);
+#   dividend — an index fund paid a dividend in the 90 days up to it (one quarter).
+# Otherwise it's MISSED (no XP). Both reward saving and income, never trading.
+PAYDAY_EVERY = 3
+DIVIDEND_EVERY = 5
+PAYDAY_WINDOW_DAYS = 14
+DIVIDEND_WINDOW_DAYS = 90
+
+
+def special_kinds(block_number: int) -> list[str]:
+    out = []
+    if block_number > 0 and block_number % PAYDAY_EVERY == 0:
+        out.append("payday")
+    if block_number > 0 and block_number % DIVIDEND_EVERY == 0:
+        out.append("dividend")
+    return out
+
+
+def money_dates(state: dict, tickers) -> dict[str, list[date]]:
+    """Dates of contributions and of index-fund dividends (by pay date)."""
+    want = {t.upper() for t in tickers}
+    gone = {e.get("reverses_id") for e in state.get("executions", [])
+            if e.get("action") == "index_entry_reversal"}
+    contrib = [_day(e.get("date")) for e in state.get("executions", [])
+               if e.get("action") == "contribution" and e.get("id") not in gone
+               and not e.get("excluded")]
+    divs = [_day(e.get("pay_date") or e.get("date")) for e in log.derived_executions(state)
+            if e.get("action") == "dividend_income" and str(e.get("ticker") or "").upper() in want]
+    return {"payday": sorted(d for d in contrib if d), "dividend": sorted(d for d in divs if d)}
+
+
+def special_status(kind: str, completed: date | None, dates: dict[str, list[date]]) -> str:
+    """'collected' / 'missed' for a completed block's special space."""
+    if completed is None:
+        return "missed"
+    window = PAYDAY_WINDOW_DAYS if kind == "payday" else DIVIDEND_WINDOW_DAYS
+    lo = completed - timedelta(days=window)
+    return "collected" if any(lo <= d <= completed for d in dates.get(kind, [])) else "missed"
 
 
 def level_for(xp: int) -> dict:
@@ -196,6 +241,13 @@ def progression(state: dict, *, achievements: dict, tickers, groups: list[dict] 
             quest_xp += sum(q["xp"] for q in quests_for(wk, facts, calls_on) if q["done"])
             wk += timedelta(weeks=1)
     lines.append(("quests", quest_xp, None))
+
+    # Board bonuses: special spaces collected by the blocks actually built.
+    dates = money_dates(state, want)
+    for b in blocks:
+        for kind in special_kinds(b["book_block"]):
+            if special_status(kind, _day(b["date"]), dates) == "collected":
+                lines.append((f"{kind}_space", XP[f"{kind}_space"], b["date"]))
     xp = int(sum(v for _, v, _ in lines))
 
     this_week = today - timedelta(days=today.weekday())

@@ -131,6 +131,8 @@ def board(state: dict, *, funds: dict[str, dict], next_block: dict | None, block
     fund. Milestone flags sit on the space whose block lifts conservative passive
     income past half-nut, quit-safe and the freedom number. PURE given inputs."""
     import index_achievements
+    import index_progression
+    dates = index_progression.money_dates(state, list(funds))
     held_blocks = {t: int(f.get("blocks_owned") or 0) for t, f in funds.items()}
     events = index_achievements.block_events(state, list(funds))
     used: dict[str, int] = {}
@@ -167,6 +169,14 @@ def board(state: dict, *, funds: dict[str, dict], next_block: dict | None, block
         passive += rate or 0.0
         sp["index"] = i + 1
         sp["color"] = colors.get(sp.get("ticker") or "", "slate")
+        sp["specials"] = []
+        for kind in index_progression.special_kinds(i + 1):
+            if sp["kind"] == "owned":
+                status = index_progression.special_status(kind, _day(sp.get("date")), dates)
+            else:
+                status = "in_play" if sp["kind"] == "current" else "ahead"
+            sp["specials"].append({"kind": kind, "status": status,
+                                   "xp": index_progression.XP[f"{kind}_space"]})
         sp["passive_after"] = round(passive, 2) if rate else None
         flags = []
         for name, line in lines:
@@ -177,7 +187,13 @@ def board(state: dict, *, funds: dict[str, dict], next_block: dict | None, block
         spaces.append(sp)
     return {"spaces": spaces, "owned": len(owned), "total": total,
             "truncated": bool(blocks_needed and blocks_needed > MAX_BOARD_SPACES),
-            "estimated_future": t_rate is not None, "target": target}
+            "estimated_future": t_rate is not None, "target": target,
+            "special_rules": {"payday_every": index_progression.PAYDAY_EVERY,
+                              "dividend_every": index_progression.DIVIDEND_EVERY,
+                              "payday_window_days": index_progression.PAYDAY_WINDOW_DAYS,
+                              "dividend_window_days": index_progression.DIVIDEND_WINDOW_DAYS,
+                              "payday_xp": index_progression.XP["payday_space"],
+                              "dividend_xp": index_progression.XP["dividend_space"]}}
 
 
 def recent_light_change(today: date) -> dict | None:

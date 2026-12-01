@@ -1641,3 +1641,12 @@ authority) plus `GameBits.jsx` on the Freedom tab.
   - 🚩 / 🏁 flags mark where half-nut, quit-safe and the freedom number are
     crossed.
   - Rows snake back and forth: 5 per row on phones, 10 on desktop.
+- **Board special spaces (2026-12-01):**
+  - 💵 **Payday** on every 3rd block — +150 XP if a contribution was logged in
+    the 14 days up to that block's completion.
+  - 🪙 **Dividend bonus** on every 5th block — +250 XP if an index fund paid a
+    dividend in the 90 days up to it.
+  - Otherwise the space is "missed" with no XP. Spaces ahead show what they're
+    worth.
+  - The rules live in `index_progression` (one source for the board and the XP);
+    the bonuses are derived from the log like everything else.

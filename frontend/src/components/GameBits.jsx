@@ -149,6 +149,37 @@ function useBoardCols() {
   return cols;
 }
 
+const SPECIAL = {
+  payday: { icon: "💵", name: "Payday" },
+  dividend: { icon: "🪙", name: "Dividend bonus" },
+};
+const SPECIAL_STATUS = {
+  collected: "collected",
+  missed: "missed — no paycheck/dividend in the window",
+  in_play: "land here with the money in the window to collect",
+  ahead: "ahead",
+};
+
+function SpecialIcons({ specials }) {
+  if (!specials?.length) return null;
+  return (
+    <span className="absolute -bottom-1.5 -left-1 z-10 flex gap-0.5">
+      {specials.map((x) => (
+        <span key={x.kind}
+              className={`relative flex h-5 w-5 items-center justify-center rounded-full border text-[11px] leading-none ${
+                x.status === "collected" ? "border-emerald-300 bg-slate-950"
+                  : x.status === "missed" ? "border-slate-700 bg-slate-950 opacity-40 grayscale"
+                    : "border-amber-300/70 bg-slate-950"}`}>
+          {SPECIAL[x.kind]?.icon}
+          {x.status === "collected" && (
+            <span className="absolute -right-1 -top-1 flex h-3 w-3 items-center justify-center rounded-full bg-emerald-400 text-[8px] font-black text-slate-950">✓</span>
+          )}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 function Space({ s, level }) {
   const flag = s.milestones?.length ? s.milestones[s.milestones.length - 1] : null;
   const title = [
@@ -156,10 +187,14 @@ function Space({ s, level }) {
     s.kind === "owned" ? `completed ${s.date || ""}` : s.kind === "current" ? `${s.progress}/100 shares` : "ahead",
     s.passive_after != null ? `~$${Math.round(s.passive_after).toLocaleString()}/mo after it` : "",
     ...(s.milestones || []).map((m) => `${m.name} reached here`),
+    ...(s.specials || []).map((x) => `${SPECIAL[x.kind]?.name} +${x.xp} XP: ${SPECIAL_STATUS[x.status]}`),
   ].filter(Boolean).join(" — ");
+  const special = s.specials?.length ? s.specials[s.specials.length - 1].kind : null;
   let cls;
   if (s.kind === "owned") cls = SPACE_TONE[s.color] || SPACE_TONE.slate;
   else if (s.kind === "current") cls = "bg-slate-900 text-slate-100 border-amber-400";
+  else if (special === "dividend") cls = "bg-amber-950/40 text-amber-200/70 border-amber-600/60 border-dashed";
+  else if (special === "payday") cls = "bg-emerald-950/40 text-emerald-200/70 border-emerald-700/60 border-dashed";
   else cls = "bg-slate-950 text-slate-600 border-slate-800 border-dashed";
   return (
     <div title={title}
@@ -182,6 +217,7 @@ function Space({ s, level }) {
           {flag.name === "Freedom" ? "🏁" : "🚩"}
         </span>
       )}
+      <SpecialIcons specials={s.specials} />
     </div>
   );
 }
@@ -225,6 +261,26 @@ export function BoardPath({ board, level }) {
           ))}
         </div>
       )}
+      {board.special_rules && (() => {
+        const r = board.special_rules;
+        const all = board.spaces.flatMap((s) => s.specials || []);
+        const got = (k) => all.filter((x) => x.kind === k && x.status === "collected").length;
+        const done = (k) => all.filter((x) => x.kind === k && (x.status === "collected" || x.status === "missed")).length;
+        return (
+          <div className="mt-3 grid gap-2 text-xs sm:grid-cols-2">
+            <div className="rounded-lg border border-emerald-800/60 bg-emerald-950/30 p-2 text-slate-300">
+              <span className="text-base">💵</span> <b>Payday space</b> — every {r.payday_every}rd block.
+              {" "}+{r.payday_xp} XP when a paycheck (logged within {r.payday_window_days} days) helped build it.
+              <div className="mt-0.5 text-slate-500">Collected {got("payday")} of {done("payday")} so far</div>
+            </div>
+            <div className="rounded-lg border border-amber-700/60 bg-amber-950/30 p-2 text-slate-300">
+              <span className="text-base">🪙</span> <b>Dividend bonus</b> — every {r.dividend_every}th block.
+              {" "}+{r.dividend_xp} XP when an index fund paid you a dividend in the {r.dividend_window_days} days before it.
+              <div className="mt-0.5 text-slate-500">Collected {got("dividend")} of {done("dividend")} so far</div>
+            </div>
+          </div>
+        );
+      })()}
       <div className="mt-1 text-[11px] text-slate-500">
         Each space is one 100-share block. Spaces ahead assume {board.target || "your next-block fund"} at today's
         conservative income per block{board.truncated ? ` (showing the first ${board.total})` : ""}.
