@@ -260,123 +260,252 @@ function Achievements({ a }) {
   );
 }
 
+const SCENES = [
+  { id: "board", icon: "🗺️", label: "Board", bg: "from-indigo-950 via-slate-950 to-slate-950" },
+  { id: "farm", icon: "🌾", label: "Farm", bg: "from-emerald-950 via-slate-950 to-slate-950" },
+  { id: "quests", icon: "🎯", label: "Quests", bg: "from-violet-950 via-slate-950 to-slate-950" },
+  { id: "trophies", icon: "🏅", label: "Trophies", bg: "from-amber-950 via-slate-950 to-slate-950" },
+  { id: "bank", icon: "🏦", label: "Bank", bg: "from-slate-900 via-slate-950 to-slate-950" },
+];
+const SCENE_KEY = "cfm-game-scene";
+
+function readScene() {
+  try { return localStorage.getItem(SCENE_KEY) || "board"; } catch { return "board"; }
+}
+
+// The heads-up display: who you are, how far along, and the inbox of decisions.
+function Hud({ g, onInbox, fullscreen, onFullscreen }) {
+  const p = g.progression || {};
+  const flame = g.achievements?.streaks?.credit_roll_weeks || 0;
+  return (
+    <div className="sticky top-0 z-30 border-b border-white/10 bg-slate-950/85 px-3 py-2 backdrop-blur">
+      <div className="flex items-center gap-2">
+        <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-amber-300 to-amber-600 shadow-lg shadow-amber-900/40">
+          <span className="text-lg font-black text-slate-950">{p.level ?? 1}</span>
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="truncate text-sm font-bold text-slate-100">{p.title || "Player"}</span>
+            <span className="shrink-0 text-[10px] text-slate-400">{(p.xp ?? 0).toLocaleString()} XP</span>
+          </div>
+          <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-800">
+            <div className="h-full rounded-full bg-gradient-to-r from-amber-400 to-amber-200"
+                 style={{ width: `${p.progress_pct ?? 0}%`, transition: "width 900ms ease-out" }} />
+          </div>
+        </div>
+        <button type="button" onClick={onInbox} aria-label={`Your turn: ${g.cards.length} decisions`}
+                className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-xl ${g.cards.length ? "bg-emerald-500/20" : "bg-slate-800"}`}>
+          📬
+          {g.cards.length > 0 && (
+            <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-500 px-1 text-[11px] font-black text-white motion-safe:animate-pulse">
+              {g.cards.length}
+            </span>
+          )}
+        </button>
+        <button type="button" onClick={onFullscreen} aria-label={fullscreen ? "Exit full screen" : "Play full screen"}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-800 text-lg text-slate-200">
+          {fullscreen ? "✕" : "⛶"}
+        </button>
+      </div>
+      <div className="mt-2 flex gap-1.5 overflow-x-auto text-[11px]">
+        <span className="shrink-0 rounded-full bg-emerald-500/15 px-2 py-0.5 font-semibold text-emerald-200">💰 {money(g.freedom?.passive)}/mo</span>
+        <span className="shrink-0 rounded-full bg-sky-500/15 px-2 py-0.5 text-sky-200">▦ {g.freedom?.blocks_owned ?? 0} of {g.freedom?.blocks_needed ?? "?"} blocks</span>
+        <span className="shrink-0 rounded-full bg-white/5 px-2 py-0.5 text-slate-200">◎ {fmt(g.freedom?.gauge_pct, 0)}% free</span>
+        <span className={`shrink-0 rounded-full px-2 py-0.5 ${flame ? "bg-orange-500/20 text-orange-200" : "bg-white/5 text-slate-400"}`}>🔥 {flame}</span>
+        <span className="shrink-0 rounded-full bg-white/5 px-2 py-0.5 text-slate-200">🏅 {p.badges_unlocked ?? 0}</span>
+      </div>
+    </div>
+  );
+}
+
+function SceneTitle({ icon, title, sub }) {
+  return (
+    <div className="mb-3">
+      <div className="text-xl font-black tracking-tight text-slate-100">{icon} {title}</div>
+      {sub && <div className="text-xs text-slate-400">{sub}</div>}
+    </div>
+  );
+}
+
+function Panel({ title, right, children }) {
+  return (
+    <div className="rounded-2xl border border-white/10 bg-slate-900/70 p-3 shadow-lg shadow-black/30">
+      {(title || right) && (
+        <div className="mb-2 flex items-center justify-between">
+          {title && <div className="text-sm font-bold text-slate-200">{title}</div>}
+          {right}
+        </div>
+      )}
+      {children}
+    </div>
+  );
+}
+
+function TurnSheet({ open, onClose, children, count }) {
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/60 sm:items-center" onClick={onClose}>
+      <div className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-t-3xl border border-white/10 bg-slate-900 p-4 shadow-2xl sm:rounded-3xl"
+           onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+        <div className="mx-auto mb-3 h-1.5 w-12 rounded-full bg-slate-700 sm:hidden" />
+        <div className="mb-3 flex items-center justify-between">
+          <div className="text-lg font-black text-slate-100">📬 Your turn {count ? `· ${count}` : ""}</div>
+          <button type="button" onClick={onClose} className="rounded-full bg-slate-800 px-3 py-1 text-sm text-slate-300">Close</button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
 export default function FreedomGame({ onOpenTicket, onAction, onNavigate }) {
   const { data, error, loading, reload } = useApi(() => api.indexGame(), []);
-  const [showMore, setShowMore] = React.useState(false);
   const [news, clearNews] = useUnlocks(data?.progression, getActiveAccount());
-  const turnRef = React.useRef(null);
+  const [scene, setSceneState] = React.useState(readScene);
+  const [inbox, setInbox] = React.useState(false);
+  const [fullscreen, setFullscreen] = React.useState(false);
+  const setScene = (id) => {
+    setSceneState(id);
+    try { localStorage.setItem(SCENE_KEY, id); } catch { /* ignore */ }
+    if (typeof window !== "undefined") window.scrollTo?.({ top: 0, behavior: "smooth" });
+  };
+  React.useEffect(() => {
+    if (!fullscreen) return undefined;
+    const onKey = (e) => { if (e.key === "Escape") setFullscreen(false); };
+    window.addEventListener("keydown", onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { window.removeEventListener("keydown", onKey); document.body.style.overflow = prev; };
+  }, [fullscreen]);
   if (loading && !data) return <Loading label="Setting up the board…" />;
   if (error && !data) return <ErrorState error={error} onRetry={reload} />;
   const g = data;
   const legacy = g.strategy_mode !== "INDEX_ACCUMULATION";
   const av = g.secondary?.account_value;
+  const sc = SCENES.find((x) => x.id === scene) || SCENES[0];
+  // Card buttons leave the game for the real screen (ticket, Positions, Fund Deck).
+  const leave = (fn) => (...args) => { setInbox(false); setFullscreen(false); fn?.(...args); };
 
-  return (
-    <div className="space-y-4 pb-20 sm:pb-0">
-      {legacy && (
-        <div className="rounded-xl border border-amber-700/60 bg-amber-500/10 p-3 text-sm text-amber-200">
-          This account is in single-stock mode. Switch to <b>Index accumulation</b> in Settings → Trading to play
-          for real — the numbers below still show where your index blocks stand.
+  const scenes = {
+    board: (
+      <div className="space-y-3">
+        <SceneTitle icon="🗺️" title="Rat Race → Freedom"
+                    sub={`Block ${Math.min((g.board?.owned ?? 0) + 1, g.board?.total ?? 1)} of ${g.board?.total ?? "?"} — every block moves your token one space.`} />
+        <Panel><BoardPath board={g.board} level={g.progression?.level ?? 1} account={getActiveAccount()} /></Panel>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Panel title="Next block"><NextBlock nb={g.next_block} /></Panel>
+          <Panel title="Freedom"><Gauge f={g.freedom} /></Panel>
         </div>
-      )}
-      <Celebration news={news} onClose={clearNews} />
-      {g.progression && (
-        <PlayerCard p={g.progression} freedom={g.freedom} nextBlock={g.next_block}
-                    streaks={g.achievements?.streaks} />
-      )}
-      {g.board?.spaces?.length > 0 && (
-        <Card title="The board — Rat Race to Freedom">
-          <BoardPath board={g.board} level={g.progression?.level ?? 1} account={getActiveAccount()} />
-        </Card>
-      )}
-      {g.field && (
-        <Card title="The Option Field — your weekly calls">
-          <OptionField field={g.field} onRoll={onAction} onPlant={onOpenTicket} />
-        </Card>
-      )}
-      {g.progression?.quests?.length > 0 && (
-        <Card title="This week's quests" right={
-          <span className="text-xs text-slate-500">{g.progression.quests_done}/{g.progression.quests.length} done</span>
-        }>
-          <Quests quests={g.progression.quests} />
-        </Card>
-      )}
-      <Card title="Freedom">
-        <Gauge f={g.freedom} />
-      </Card>
-
-      <div ref={turnRef} />
-      <Card title="Your turn" right={<span className="text-xs text-slate-500">{g.cards.length} card{g.cards.length === 1 ? "" : "s"}</span>}>
-        <DecisionCards cards={g.cards} onOpenTicket={onOpenTicket} onRoll={onAction} onNavigate={onNavigate} />
-      </Card>
-
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card title="Next block"><NextBlock nb={g.next_block} /></Card>
-        <Card title="Financial statement"><Statement s={g.statement} /></Card>
       </div>
-
-      <Card title="Your blocks"><BlockCards cards={g.block_cards} /></Card>
-
-      {(g.deals.length > 0 || g.doodads.length > 0) && (
-        <div className="grid gap-4 lg:grid-cols-2">
-          {g.deals.length > 0 && (
-            <Card title="Deals">
-              {g.deals.map((d) => <div key={d.ticker} className="text-sm text-emerald-300">{d.text}</div>)}
-            </Card>
-          )}
-          {g.doodads.length > 0 && (
-            <Card title="Doodads">
-              {g.doodads.slice().reverse().map((d) => (
-                <div key={d.id} className="text-sm text-slate-300">
-                  {d.date} · {money(d.amount)}{d.note ? ` · ${d.note}` : ""}
-                  {d.pushed_back_days != null && (
-                    <span className="text-xs text-slate-500"> — pushed the next block back ~{d.pushed_back_days} days</span>
-                  )}
-                </div>
-              ))}
-            </Card>
-          )}
+    ),
+    farm: (
+      <div className="space-y-3">
+        <SceneTitle icon="🌾" title="The Option Field"
+                    sub="Each block is a plot; its weekly call is the crop. Harvest when it's ready." />
+        <Panel><OptionField field={g.field} onRoll={leave(onAction)} onPlant={leave(onOpenTicket)} /></Panel>
+      </div>
+    ),
+    quests: (
+      <div className="space-y-3">
+        <SceneTitle icon="🎯" title="This week's quests"
+                    sub={`${g.progression?.quests_done ?? 0} of ${g.progression?.quests?.length ?? 0} done · resets Monday`} />
+        <Panel><Quests quests={g.progression?.quests || []} /></Panel>
+        <Panel title="Streaks & the Rat Race"><Achievements a={{ ...g.achievements, achievements: [] }} /></Panel>
+      </div>
+    ),
+    trophies: (
+      <div className="space-y-3">
+        <SceneTitle icon="🏅" title="Trophy room"
+                    sub={`${g.progression?.badges_unlocked ?? 0} of ${g.progression?.badges?.length ?? 0} badges · level ${g.progression?.level ?? 1} ${g.progression?.title || ""}`} />
+        <Panel title="Badges"><Badges badges={g.progression?.badges || []} /></Panel>
+        <Panel title="Achievements"><Achievements a={g.achievements} /></Panel>
+      </div>
+    ),
+    bank: (
+      <div className="space-y-3">
+        <SceneTitle icon="🏦" title="The bank" sub="The real numbers behind the game." />
+        <Panel title="Freedom"><Gauge f={g.freedom} /></Panel>
+        <div className="grid gap-3 lg:grid-cols-2">
+          <Panel title="Financial statement"><Statement s={g.statement} /></Panel>
+          <Panel title="Next block"><NextBlock nb={g.next_block} /></Panel>
         </div>
-      )}
-
-      <Card title="Income statement"><IncomeTable income={g.income} /></Card>
-      {g.progression?.badges?.length > 0 && (
-        <Card title="Badges" right={
-          <span className="text-xs text-slate-500">{g.progression.badges_unlocked}/{g.progression.badges.length} collected</span>
-        }>
-          <Badges badges={g.progression.badges} />
-        </Card>
-      )}
-      <Card title="Achievements"><Achievements a={g.achievements} /></Card>
-
-      <Card title="More" right={
-        <button type="button" onClick={() => setShowMore((v) => !v)} className="text-xs text-slate-400 underline">
-          {showMore ? "Hide" : "Show"}
-        </button>
-      }>
-        {showMore ? (
+        <Panel title="Your blocks"><BlockCards cards={g.block_cards} /></Panel>
+        <Panel title="Income statement"><IncomeTable income={g.income} /></Panel>
+        {g.deals.length > 0 && (
+          <Panel title="Deals">
+            {g.deals.map((d) => <div key={d.ticker} className="text-sm text-emerald-300">{d.text}</div>)}
+          </Panel>
+        )}
+        {g.doodads.length > 0 && (
+          <Panel title="Doodads">
+            {g.doodads.slice().reverse().map((d) => (
+              <div key={d.id} className="text-sm text-slate-300">
+                {d.date} · {money(d.amount)}{d.note ? ` · ${d.note}` : ""}
+                {d.pushed_back_days != null && (
+                  <span className="text-xs text-slate-500"> — pushed the next block back ~{d.pushed_back_days} days</span>
+                )}
+              </div>
+            ))}
+          </Panel>
+        )}
+        <Panel title="Account">
           <div className="grid gap-2 text-sm text-slate-300 sm:grid-cols-2">
             <div>Account value: <span className="text-slate-100">{av ? money(av.total) : "—"}</span></div>
             <div>Market light: <span className="text-slate-100">{g.secondary?.light || "?"}</span></div>
             <div>Roll-up reserve: <span className="text-slate-100">{money(g.reserve?.balance)}</span>
               <span className="text-xs text-slate-500"> (exposure {money(g.reserve?.exposure)})</span></div>
             <div>Cash above the reserve: <span className="text-slate-100">{money(g.spendable_cash)}</span></div>
-            <div>Weekly inflow: <span className="text-slate-100">{money(g.weekly_inflow?.average)}/wk</span></div>
+            <div>Weekly pace: <span className="text-slate-100">{money(g.weekly_inflow?.average)}/wk</span></div>
             {g.other_holdings?.length > 0 && (
-              <div className="sm:col-span-2 text-xs text-slate-500">
+              <div className="text-xs text-slate-500 sm:col-span-2">
                 Other holdings (not index blocks): {g.other_holdings.map((o) => `${o.ticker} (${o.shares})`).join(", ")}
               </div>
             )}
           </div>
-        ) : <div className="text-xs text-slate-500">Account value, market light, reserve and cash.</div>}
-      </Card>
-      {g.cards.length > 0 && (
-        <button type="button"
-                onClick={() => turnRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
-                className="fixed bottom-4 right-4 z-40 rounded-full bg-emerald-500 px-4 py-3 text-sm font-bold text-slate-950 shadow-xl shadow-emerald-900/50 sm:hidden">
-          Your turn · {g.cards.length}
-        </button>
-      )}
+        </Panel>
+      </div>
+    ),
+  };
+
+  const shell = (
+    <div className={fullscreen
+      ? "fixed inset-0 z-50 flex flex-col overflow-hidden bg-slate-950"
+      : "-mx-4 flex min-h-[80vh] flex-col overflow-hidden rounded-none bg-slate-950 sm:mx-0 sm:rounded-3xl sm:border sm:border-white/10"}>
+      <Hud g={g} onInbox={() => setInbox(true)} fullscreen={fullscreen} onFullscreen={() => setFullscreen((f) => !f)} />
+      <div className={`flex-1 overflow-y-auto bg-gradient-to-b ${sc.bg} px-3 pb-24 pt-3`}>
+        {legacy && (
+          <div className="mb-3 rounded-xl border border-amber-700/60 bg-amber-500/10 p-3 text-sm text-amber-200">
+            This account is in single-stock mode. Switch to <b>Index accumulation</b> in Settings → Trading to play
+            for real — the numbers still show where your index blocks stand.
+          </div>
+        )}
+        {scenes[sc.id]}
+      </div>
+      <nav className={`${fullscreen ? "absolute" : "sticky"} inset-x-0 bottom-0 z-30 border-t border-white/10 bg-slate-950/95 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur`}>
+        <div className="mx-auto flex max-w-xl justify-between">
+          {SCENES.map((x) => (
+            <button key={x.id} type="button" onClick={() => setScene(x.id)} aria-current={x.id === sc.id ? "page" : undefined}
+                    className={`relative flex flex-1 flex-col items-center rounded-xl py-1 text-[11px] font-semibold transition ${x.id === sc.id ? "bg-white/10 text-slate-100" : "text-slate-500 hover:text-slate-300"}`}>
+              <span className={`text-xl leading-none ${x.id === sc.id ? "scale-110" : "grayscale-[60%]"}`}>{x.icon}</span>
+              <span className="mt-0.5">{x.label}</span>
+              {x.id === "farm" && g.field?.counts?.ready ? (
+                <span className="absolute right-[30%] top-1 h-2.5 w-2.5 rounded-full bg-amber-400 ring-2 ring-slate-950" />
+              ) : null}
+            </button>
+          ))}
+        </div>
+      </nav>
     </div>
+  );
+
+  return (
+    <>
+      <Celebration news={news} onClose={clearNews} />
+      {shell}
+      <TurnSheet open={inbox} onClose={() => setInbox(false)} count={g.cards.length}>
+        <DecisionCards cards={g.cards} onOpenTicket={leave(onOpenTicket)} onRoll={leave(onAction)}
+                       onNavigate={leave(onNavigate)} />
+      </TurnSheet>
+    </>
   );
 }

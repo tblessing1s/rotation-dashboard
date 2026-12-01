@@ -1686,3 +1686,22 @@ authority) plus `GameBits.jsx` on the Freedom tab.
     streak.
   - Tapping opens the roll on Positions, or the order ticket to plant a call —
     never a trade. Status comes only from the index rules; nothing new decides.
+
+## Game shell (2026-12-01)
+
+The Freedom tab is now a game screen rather than a page of cards:
+
+- **HUD:** level badge, title and XP bar; chips for 💰 passive/mo, ▦ blocks of
+  total, ◎ % free, 🔥 streak and 🏅 badges; a 📬 turn inbox with a count; and a
+  ⛶ full-screen toggle.
+- **Scenes** (tab bar at the bottom): 🗺 Board (home), 🌾 Farm (the Option Field,
+  with a dot when crops are ready), 🎯 Quests (plus streaks / Rat Race), 🏅 Trophies
+  (badges + achievements), 🏦 Bank (gauge, statement, next block, blocks, income
+  statement, deals, doodads, account).
+  - Each scene has its own color theme.
+  - The last scene is remembered per browser.
+- **📬 opens the decision cards** in a bottom sheet. A card's button closes the game
+  and opens the real screen.
+- **Full screen** hides the app's menus (Esc or ✕ to exit).
+
+The numbers and rules are unchanged; this is layout only.
