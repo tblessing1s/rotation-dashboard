@@ -582,6 +582,10 @@ export const api = {
   indexRollAdvice: () => request("/api/index/roll-advice"),
   // Step 7 — the Cashflow game screen in one read.
   indexGame: () => request("/api/index/game"),
+  // The 'what if' forecast — an estimate, decides nothing.
+  indexForecastDefaults: () => request("/api/index/forecast"),
+  indexForecast: (inputs) =>
+    request("/api/index/forecast", { method: "POST", body: JSON.stringify({ inputs }) }),
   // Step 6 allocation settings (starter / core / scoring mode), per account.
   saveAllocationSettings: (values) =>
     request("/api/index/allocation/settings", { method: "POST", body: JSON.stringify({ values }) }),

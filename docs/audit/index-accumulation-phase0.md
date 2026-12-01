@@ -1705,3 +1705,13 @@ The Freedom tab is now a game screen rather than a page of cards:
 - **Full screen** hides the app's menus (Esc or ✕ to exit).
 
 The numbers and rules are unchanged; this is layout only.
+
+### Forecast — 🔮 Future scene (2026-12-01)
+
+`backend/index_forecast.py` (pure, zero authority) plays a plan forward month by
+month — paychecks + bonuses buy shares, the call reserve fills first, whole
+blocks earn today's conservative income, income is reinvested after tax — and
+runs the same plan without reinvesting so the gap is what compounding adds.
+`/api/index/forecast` (GET = the book's numbers, POST `{inputs}` = what-if).
+UI: the 🔮 Future scene in the game shell (inputs, milestone dates, passive-
+income chart with/without reinvesting, year-by-year table). Labelled an estimate.

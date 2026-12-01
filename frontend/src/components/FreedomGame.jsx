@@ -2,6 +2,7 @@ import React from "react";
 import { api, getActiveAccount } from "../api.js";
 import { Card, Loading, ErrorState, useApi, money, fmt } from "./ui.jsx";
 import { PlayerCard, Quests, Badges, Celebration, useUnlocks, BoardPath, OptionField } from "./GameBits.jsx";
+import ForecastScene from "./ForecastScene.jsx";
 
 // The Cashflow game (index accumulation, Step 7). Blocks are how you get out of
 // the Rat Race: this screen shows how far along you are, what each block pays,
@@ -265,6 +266,7 @@ const SCENES = [
   { id: "farm", icon: "🌾", label: "Farm", bg: "from-emerald-950 via-slate-950 to-slate-950" },
   { id: "quests", icon: "🎯", label: "Quests", bg: "from-violet-950 via-slate-950 to-slate-950" },
   { id: "trophies", icon: "🏅", label: "Trophies", bg: "from-amber-950 via-slate-950 to-slate-950" },
+  { id: "future", icon: "🔮", label: "Future", bg: "from-fuchsia-950 via-slate-950 to-slate-950" },
   { id: "bank", icon: "🏦", label: "Bank", bg: "from-slate-900 via-slate-950 to-slate-950" },
 ];
 const SCENE_KEY = "cfm-game-scene";
@@ -421,6 +423,7 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate }) {
         <Panel title="Achievements"><Achievements a={g.achievements} /></Panel>
       </div>
     ),
+    future: <ForecastScene />,
     bank: (
       <div className="space-y-3">
         <SceneTitle icon="🏦" title="The bank" sub="The real numbers behind the game." />

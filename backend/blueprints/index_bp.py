@@ -103,3 +103,20 @@ def api_index_game():
         return jsonify(game.view())
     except Exception as e:  # noqa: BLE001
         return _err(e)
+
+
+@index_bp.route("/api/index/forecast", methods=["GET", "POST"])
+def api_index_forecast():
+    """The 'what if' forecast (index_forecast.py): GET runs the book's own numbers;
+    POST {inputs: {...}} overrides any of them. An estimate — decides nothing."""
+    try:
+        import index_forecast
+        defaults = index_forecast.defaults_from_book()
+        raw = (request.get_json(silent=True) or {}).get("inputs", {}) if request.method == "POST" else {}
+        out = index_forecast.forecast(raw, defaults)
+        out["defaults"] = defaults
+        return jsonify(out)
+    except ValueError as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
