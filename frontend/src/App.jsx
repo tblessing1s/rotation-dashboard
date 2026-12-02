@@ -20,7 +20,6 @@ import SettingsTab from "./components/SettingsTab.jsx";
 import PayoutsTab from "./components/PayoutsTab.jsx";
 import PnLTab from "./components/PnLTab.jsx";
 import DayTradePanel from "./components/DayTradePanel.jsx";
-import FundDeck from "./components/FundDeck.jsx";
 import IndexShadow from "./components/IndexShadow.jsx";
 import IndexRollAdvice from "./components/IndexRollAdvice.jsx";
 import FreedomGame from "./components/FreedomGame.jsx";
@@ -39,7 +38,11 @@ import FreedomGame from "./components/FreedomGame.jsx";
 // tools are hidden while the book is in INDEX_ACCUMULATION mode (they come back
 // when the book is switched to single-stock in Settings). Hiding is display only;
 // the book's mode is still the operator's switch.
-const TABS = ["Freedom", "Fund Deck", "Positions", "History", "Payouts", "P/L", "Overview", "Recommendations", "Scan", "Day Trade", "Calibration", "Settings"];
+// The Fund Deck lives inside Freedom now (its 🃏 Deck screen); links that still
+// name the old tab (alerts, ?tab=Fund Deck) open that screen.
+const FREEDOM_SCENES = { "Fund Deck": "deck" };
+const isTarget = (t) => TABS.includes(t) || t in FREEDOM_SCENES;
+const TABS = ["Freedom", "Positions", "History", "Payouts", "P/L", "Overview", "Recommendations", "Scan", "Day Trade", "Calibration", "Settings"];
 const SINGLE_STOCK_TABS = new Set(["Recommendations", "Scan", "Day Trade", "Calibration"]);
 // Two app views over the same data: "freedom" (the game, its own screen with no
 // dashboard navigation) and "dashboard" (the tabs). Which one is open is a
@@ -151,7 +154,14 @@ export default function App() {
 
   const goToTab = React.useCallback((t) => {
     setExecute(null); // leaving the order flow — a tab tap always lands on the tab
-    if (t === "Freedom") { setView("freedom"); return; }
+    if (t === "Freedom" || FREEDOM_SCENES[t]) {
+      if (FREEDOM_SCENES[t]) {
+        try { localStorage.setItem("cfm-game-scene", FREEDOM_SCENES[t]); } catch { /* ignore */ }
+        window.dispatchEvent(new CustomEvent("cfm-game-scene", { detail: { scene: FREEDOM_SCENES[t] } }));
+      }
+      setView("freedom");
+      return;
+    }
     setView("dashboard");
     setTab(t);
   }, [setView]);
@@ -191,7 +201,7 @@ export default function App() {
     // A ?tab=… deep link (e.g. the monthly-payout push targets /?tab=Payouts):
     // land on that tab, then strip the query so a refresh doesn't re-force it.
     const target = params.get("tab");
-    if (target && TABS.includes(target)) {
+    if (target && isTarget(target)) {
       goToTab(target);
       // A scan-transition push targets /?tab=Scan — the Scan tab itself, since
       // the per-name universe row it used to open no longer exists in the UI.
@@ -208,7 +218,7 @@ export default function App() {
     // A tab-targeted alert (payout ready, scan transition) asks for a tab.
     const onNavigate = (e) => {
       const t = e.detail?.tab;
-      if (t && TABS.includes(t)) goToTab(t);
+      if (t && isTarget(t)) goToTab(t);
     };
     window.addEventListener("cfm-action", onAction);
     window.addEventListener("cfm-navigate", onNavigate);
@@ -426,17 +436,6 @@ export default function App() {
             {tab === "P/L" && <PnLTab key={`${accountNonce}:${execNonce}`} />}
             {tab === "Payouts" && <PayoutsTab key={`${accountNonce}:${execNonce}`} />}
             {tab === "Day Trade" && <DayTradePanel key={accountNonce} />}
-            {tab === "Fund Deck" && (
-              <div className="space-y-4">
-                <FundDeck key={accountNonce} />
-                {indexMode && (
-                  <>
-                    <IndexRollAdvice key={`roll-${accountNonce}`} />
-                    <IndexShadow key={accountNonce} />
-                  </>
-                )}
-              </div>
-            )}
             {tab === "Calibration" && (
               <div className="space-y-4">
                 <IndexShadow key={accountNonce} />
