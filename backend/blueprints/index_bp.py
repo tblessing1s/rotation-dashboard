@@ -165,6 +165,22 @@ def api_index_deposit_dismiss():
         return _err(e)
 
 
+@index_bp.route("/api/index/csp")
+def api_index_csp():
+    """The CSP flywheel's suggestion for the next block's fund, plus the put
+    campaigns. ?cadence=weekly|monthly. Suggestions only — csp_flywheel.py."""
+    try:
+        import csp_flywheel
+        cadence = request.args.get("cadence", "weekly")
+        if cadence not in ("weekly", "monthly"):
+            raise ValueError("cadence must be weekly or monthly")
+        return jsonify(csp_flywheel.suggest(log.load_state(), cadence=cadence))
+    except ValueError as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
 @index_bp.route("/api/index/sync")
 def api_index_sync():
     """What the book knows vs what Schwab reports (cash, index-fund shares, trades

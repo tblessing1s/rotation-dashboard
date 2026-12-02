@@ -1,0 +1,390 @@
+"""CSP flywheel — get paid while waiting to buy an index fund (Travis, 2026-12-02).
+
+Index mode's put strategy, SEPARATE from the covered-call engine and from both
+existing put mechanisms (the single-stock CSP-entry route and the dry-powder
+sleeve — different purpose, different strike rules, different risk posture; see
+docs/audit/index-accumulation-phase0.md):
+
+    cash ──sell a put──▶ premium ──assigned──▶ 100 shares = one block
+      ▲                                              │
+      └──────────── call premium ◀── covered calls ◀─┘
+
+SUGGESTIONS ONLY. Nothing here places, books or cancels anything. The operator
+places the put at Schwab (or logs it) and books its outcome through the existing
+put events (put_opened / put_closed / put_assigned), which this module only READS.
+
+Rules (Travis):
+* the fund is the next block's fund (your ⭐ pick, else the automatic one);
+* expiry: next weekly by default, monthly optional (a fund without weeklies uses
+  monthly);
+* strike AT or just BELOW the price, |delta| ≈ 0.40–0.50 — never above the price
+  (an in-the-money put is never suggested);
+* ONE contract (= one 100-share block), cash required = strike × 100, and it must
+  fit in cash above the call reserve (no margin);
+* market light: RED/YELLOW → sell a put; GREEN and no put open → buy the shares
+  outright instead;
+* not assigned → the next week's put; assigned → the shares join the blocks
+  (index_ledger counts put_assigned shares) and the calls take over.
+
+Checks: bid-ask spread (warn over $0.10 or 10% of the premium), open interest at
+the strike (warn under 100), and days to the next ex-dividend date (puts are
+usually assigned AFTER the ex-date, not before; ETF ex-dates are often missing
+from providers, so the next one is estimated from the fund's dividend history
+and labelled so).
+
+Tracking: each put's premium, commission and outcome, grouped into CAMPAIGNS (the
+run of puts on one fund up to an assignment), with total premium and the
+ADJUSTED cost basis = strike − premiums collected (after commissions and any
+buy-back debits) per share. That adjusted basis is a DISPLAY figure: the
+permanent record keeps assigned shares at the STRIKE and the premium as income
+(the HARD_CFM_RULE in executor._put_assigned) — approved 2026-12-02.
+"""
+from __future__ import annotations
+
+import statistics
+from datetime import date, datetime, timedelta
+
+import config
+
+STRATEGY = "csp_flywheel"
+LOT = config.SHARES_PER_LOT
+DELTA_MIN, DELTA_MAX, DELTA_TARGET = 0.40, 0.50, 0.45
+JUST_BELOW_PCT = 3.0          # a strike more than 3% under the price is not "just below"
+SPREAD_MAX_DOLLARS = 0.10
+SPREAD_MAX_PCT_OF_PREMIUM = 10.0
+MIN_OPEN_INTEREST = 100
+WEEKLY_DTE = (1, 10)          # the next weekly expiration
+MONTHLY_DTE = (14, 45)        # the next monthly expiration
+PUT_EVENTS = ("put_opened", "put_closed", "put_assigned")
+
+
+# ---------------------------------------------------------------------------
+# Picking the put (pure)
+# ---------------------------------------------------------------------------
+def _third_friday(y: int, m: int) -> date:
+    d = date(y, m, 15)
+    while d.weekday() != 4:
+        d += timedelta(days=1)
+    return d
+
+
+def choose_expiration(contracts: list[dict], cadence: str, today: date) -> str | None:
+    """The next weekly (1–10 days) or the next standard monthly (14–45 days)."""
+    exps = sorted({c.get("expiration") for c in contracts if c.get("expiration")})
+    days = {}
+    for e in exps:
+        try:
+            days[e] = (date.fromisoformat(str(e)[:10]) - today).days
+        except ValueError:
+            continue
+    if cadence == "monthly":
+        lo, hi = MONTHLY_DTE
+        monthly = [e for e, n in days.items() if lo <= n <= hi
+                   and date.fromisoformat(e[:10]) == _third_friday(int(e[:4]), int(e[5:7]))]
+        pool = monthly or [e for e, n in days.items() if lo <= n <= hi]
+    else:
+        lo, hi = WEEKLY_DTE
+        pool = [e for e, n in days.items() if lo <= n <= hi]
+    return min(pool, key=lambda e: days[e]) if pool else None
+
+
+def _mid(c: dict) -> float | None:
+    bid, ask = c.get("bid"), c.get("ask")
+    if bid is not None and ask is not None and ask >= bid and ask > 0:
+        return round((bid + ask) / 2, 4)
+    return c.get("mark")
+
+
+def _abs_delta(c: dict, spot: float) -> float | None:
+    import indicators
+    mid = _mid(c)
+    d, _iv = indicators.put_greeks(spot, c.get("strike"), c.get("dte"), mid,
+                                   reported_iv=c.get("volatility"))
+    if d is None and c.get("delta") is not None:
+        d = c.get("delta")
+    return round(abs(float(d)), 4) if d is not None else None
+
+
+def pick_strike(contracts: list[dict], spot: float, expiration: str) -> dict | None:
+    """At or just below the price, |delta| closest to 0.45 inside 0.40–0.50 —
+    else the closest-to-band strike that is still at/below the price and within
+    JUST_BELOW_PCT of it. A strike above the price is never returned."""
+    rows = []
+    for c in contracts:
+        k = c.get("strike")
+        if c.get("expiration") != expiration or not k or k > spot + 1e-9:
+            continue
+        if (spot - k) / spot * 100 > JUST_BELOW_PCT:
+            continue
+        mid = _mid(c)
+        if not mid or mid <= 0:
+            continue
+        d = _abs_delta(c, spot)
+        rows.append({**c, "premium_per_share": mid, "abs_delta": d})
+    if not rows:
+        return None
+    in_band = [r for r in rows if r["abs_delta"] is not None and DELTA_MIN <= r["abs_delta"] <= DELTA_MAX]
+    pool = in_band or [r for r in rows if r["abs_delta"] is not None] or rows
+
+    def dist(r):
+        return abs((r["abs_delta"] if r["abs_delta"] is not None else DELTA_TARGET) - DELTA_TARGET)
+    best = min(pool, key=lambda r: (dist(r), -r["strike"]))
+    best["in_delta_band"] = bool(in_band)
+    return best
+
+
+def checks_for(c: dict) -> dict:
+    """Spread and open-interest checks for one contract."""
+    bid, ask, prem = c.get("bid"), c.get("ask"), c.get("premium_per_share")
+    spread = round(ask - bid, 2) if bid is not None and ask is not None else None
+    spread_pct = round(spread / prem * 100, 1) if spread is not None and prem else None
+    oi = c.get("open_interest")
+    try:
+        oi = int(oi) if oi is not None else None
+    except (TypeError, ValueError):
+        oi = None
+    warnings = []
+    if spread is None:
+        warnings.append("No bid/ask quoted — check the spread before trading.")
+    elif spread > SPREAD_MAX_DOLLARS or (spread_pct is not None and spread_pct > SPREAD_MAX_PCT_OF_PREMIUM):
+        warnings.append(f"Wide spread: ${spread:.2f} ({spread_pct:.0f}% of the premium) — "
+                        f"over ${SPREAD_MAX_DOLLARS:.2f} or {SPREAD_MAX_PCT_OF_PREMIUM:.0f}%. "
+                        "Use a limit order at the mid or skip.")
+    if oi is None:
+        warnings.append("Open interest unknown at this strike.")
+    elif oi < MIN_OPEN_INTEREST:
+        warnings.append(f"Thin market: open interest {oi} (under {MIN_OPEN_INTEREST}).")
+    return {"bid": bid, "ask": ask, "spread": spread, "spread_pct_of_premium": spread_pct,
+            "open_interest": oi, "warnings": warnings}
+
+
+# ---------------------------------------------------------------------------
+# Ex-dividend (provider, else estimated from history)
+# ---------------------------------------------------------------------------
+def estimate_next_ex_date(ex_dates: list[str], today: date) -> str | None:
+    """Project the next ex-date from past ones (median gap). PURE."""
+    ds = sorted({date.fromisoformat(str(x)[:10]) for x in ex_dates if x})
+    if len(ds) < 2:
+        return None
+    gap = statistics.median((b - a).days for a, b in zip(ds, ds[1:]))
+    if gap < 20:
+        return None
+    nxt = ds[-1]
+    while nxt <= today:
+        nxt += timedelta(days=gap)
+    return nxt.isoformat()
+
+
+def ex_dividend(ticker: str, today: date | None = None) -> dict:
+    today = today or date.today()
+    ex, source = None, "unknown"
+    try:
+        import dividends
+        ev = dividends.cached_dividend(ticker) or {}
+        if ev.get("ex_date") and ev["ex_date"] >= today.isoformat():
+            ex, source = ev["ex_date"], "provider"
+    except Exception:  # noqa: BLE001
+        pass
+    if ex is None:
+        try:
+            import dividend_history
+            with dividend_history._lock:
+                rec = dividend_history._read().get(ticker.upper()) or {}
+            ex = estimate_next_ex_date([e.get("ex_date") for e in rec.get("events") or []], today)
+            source = "estimated" if ex else "unknown"
+        except Exception:  # noqa: BLE001
+            ex = None
+    days = (date.fromisoformat(ex) - today).days if ex else None
+    return {"ex_date": ex, "days": days, "source": source,
+            "note": "Puts are usually assigned AFTER the ex-dividend date, not before — "
+                    "the dividend goes to whoever owns the shares on the ex-date."}
+
+
+# ---------------------------------------------------------------------------
+# Campaigns (pure over the derived execution log)
+# ---------------------------------------------------------------------------
+def campaigns(executions: list[dict], tickers: set[str] | None = None) -> list[dict]:
+    """Group put events into campaigns: the run of puts on one fund up to (and
+    including) an assignment. Counts flywheel-tagged puts, and untagged puts on
+    deck funds (puts adopted from Schwab carry no tag)."""
+    by_ticker: dict[str, dict] = {}
+    done: list[dict] = []
+    events = sorted((e for e in executions if e.get("action") in PUT_EVENTS),
+                    key=lambda e: (str(e.get("date") or ""), str(e.get("id") or "")))
+    for e in events:
+        t = str(e.get("ticker") or "").upper()
+        strat = e.get("strategy")
+        if strat and strat != STRATEGY:
+            continue
+        if not strat and tickers is not None and t not in tickers:
+            continue
+        camp = by_ticker.get(t)
+        if camp is None:
+            camp = by_ticker[t] = {"ticker": t, "puts": [], "status": "open",
+                                   "started": str(e.get("date") or "")[:10]}
+        a = e.get("action")
+        if a == "put_opened":
+            camp["puts"].append({
+                "id": e.get("id"), "opened": str(e.get("date") or "")[:10],
+                "strike": float(e.get("strike") or 0), "expiration": e.get("expiration"),
+                "contracts": int(e.get("contracts") or 0),
+                "premium": round(float(e.get("premium_total") or 0), 2),
+                "commission": round(float(e.get("commission") or 0), 2),
+                "debit": 0.0, "outcome": "open"})
+            continue
+        leg = next((p for p in reversed(camp["puts"]) if p["outcome"] == "open"
+                    and abs(p["strike"] - float(e.get("strike") or 0)) < 1e-6
+                    and str(p["expiration"]) == str(e.get("expiration"))), None)
+        if leg is None:
+            continue
+        leg["commission"] = round(leg["commission"] + float(e.get("commission") or 0), 2)
+        if a == "put_closed":
+            leg["debit"] = round(float(e.get("debit_total") or 0), 2)
+            leg["outcome"] = "expired" if e.get("reason") == "expired_worthless" else "closed"
+            leg["closed"] = str(e.get("date") or "")[:10]
+        else:
+            leg["outcome"] = "assigned"
+            leg["closed"] = str(e.get("assignment_date") or e.get("date") or "")[:10]
+            camp["status"] = "assigned"
+            camp["assigned_strike"] = leg["strike"]
+            camp["shares"] = int(e.get("shares_received") or leg["contracts"] * LOT)
+            done.append(_finish(camp))
+            del by_ticker[t]
+    return done + [_finish(c) for c in by_ticker.values()]
+
+
+def _finish(c: dict) -> dict:
+    prem = sum(p["premium"] for p in c["puts"])
+    fees = sum(p["commission"] for p in c["puts"])
+    debit = sum(p["debit"] for p in c["puts"])
+    net = round(prem - fees - debit, 2)
+    c.update({"premium_total": round(prem, 2), "commission_total": round(fees, 2),
+              "debit_total": round(debit, 2), "net_premium": net,
+              "open_put": next((p for p in c["puts"] if p["outcome"] == "open"), None)})
+    if c["status"] == "assigned":
+        shares = c.get("shares") or LOT
+        c["adjusted_cost_basis"] = round(c["assigned_strike"] - net / shares, 4)
+    else:
+        op = c["open_put"] or (c["puts"][-1] if c["puts"] else None)
+        if op:
+            shares = (op["contracts"] or 1) * LOT
+            c["basis_if_assigned"] = round(op["strike"] - net / shares, 4)
+    return c
+
+
+# ---------------------------------------------------------------------------
+# The suggestion
+# ---------------------------------------------------------------------------
+def decide_action(light: str | None, open_put: dict | None, cash_ok: bool | None) -> tuple[str, str]:
+    """(action, why). PURE — the traffic-light rule."""
+    if open_put:
+        return "wait", (f"Your {open_put['strike']:g} put is open until {open_put['expiration']}. "
+                        "If it expires, sell next week's; if assigned, the shares join your blocks.")
+    if light == "green":
+        return "buy_shares", ("🟢 Green light: the trend is up and puts would cap you below it — "
+                              "buy the shares outright instead.")
+    if cash_ok is False:
+        return "need_cash", "Not enough cash above the call reserve to secure one contract yet."
+    return "sell_put", ("🔴🟡 The light is not green: sell a cash-secured put and get paid "
+                        "while you wait to buy at a discount.")
+
+
+def suggest(state: dict | None = None, cadence: str = "weekly", today: date | None = None,
+            fetch_chain=None) -> dict:
+    """The flywheel's current suggestion for the next block's fund. Read-only."""
+    import fund_deck
+    import index_metrics
+    import logging_handler as log
+    import strategy_mode
+    state = state if state is not None else log.load_state()
+    today = today or date.today()
+    m = index_metrics.live(state)
+    nb = m.get("next_block") or {}
+    fund = nb.get("target")
+    deck_tickers = {f["ticker"] for g in fund_deck.fund_sets(state) for f in g["funds"]}
+    camps = campaigns(log.derived_executions(state), deck_tickers)
+    light = fund_deck.current_regime()
+    out = {"authority": "none", "strategy": STRATEGY, "light": light, "fund": fund,
+           "chosen": nb.get("stage") == "chosen", "cadence": cadence, "campaigns": camps,
+           "rules": {"delta": [DELTA_MIN, DELTA_MAX], "spread_max": SPREAD_MAX_DOLLARS,
+                     "spread_max_pct": SPREAD_MAX_PCT_OF_PREMIUM, "min_open_interest": MIN_OPEN_INTEREST,
+                     "contracts": 1}}
+    if not fund:
+        out.update(action="none", why="Add funds to your deck to get a suggestion.")
+        return out
+    current = next((c for c in camps if c["ticker"] == fund and c["status"] == "open"), None)
+    open_put = (current or {}).get("open_put")
+    deed = ((m.get("funds") or {}).get(fund) or {})
+    weeklies = deed.get("cadence") == "weekly"
+    use_cad = cadence if (cadence == "monthly" or weeklies) else "monthly"
+    out["cadence"] = use_cad
+    out["ex_dividend"] = ex_dividend(fund, today)
+    import account_gate
+    cash = account_gate.resolve_operating_cash(state)
+    reserve = float(strategy_mode.position_management_reserve(state))
+    spendable = max(0.0, float(cash.get("amount") or 0) - reserve) if cash.get("amount") is not None else None
+    out["cash"] = {"amount": cash.get("amount"), "source": cash.get("source"),
+                   "reserve": round(reserve, 2), "spendable": round(spendable, 2) if spendable is not None else None}
+    price = deed.get("price")
+    est_cash_ok = (spendable >= price * LOT) if (spendable is not None and price) else None
+    action, why = decide_action(light, open_put, est_cash_ok)
+    out.update(action=action, why=why, current_campaign=current)
+    if action in ("buy_shares", "wait"):
+        return out
+    # Sell a put (or need cash): read the chain for the concrete contract.
+    try:
+        spot, contracts = (fetch_chain or _fetch_chain)(fund)
+    except Exception as e:  # noqa: BLE001 — a chain outage is a missing suggestion, not an error page
+        out["put"] = None
+        out["chain_error"] = str(e)
+        return out
+    spot = spot or price
+    exp = choose_expiration(contracts, use_cad, today)
+    pick = pick_strike(contracts, spot, exp) if (exp and spot) else None
+    if not pick:
+        out["put"] = None
+        out["chain_error"] = "No put at or just below the price with a usable quote."
+        return out
+    strike = float(pick["strike"])
+    prem = float(pick["premium_per_share"])
+    dte = max(1, (date.fromisoformat(exp[:10]) - today).days)
+    cash_req = round(strike * LOT, 2)
+    weekly_pct = prem / strike * 100 * 7 / dte
+    out["put"] = {
+        "ticker": fund, "strike": strike, "expiration": exp[:10], "dte": dte, "contracts": 1,
+        "premium_per_share": round(prem, 2), "premium_total": round(prem * LOT, 2),
+        "abs_delta": pick.get("abs_delta"), "in_delta_band": pick.get("in_delta_band"),
+        "spot": round(float(spot), 2), "below_spot_pct": round((spot - strike) / spot * 100, 2),
+        "cash_required": cash_req,
+        "cash_ok": (spendable >= cash_req) if spendable is not None else None,
+        "yield_on_cash_pct": round(prem / strike * 100, 2),
+        "weekly_yield_pct": round(weekly_pct, 3),
+        "annualized_yield_pct": round(weekly_pct * 365 / 7, 1),
+        "basis_if_assigned": round(strike - prem - ((current or {}).get("net_premium") or 0) / LOT, 2),
+        "checks": checks_for(pick),
+    }
+    if out["put"]["cash_ok"] is False:
+        out["action"], out["why"] = "need_cash", (
+            f"One contract needs ${cash_req:,.0f} of cash; you have "
+            f"${spendable:,.0f} above the call reserve.")
+    return out
+
+
+def _fetch_chain(ticker: str):
+    import data_handler
+    import schwab_api
+    today = datetime.now()
+    payload = data_handler.client().get_option_chain(
+        ticker, strike_count=40, from_date=today.strftime("%Y-%m-%d"),
+        to_date=(today + timedelta(days=MONTHLY_DTE[1] + 2)).strftime("%Y-%m-%d"))
+    return schwab_api.parse_put_chain(payload)
+
+
+def flywheel_stage(camps: list[dict], fund: str | None, blocks_owned: int) -> str:
+    """Where the wheel is for display: cash → put → shares → calls."""
+    cur = next((c for c in camps if c["ticker"] == fund and c["status"] == "open"), None)
+    if cur and cur.get("open_put"):
+        return "put"
+    if blocks_owned:
+        return "calls"
+    return "cash"

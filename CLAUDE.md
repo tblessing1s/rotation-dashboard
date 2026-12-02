@@ -134,7 +134,13 @@ Match the surrounding style; don't introduce a linter unless asked.
   Settings switch). Schwab cash deposits on the transactions feed
   (`transaction_ingest.DEPOSIT_TYPES`) are only ever OFFERED as contributions in
   the Freedom inbox (`index_deposits.py`) — booked on the operator's tap, never
-  automatically. The Fund Deck (`fund_deck.py`,
+  automatically. The CSP flywheel (`csp_flywheel.py`, Freedom's Farm "Seed bed")
+  is index mode's put strategy — separate from the CSP-entry route and the
+  dry-powder sleeve: suggestions only, one contract at/just below the price
+  (|delta| 0.40–0.50, never ITM), red/yellow light → sell a put, green → buy
+  shares; it READS the existing put events (tagged `strategy: "csp_flywheel"`)
+  and shows an adjusted basis (strike − premiums) as a display figure only — the
+  log keeps assigned shares at the strike. The Fund Deck (`fund_deck.py`,
   `swap_opportunities.py`) is read-only with zero authority, like the shadow
   metrics. Plan + decisions: `docs/audit/index-accumulation-phase0.md`.
 - **Optional deps:** `pywebpush` (web-push) and `boto3` (S3 backup) are lazily

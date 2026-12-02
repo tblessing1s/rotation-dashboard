@@ -64,6 +64,12 @@ def clean_inputs(raw: dict, defaults: dict) -> dict:
         "months": int(_num(d.get("months"), DEFAULT_MONTHS, 12, MAX_MONTHS, "Months")),
         "target_monthly": _num(d.get("target_monthly"), None, 0, 1e8, "Freedom target"),
         "fund": str(d.get("fund") or "").upper(),
+        # Buying blocks with cash-secured puts (csp_flywheel) instead of shares:
+        # cash builds to one contract's collateral, the put pays this weekly rate
+        # (% of the strike) until assigned at this chance per week.
+        "use_csp": str(d.get("use_csp")).strip().lower() in ("1", "true", "yes", "on"),
+        "put_weekly_pct": _num(d.get("put_weekly_pct"), 0.0, 0, 5, "Put premium per week"),
+        "put_assign_pct": _num(d.get("put_assign_pct"), 45.0, 5, 100, "Weekly assignment chance"),
     }
     if out["block_cost"] is None or out["income_per_block"] is None:
         raise ValueError("pick a fund with price and income data (or enter a block cost and income per block)")
@@ -87,8 +93,10 @@ def simulate(p: dict, reinvest: bool = True) -> list[dict]:
     shares = p["start_blocks"] * LOT + p["start_partial_shares"]
     cash = p["start_cash"]
     reserve = 0.0
-    contributed = income_total = reinvested_total = 0.0
+    contributed = income_total = reinvested_total = put_total = 0.0
     reinvested_month = 0.0
+    use_csp = bool(p.get("use_csp")) and p.get("put_weekly_pct", 0) > 0
+    put_weeks = 100.0 / p.get("put_assign_pct", 45.0)      # expected weeks of premium per block
     keep = (p["reinvest_pct"] / 100.0) if reinvest else 0.0
     after_tax = 1 - p["tax_rate_pct"] / 100.0
     bonus_months = _bonus_months(p["bonuses_per_year"])
@@ -101,7 +109,8 @@ def simulate(p: dict, reinvest: bool = True) -> list[dict]:
                 "passive": round(blocks * LOT * price * yield_m, 2),
                 "block_cost": round(price * LOT, 2), "reserve": round(reserve, 2),
                 "contributed": round(contributed, 2), "income_received": round(income_total, 2),
-                "reinvested": round(reinvested_total, 2), "reinvested_month": round(reinvested_month, 2)}
+                "reinvested": round(reinvested_total, 2), "reinvested_month": round(reinvested_month, 2),
+                "put_premium": round(put_total, 2)}
 
     rows.append(snap(0))
     for m in range(1, p["months"] + 1):
@@ -118,9 +127,20 @@ def simulate(p: dict, reinvest: bool = True) -> list[dict]:
         top = min(cash, max(0.0, target - reserve))
         reserve += top
         cash -= top
-        buy = int(cash // price) if price > 0 else 0
-        shares += buy
-        cash -= buy * price
+        if use_csp:
+            # Puts: one contract at a time once cash covers its collateral; the
+            # premium for the expected weeks before assignment arrives first, then
+            # the 100 shares at the strike (taken as today's price — no discount
+            # assumed). Partial shares are never bought on the way.
+            while price > 0 and cash >= price * LOT:
+                prem = price * LOT * p["put_weekly_pct"] / 100.0 * put_weeks
+                put_total += prem
+                cash += prem * after_tax - price * LOT
+                shares += LOT
+        else:
+            buy = int(cash // price) if price > 0 else 0
+            shares += buy
+            cash -= buy * price
         price *= growth_m
         rows.append(snap(m))
     return rows
@@ -136,12 +156,24 @@ def forecast(raw: dict, defaults: dict) -> dict:
     # unless those were typed in explicitly.
     pick = str(raw.get("fund") or "").upper()
     if pick and pick in (defaults.get("funds") or {}):
-        for k in ("block_cost", "income_per_block"):
-            if raw.get(k) in (None, ""):
+        for k in ("block_cost", "income_per_block", "put_weekly_pct"):
+            if raw.get(k) in (None, "") and defaults["funds"][pick].get(k) is not None:
                 raw[k] = defaults["funds"][pick][k]
     p = clean_inputs(raw, defaults)
     a = simulate(p, reinvest=True)
     b = simulate(p, reinvest=False)
+    # With puts on, the same plan buying shares directly — what the puts add.
+    csp_effect = None
+    if p.get("use_csp") and p.get("put_weekly_pct", 0) > 0:
+        base = simulate({**p, "use_csp": False}, reinvest=True)
+        tgt = p.get("target_monthly")
+        csp_effect = {
+            "put_premium_total": a[-1]["put_premium"],
+            "put_premium_10y": a[min(len(a) - 1, 120)]["put_premium"],
+            "expected_weeks_per_block": round(100.0 / p["put_assign_pct"], 1),
+            "freedom_with_puts": _first(a, tgt), "freedom_buying_shares": _first(base, tgt),
+            "blocks_end_with_puts": a[-1]["blocks"], "blocks_end_buying_shares": base[-1]["blocks"],
+        }
     lines = {"half_nut": config.MILESTONE_HALF_NUT, "quit_safe": config.MILESTONE_QUIT_SAFE,
              "freedom": p["target_monthly"]}
     ms = {k: {"line": v, "with_reinvest": _first(a, v), "without_reinvest": _first(b, v)}
@@ -157,6 +189,7 @@ def forecast(raw: dict, defaults: dict) -> dict:
             "with_reinvest": a, "without_reinvest": b, "milestones": ms, "years": years,
             "speed": {k: v for k, v in speed.items() if k != "by_year"},
             "postcards": postcards(p, a, ms, speed),
+            "csp": csp_effect,
             "note": ("A projection at today's conservative income per block — not a promise. Markets, "
                      "premiums and dividends will vary.")}
 
@@ -282,7 +315,7 @@ def needed_contribution(raw: dict, defaults: dict, by_month: int, goal: str = "f
             "reachable": True}
 
 
-PLAN_KEYS = ("fund", "start_blocks", "start_cash", "contribution_per_paycheck", "bonuses_per_year", "typical_bonus",
+PLAN_KEYS = ("fund", "start_blocks", "start_cash", "use_csp", "put_weekly_pct", "put_assign_pct", "contribution_per_paycheck", "bonuses_per_year", "typical_bonus",
              "reinvest_pct", "tax_rate_pct", "price_growth_pct_yr", "income_per_block", "months")
 MAX_PLANS = 6
 
@@ -341,6 +374,22 @@ def income_split(fund_metrics: dict) -> dict:
             "cadence": fund_metrics.get("cadence")}
 
 
+def _put_rates(state: dict) -> dict:
+    try:
+        import fund_deck
+        d = fund_deck.deck(state, warm=False)
+    except Exception:  # noqa: BLE001 — no rate means the put option just stays off
+        return {}
+    out = {}
+    for g in d.get("sets") or []:
+        for deed in g.get("deeds") or []:
+            cad = deed.get("min_cadence") or "monthly"
+            pct = (((deed.get("rent") or {}).get("yellow") or {}).get(cad) or {}).get("typical_wk_pct")
+            if pct is not None:
+                out[deed["ticker"]] = round(float(pct), 4)
+    return out
+
+
 def _chosen(state: dict) -> str:
     try:
         import index_allocation
@@ -366,6 +415,11 @@ def defaults_from_book(state: dict | None = None) -> dict:
     funds = {t: {"block_cost": x.get("block_cost"), "income_per_block": x.get("monthly_per_block"),
                  "weeklies": x.get("cadence") == "weekly", **income_split(x)}
              for t, x in (m.get("funds") or {}).items() if x.get("block_cost") and x.get("monthly_per_block")}
+    # A near-the-money put pays about what a near-the-money call does: each fund's
+    # typical yellow-light premium (% of price per week) at its shortest cycle.
+    for t, rate in _put_rates(state).items():
+        if t in funds:
+            funds[t]["put_weekly_pct"] = rate
     # Today's blocks are a mix of funds; express them in the chosen fund's terms
     # so the starting passive matches the live figure.
     start_blocks = owned
@@ -398,6 +452,9 @@ def defaults_from_book(state: dict | None = None) -> dict:
         "reinvest_pct": 100.0,
         "price_growth_pct_yr": 0.0,
         "reserve_target_pct": 2.0,
+        "use_csp": False,
+        "put_weekly_pct": (funds.get(fund) or {}).get("put_weekly_pct"),
+        "put_assign_pct": 45.0,
         "months": DEFAULT_MONTHS,
         "target_monthly": (m.get("freedom") or {}).get("gross_monthly_target"),
         "funds": funds,

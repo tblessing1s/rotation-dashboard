@@ -3390,6 +3390,24 @@ def _commit_assignment(payload, ticker, strike, contracts, stock_price, mode, pr
 # route selector already calls. One definition, two callers — a second copy here
 # would be the first place the advisory number and the booked number could drift.
 # ---------------------------------------------------------------------------
+def _put_extras(payload: dict) -> dict:
+    """Optional put fields: the strategy tag and the commission paid."""
+    out = {}
+    strat = str(payload.get("strategy") or "").strip()
+    if strat:
+        out["strategy"] = strat[:40]
+    fee = payload.get("commission")
+    if fee not in (None, ""):
+        try:
+            fee = float(fee)
+        except (TypeError, ValueError):
+            raise ValueError("commission must be a number") from None
+        if fee < 0 or fee != fee:
+            raise ValueError("commission can't be negative")
+        out["commission"] = round(fee, 2)
+    return out
+
+
 _PUT_CLOSE_REASONS = ("expired_worthless", "closed_gate_failure",
                       "closed_structural", "closed_manual")
 
@@ -3539,6 +3557,10 @@ def _put_opened(payload, ticker, strike, contracts, stock_price, mode="logged"):
         # guessed (the provider does not expose it today).
         "collateral_venue": payload.get("collateral_venue"),
         "collateral_yield_pct": payload.get("collateral_yield_pct"),
+        # Which put strategy wrote it (e.g. the index-mode put flywheel, buying by
+        # puts) and the broker commission, when the operator supplies them.
+        # Additive, display-only: nothing here changes how the put is booked.
+        **_put_extras(payload),
     }
 
     def apply(position):
@@ -3605,6 +3627,7 @@ def _put_closed(payload, ticker, strike, contracts, stock_price, mode="logged"):
         "realized_premium": round(units.total_dollars(premium_ps - debit_ps, n), 2),
         "collateral": scan_verdict.put_collateral(strike_f, n),
         "stock_price": stock_price,
+        **_put_extras(payload),
     }
 
     def apply(pos):
@@ -3675,6 +3698,7 @@ def _put_assigned(payload, ticker, strike, contracts, stock_price, mode="logged"
         "realized_premium": round(
             units.total_dollars(float(leg.get("premium_per_share") or 0), n), 2),
         "stock_price": stock_price,
+        **_put_extras(payload),
     }
 
     def apply(pos):

@@ -1,0 +1,178 @@
+"""csp_flywheel — index-mode cash-secured puts (suggestions only)."""
+import os
+import sys
+from datetime import date
+
+sys.path.insert(0, os.path.dirname(__file__))
+
+import pytest  # noqa: E402
+
+import csp_flywheel as cf  # noqa: E402
+
+TODAY = date(2026, 12, 2)           # a Wednesday
+WEEKLY = "2026-12-04"               # Friday, 2 days out
+NEXT_WEEKLY = "2026-12-11"
+MONTHLY = "2026-12-18"              # 3rd Friday of December
+
+
+def _c(strike, exp, bid, ask, delta, oi=500, dte=None):
+    return {"strike": strike, "expiration": exp, "bid": bid, "ask": ask, "delta": -delta,
+            "dte": dte if dte is not None else (date.fromisoformat(exp) - TODAY).days,
+            "open_interest": oi, "volatility": None}
+
+
+@pytest.fixture(autouse=True)
+def _reported_delta(monkeypatch):
+    # Use the chain's reported delta so the band is exact in tests.
+    import indicators
+    monkeypatch.setattr(indicators, "put_greeks", lambda *a, **k: (None, None))
+
+
+CHAIN = [
+    _c(225, WEEKLY, 2.90, 3.00, 0.62),      # above spot: in the money — never
+    _c(220, WEEKLY, 1.20, 1.26, 0.47),      # at/just below, in band
+    _c(219, WEEKLY, 0.95, 1.00, 0.41),
+    _c(210, WEEKLY, 0.10, 0.12, 0.08),      # too far below
+    _c(220, NEXT_WEEKLY, 2.00, 2.08, 0.48),
+    _c(220, MONTHLY, 3.40, 3.70, 0.46, oi=40),
+]
+SPOT = 220.5
+
+
+def test_expirations_weekly_by_default_monthly_on_request():
+    assert cf.choose_expiration(CHAIN, "weekly", TODAY) == WEEKLY
+    assert cf.choose_expiration(CHAIN, "monthly", TODAY) == MONTHLY
+    assert cf.choose_expiration([_c(220, "2027-03-19", 1, 1.1, 0.45)], "weekly", TODAY) is None
+
+
+def test_strike_at_or_just_below_never_in_the_money():
+    p = cf.pick_strike(CHAIN, SPOT, WEEKLY)
+    assert p["strike"] == 220 and p["in_delta_band"] and p["abs_delta"] == 0.47
+    assert p["premium_per_share"] == pytest.approx(1.23)
+    # Only an ITM strike available -> nothing, never the ITM put.
+    assert cf.pick_strike([_c(225, WEEKLY, 2.9, 3.0, 0.62)], SPOT, WEEKLY) is None
+    # Nothing in band -> closest to 0.45 that is still at/below and within 3%.
+    p2 = cf.pick_strike([_c(219, WEEKLY, 0.6, 0.65, 0.33), _c(215, WEEKLY, 0.3, 0.32, 0.2)], SPOT, WEEKLY)
+    assert p2["strike"] == 219 and p2["in_delta_band"] is False
+
+
+def test_spread_and_open_interest_checks():
+    ok = cf.checks_for({"bid": 1.20, "ask": 1.26, "premium_per_share": 1.23, "open_interest": 500})
+    assert ok["warnings"] == [] and ok["spread"] == 0.06
+    wide = cf.checks_for({"bid": 1.00, "ask": 1.15, "premium_per_share": 1.075, "open_interest": 500})
+    assert any("Wide spread" in w for w in wide["warnings"])           # $0.15 > $0.10
+    pct = cf.checks_for({"bid": 0.40, "ask": 0.48, "premium_per_share": 0.44, "open_interest": 500})
+    assert any("Wide spread" in w for w in pct["warnings"])            # 18% of premium
+    thin = cf.checks_for({"bid": 3.40, "ask": 3.45, "premium_per_share": 3.425, "open_interest": 40})
+    assert any("open interest 40" in w for w in thin["warnings"])
+
+
+def test_traffic_light_rule():
+    assert cf.decide_action("red", None, True)[0] == "sell_put"
+    assert cf.decide_action("yellow", None, True)[0] == "sell_put"
+    assert cf.decide_action("green", None, True)[0] == "buy_shares"
+    assert cf.decide_action("green", {"strike": 220, "expiration": WEEKLY}, True)[0] == "wait"
+    assert cf.decide_action("red", None, False)[0] == "need_cash"
+
+
+def test_next_ex_date_estimated_from_history():
+    past = ["2025-12-19", "2026-03-20", "2026-06-19", "2026-09-18"]
+    assert cf.estimate_next_ex_date(past, TODAY) == "2026-12-18"
+    assert cf.estimate_next_ex_date(["2026-09-18"], TODAY) is None
+
+
+def _ev(action, d, **kw):
+    return {"action": action, "date": d, "ticker": "IWM", "id": f"{action}-{d}", **kw}
+
+
+def test_campaign_premiums_commissions_outcomes_and_adjusted_basis():
+    execs = [
+        _ev("put_opened", "2026-11-02", strike=220, expiration="2026-11-06", contracts=1,
+            premium_total=150.0, commission=0.65, strategy="csp_flywheel"),
+        _ev("put_closed", "2026-11-06", strike=220, expiration="2026-11-06", reason="expired_worthless"),
+        _ev("put_opened", "2026-11-09", strike=218, expiration="2026-11-13", contracts=1,
+            premium_total=120.0, commission=0.65),
+        _ev("put_assigned", "2026-11-13", strike=218, expiration="2026-11-13", shares_received=100,
+            assignment_date="2026-11-13"),
+        _ev("put_opened", "2026-11-16", strike=221, expiration="2026-11-20", contracts=1,
+            premium_total=110.0, commission=0.65),
+        {"action": "put_opened", "date": "2026-11-16", "ticker": "NVDA", "strike": 120,
+         "expiration": "2026-11-20", "contracts": 1, "premium_total": 300.0},   # not a deck fund
+        {"action": "put_opened", "date": "2026-11-16", "ticker": "IWM", "strike": 200,
+         "expiration": "2026-11-20", "contracts": 1, "premium_total": 50.0,
+         "strategy": "csp_dry_powder"},                                          # other strategy
+    ]
+    camps = cf.campaigns(execs, {"IWM", "SPY"})
+    assert [c["status"] for c in camps] == ["assigned", "open"]
+    done, cur = camps
+    assert [p["outcome"] for p in done["puts"]] == ["expired", "assigned"]
+    assert done["premium_total"] == 270.0 and done["commission_total"] == 1.3
+    assert done["net_premium"] == 268.7
+    assert done["adjusted_cost_basis"] == pytest.approx(218 - 268.7 / 100, abs=1e-4)
+    assert cur["open_put"]["strike"] == 221 and cur["basis_if_assigned"] == pytest.approx(221 - 109.35 / 100)
+    assert cf.flywheel_stage(camps, "IWM", 1) == "put"
+    assert cf.flywheel_stage(camps[:1], "IWM", 1) == "calls"
+    assert cf.flywheel_stage([], "IWM", 0) == "cash"
+
+
+def test_put_extras_validation():
+    import executor
+    assert executor._put_extras({"strategy": "csp_flywheel", "commission": "0.65"}) == \
+        {"strategy": "csp_flywheel", "commission": 0.65}
+    assert executor._put_extras({}) == {}
+    with pytest.raises(ValueError):
+        executor._put_extras({"commission": -1})
+
+
+def test_suggest_end_to_end_with_a_stubbed_chain(tmp_path, monkeypatch):
+    import account_gate
+    import config
+    import fund_deck
+    import index_metrics
+    import strategy_mode
+    monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(config, "STATE_PATH", str(tmp_path / "state.json"))
+    monkeypatch.setattr(config, "_demo_mode", False)
+    monkeypatch.setattr(index_metrics, "live", lambda st, deck=None: {
+        "next_block": {"target": "IWM", "stage": "chosen"},
+        "funds": {"IWM": {"price": 220.5, "cadence": "weekly"}}})
+    monkeypatch.setattr(account_gate, "resolve_operating_cash", lambda st: {"amount": 30000.0, "source": "schwab"})
+    monkeypatch.setattr(strategy_mode, "position_management_reserve", lambda st: 1000.0)
+    monkeypatch.setattr(cf, "ex_dividend", lambda t, today=None: {"ex_date": "2026-12-18", "days": 16})
+    for light, action in (("red", "sell_put"), ("green", "buy_shares")):
+        monkeypatch.setattr(fund_deck, "current_regime", lambda light=light: light)
+        out = cf.suggest({"metadata": {}, "executions": []}, today=TODAY,
+                         fetch_chain=lambda t: (SPOT, CHAIN))
+        assert out["action"] == action and out["fund"] == "IWM" and out["chosen"]
+    monkeypatch.setattr(fund_deck, "current_regime", lambda: "yellow")
+    out = cf.suggest({"metadata": {}, "executions": []}, today=TODAY, fetch_chain=lambda t: (SPOT, CHAIN))
+    put = out["put"]
+    assert put["strike"] == 220 and put["expiration"] == WEEKLY and put["contracts"] == 1
+    assert put["cash_required"] == 22000.0 and put["cash_ok"] is True
+    assert put["premium_total"] == 123.0 and put["checks"]["warnings"] == []
+    # Not enough cash above the reserve for one contract.
+    monkeypatch.setattr(account_gate, "resolve_operating_cash", lambda st: {"amount": 15000.0, "source": "schwab"})
+    assert cf.suggest({"metadata": {}, "executions": []}, today=TODAY,
+                      fetch_chain=lambda t: (SPOT, CHAIN))["action"] == "need_cash"
+    # A chain outage is a missing suggestion, not an error.
+    monkeypatch.setattr(account_gate, "resolve_operating_cash", lambda st: {"amount": 30000.0, "source": "schwab"})
+    bad = cf.suggest({"metadata": {}, "executions": []}, today=TODAY,
+                     fetch_chain=lambda t: (_ for _ in ()).throw(RuntimeError("down")))
+    assert bad["put"] is None and "down" in bad["chain_error"]
+
+
+def test_inbox_cards_sell_a_put_or_log_the_outcome():
+    import game
+    metrics = {"next_block": {"target": "IWM"}, "blocks_owned_total": 0,
+               "funds": {"IWM": {"price": 220.0}}}
+    st = {"metadata": {}, "executions": []}
+    cards = game._csp_cards(st, metrics, "red", 30000.0, TODAY)
+    assert [c["kind"] for c in cards] == ["csp"] and "Sell a put on IWM" in cards[0]["title"]
+    assert cards[0]["cta"]["scene"] == "farm"
+    assert game._csp_cards(st, metrics, "green", 30000.0, TODAY) == []      # green: buy outright
+    assert game._csp_cards(st, metrics, "red", 10000.0, TODAY) == []        # not enough cash
+    st["executions"] = [{"action": "put_opened", "date": "2026-11-23", "ticker": "IWM", "id": "p1",
+                         "strike": 220, "expiration": "2026-11-27", "contracts": 1,
+                         "premium_total": 120.0}]
+    out = game._csp_cards(st, metrics, "red", 30000.0, TODAY)
+    assert len(out) == 1 and out[0]["urgent"] and "how did it end" in out[0]["title"]

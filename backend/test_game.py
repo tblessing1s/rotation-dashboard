@@ -191,7 +191,7 @@ def test_game_modules_are_never_imported_by_the_decision_path():
                 "recommendation_auto_execute.py", "autopilot.py", "alerts.py"):
         with open(os.path.join(here, mod)) as f:
             src = f.read()
-        for name in ("import game", "index_achievements", "index_income", "index_sync", "index_forecast"):
+        for name in ("import game", "index_achievements", "index_income", "index_sync", "index_forecast", "csp_flywheel"):
             assert name not in src, (mod, name)
 
 

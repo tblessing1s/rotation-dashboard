@@ -333,6 +333,55 @@ def recent_light_change(today: date) -> dict | None:
     return None
 
 
+def _csp_brief(state, metrics, light, spendable, today) -> dict:
+    """The put flywheel at a glance for the Farm (no option-chain call here — the
+    Farm's put panel fetches the live suggestion itself)."""
+    try:
+        import csp_flywheel
+        import fund_deck
+        tickers = {f["ticker"] for g in fund_deck.fund_sets(state) for f in g["funds"]}
+        camps = csp_flywheel.campaigns(log.derived_executions(state), tickers)
+        fund = (metrics.get("next_block") or {}).get("target")
+        owned = int(metrics.get("blocks_owned_total") or 0)
+        return {"campaigns": camps, "fund": fund, "light": light,
+                "stage": csp_flywheel.flywheel_stage(camps, fund, owned),
+                "premium_total": round(sum(c["net_premium"] for c in camps), 2)}
+    except Exception:  # noqa: BLE001 — the game never fails on the put panel
+        return {"campaigns": [], "fund": None, "light": light, "stage": "cash", "premium_total": 0.0}
+
+
+def _csp_cards(state, metrics, light, spendable, today) -> list[dict]:
+    """Inbox nudges from the put flywheel: an open put about to expire (log how it
+    ended), or — light red/yellow, no put open, cash for one contract — sell one."""
+    brief = _csp_brief(state, metrics, light, spendable, today)
+    fund = brief["fund"]
+    cards = []
+    cur = next((c for c in brief["campaigns"] if c["ticker"] == fund and c["status"] == "open"), None)
+    op = (cur or {}).get("open_put")
+    if op:
+        try:
+            days = (date.fromisoformat(str(op["expiration"])[:10]) - today).days
+        except ValueError:
+            days = None
+        if days is not None and days <= 0:
+            cards.append({"id": f"csp-outcome-{fund}-{op['expiration']}", "kind": "csp", "urgent": True,
+                          "title": f"{fund} {op['strike']:g} put expired {op['expiration']}: how did it end?",
+                          "body": "Log it as expired (then sell next week's put) or assigned (the 100 "
+                                  "shares join your blocks).",
+                          "cta": {"type": "scene", "scene": "farm", "label": "Log the outcome", "ticker": fund}})
+        return cards
+    price = ((metrics.get("funds") or {}).get(fund) or {}).get("price")
+    if fund and light in ("red", "yellow") and price and spendable is not None \
+            and spendable >= price * config.SHARES_PER_LOT:
+        cards.append({"id": f"csp-sell-{fund}-{today.isoformat()}", "kind": "csp",
+                      "title": f"Sell a put on {fund} — get paid while you wait",
+                      "body": f"The light is {light}: a cash-secured put at or just below the price "
+                              f"pays you now and buys the block at a discount if assigned. One contract "
+                              f"needs about ${price * config.SHARES_PER_LOT:,.0f}.",
+                      "cta": {"type": "scene", "scene": "farm", "label": "See the put", "ticker": fund}})
+    return cards
+
+
 def _deposits(state: dict) -> list[dict]:
     try:
         import index_deposits
@@ -428,7 +477,8 @@ def view(state: dict | None = None, today: date | None = None) -> dict:
         "deals": (metrics.get("allocation") or {}).get("deals", []),
         # Schwab deposits waiting for a tap (paycheck / bonus / not a contribution).
         "deposits": _deposits(state),
-        "cards": decision_cards(metrics=metrics, advice=advice, swaps=deck.get("swaps") or {},
+        "csp": _csp_brief(state, metrics, deck.get("regime"), spendable, today),
+        "cards": _csp_cards(state, metrics, deck.get("regime"), spendable, today) + decision_cards(metrics=metrics, advice=advice, swaps=deck.get("swaps") or {},
                                 achievements=ach, spendable=spendable,
                                 light_change=recent_light_change(today), today=today,
                                 bonus=_recent_bonus(state, today)),

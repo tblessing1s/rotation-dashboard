@@ -1759,3 +1759,33 @@ rotation) until cleared ("Back to automatic"). Validated against the deck;
 advisory like the rest of allocation — it only names where new shares go. The
 compare table adds calls %/yr, dividends %/yr, income return %/yr and the 1-year
 price move, at each fund's tradeable cycle.
+
+## CSP flywheel (2026-12-02)
+
+Index mode's cash-secured-put strategy: get paid while waiting to buy an ETF;
+if assigned, own the block at a discount. `csp_flywheel.py`, SUGGESTIONS ONLY.
+
+Decisions (Travis, 2026-12-02): (1) the permanent log keeps assigned shares at
+the STRIKE and premium as income (HARD_CFM_RULE); "adjusted cost basis = strike −
+premiums (after commissions and buy-backs)" is a display figure per campaign;
+(2) one contract per suggestion; (3) warn below 100 open interest; (4) ETF
+ex-dates estimated from dividend history when the provider has none (labelled);
+(5) lives on the Farm ("Seed bed").
+
+Rules: next block's fund (⭐ pick or automatic); next weekly (1–10 DTE) by
+default, monthly (3rd Friday, 14–45 DTE) optional, monthly-only funds use
+monthly; strike at/below the price within 3%, |delta| closest to 0.45 inside
+0.40–0.50, never above the price; cash required strike × 100 must fit above the
+call reserve; light RED/YELLOW → sell a put, GREEN with no put open → buy shares;
+spread warning over $0.10 or 10% of the premium; ex-dividend days with the
+"assigned after the ex-date" note.
+
+Tracking: campaigns = puts on one fund up to an assignment (flywheel-tagged, or
+untagged puts on deck funds — Schwab adoptions carry no tag); per put premium,
+commission, outcome; per campaign premium, fees, net, adjusted basis. Put events
+gain optional `strategy` and `commission` fields (additive).
+
+Forecast: "Buy blocks with puts" — cash builds to one contract, premium at the
+fund's typical near-the-money weekly rate (yellow-light call yield at its
+shortest cycle) for 100/assign% weeks (default 45% → ~2.2 weeks), then the block.
+Compared against buying shares directly. The green-light rule is not modelled.

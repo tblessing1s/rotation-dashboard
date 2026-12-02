@@ -432,6 +432,27 @@ export default function ForecastScene() {
               {[10, 15, 20, 30, 40].map((y) => <option key={y} value={y * 12}>{y} years</option>)}
             </select>
           </Field>
+          <Field label="Buy blocks with puts (CSP)" hint="cash builds to one contract, then a put pays you until assigned">
+            <select className={box} value={v?.use_csp ? "yes" : "no"}
+                    onChange={(e) => setV((x) => ({ ...x, use_csp: e.target.value === "yes" }))}>
+              <option value="no">No — buy shares</option>
+              <option value="yes">Yes — sell puts</option>
+            </select>
+          </Field>
+          {v?.use_csp && (
+            <>
+              <Field label="Put premium (%/wk of strike)"
+                     hint={(d.funds || {})[v?.fund]?.put_weekly_pct != null
+                       ? `${v.fund} typical: ${fmt((d.funds || {})[v.fund].put_weekly_pct, 2)}%` : "near-the-money weekly"}>
+                <input className={box} inputMode="decimal"
+                       placeholder={String((d.funds || {})[v?.fund]?.put_weekly_pct ?? "")}
+                       value={v?.put_weekly_pct ?? ""} onChange={set("put_weekly_pct")} />
+              </Field>
+              <Field label="Chance assigned each week (%)" hint="≈ the delta you sell (0.45)">
+                <input className={box} inputMode="numeric" value={v?.put_assign_pct ?? 45} onChange={set("put_assign_pct")} />
+              </Field>
+            </>
+          )}
         </div>
         <div className="mt-3 flex items-center gap-3">
           <button type="button" onClick={go} disabled={busy}
@@ -474,6 +495,36 @@ export default function ForecastScene() {
         </div>
       </div>
 
+      {data.csp && (
+        <div className="rounded-2xl border border-emerald-500/40 bg-emerald-900/15 p-3">
+          <div className="text-sm font-bold text-slate-200">🌱 Buying blocks with puts</div>
+          <div className="mt-1 grid grid-cols-2 gap-2 text-center sm:grid-cols-4">
+            <div className="rounded-xl bg-slate-950/60 p-2">
+              <div className="text-[10px] text-slate-500">Put premium, 10 yrs</div>
+              <div className="text-base font-black text-emerald-300">{money(data.csp.put_premium_10y)}</div>
+            </div>
+            <div className="rounded-xl bg-slate-950/60 p-2">
+              <div className="text-[10px] text-slate-500">Put premium, {Math.round(inp.months / 12)} yrs</div>
+              <div className="text-base font-black text-emerald-300">{money(data.csp.put_premium_total)}</div>
+            </div>
+            <div className="rounded-xl bg-slate-950/60 p-2">
+              <div className="text-[10px] text-slate-500">Free in (puts)</div>
+              <div className="text-base font-black text-slate-100">{when(data.csp.freedom_with_puts)}</div>
+            </div>
+            <div className="rounded-xl bg-slate-950/60 p-2">
+              <div className="text-[10px] text-slate-500">Free in (buying shares)</div>
+              <div className="text-base font-black text-slate-300">{when(data.csp.freedom_buying_shares)}</div>
+            </div>
+          </div>
+          <div className="mt-2 text-[11px] text-slate-400">
+            Each block: about {fmt(data.csp.expected_weeks_per_block, 1)} weeks of put premium before assignment.
+            In {Math.round(inp.months / 12)} years: {data.csp.blocks_end_with_puts} blocks with puts vs{" "}
+            {data.csp.blocks_end_buying_shares} buying shares. Puts only pay while a full block's cash is waiting,
+            so they add a little each block rather than changing the whole plan. The 🟢 green-light rule (buy shares
+            instead) isn't modelled — this assumes every block is bought by a put.
+          </div>
+        </div>
+      )}
       <SpeedPanel data={data} />
       <GoalPlanner inputs={v} current={v?.contribution_per_paycheck} freedomMonth={ms.freedom?.with_reinvest}
                    onUse={applyPerPaycheck} />

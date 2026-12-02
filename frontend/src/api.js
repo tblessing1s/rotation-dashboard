@@ -586,6 +586,8 @@ export const api = {
   indexForecastDefaults: () => request("/api/index/forecast"),
   // The book vs Schwab (cash, index-fund shares, trades to adopt) — read-only.
   indexSync: () => request("/api/index/sync"),
+  // The CSP flywheel's suggestion + put campaigns (suggestions only).
+  indexCsp: (cadence = "weekly") => request(`/api/index/csp?cadence=${encodeURIComponent(cadence)}`),
   // Schwab deposits -> one-tap contributions (paycheck / bonus / not one).
   indexDeposits: () => request("/api/index/deposits"),
   logDeposit: (transactionId, kind) =>
