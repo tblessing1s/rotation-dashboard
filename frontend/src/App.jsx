@@ -347,7 +347,7 @@ export default function App() {
   return (
     <div className="min-h-full bg-slate-950 text-slate-100">
       <Navbar tabs={visibleTabs} active={tab} onChange={goToTab} regimeStatus={regimeStatus}
-              onLogout={logout} alertCount={alertCount}
+              alertCount={alertCount}
               onAlertsClick={() => setAlertsOpen(true)}
               accounts={accountRegistry?.accounts}
               accountId={accountId} accountBusy={accountBusy}
@@ -452,7 +452,7 @@ export default function App() {
                            onTogglePosture={togglePosture}
                            accountRegistry={accountRegistry} accountId={accountId}
                            onSelectAccount={switchAccount}
-                           onAccountsChanged={loadAccounts} />
+                           onAccountsChanged={loadAccounts} onLogout={logout} />
             )}
           </>
         )}

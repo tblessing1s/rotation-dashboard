@@ -34,7 +34,7 @@ export default function AccountSwitcher({ accounts = [], activeId, busy, onSelec
         onClick={() => setOpen((v) => !v)}
         disabled={busy}
         title="Switch account — every tab reads the selected book"
-        className="flex max-w-[9rem] items-center gap-1.5 rounded-full border border-sky-500/40 bg-sky-500/10 px-2.5 py-1.5 text-xs font-semibold text-sky-200 transition hover:bg-sky-500/20 disabled:opacity-50 sm:max-w-[14rem]"
+        className="flex max-w-[7.5rem] items-center gap-1.5 rounded-full border border-sky-500/40 bg-sky-500/10 px-2.5 py-1.5 text-xs font-semibold text-sky-200 transition hover:bg-sky-500/20 disabled:opacity-50 sm:max-w-[14rem]"
       >
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4 shrink-0">
           <path strokeLinecap="round" strokeLinejoin="round"

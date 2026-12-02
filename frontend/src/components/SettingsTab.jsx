@@ -115,7 +115,7 @@ function StrategyModeRow() {
 
 export default function SettingsTab({ demo, modeBusy, onToggleDemo, posture, postureBusy,
                                      onTogglePosture, accountRegistry, accountId,
-                                     onSelectAccount, onAccountsChanged }) {
+                                     onSelectAccount, onAccountsChanged, onLogout }) {
   const [summary, setSummary] = React.useState(null);
   React.useEffect(() => {
     api.accountsSummary(true).then(setSummary).catch(() => setSummary(null));
@@ -180,6 +180,16 @@ export default function SettingsTab({ demo, modeBusy, onToggleDemo, posture, pos
         </p>
         <DataHealth />
       </Section>
+
+      {onLogout && (
+        <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/40 px-4 py-3">
+          <div className="text-sm text-slate-400">Signed in to the CFM dashboard</div>
+          <button type="button" onClick={onLogout}
+                  className="rounded-full border border-rose-700/60 bg-rose-500/10 px-4 py-1.5 text-sm font-semibold text-rose-200 transition hover:bg-rose-500/20">
+            Sign out
+          </button>
+        </div>
+      )}
     </div>
   );
 }
