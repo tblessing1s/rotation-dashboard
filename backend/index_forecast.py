@@ -335,6 +335,7 @@ def income_split(fund_metrics: dict) -> dict:
     return {"calls_per_block": calls,
             "dividends_per_block": round(float(div), 2) if div is not None else 0.0,
             "calls_source": fund_metrics.get("juice_source"),
+            "dividends_source": fund_metrics.get("dividend_basis"),
             "realized_weeks": fund_metrics.get("realized_weeks_held"),
             "depth": fund_metrics.get("depth"),
             "cadence": fund_metrics.get("cadence")}

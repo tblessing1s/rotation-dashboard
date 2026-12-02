@@ -180,7 +180,9 @@ def dividend_month_per_block(records: list[dict], deed: dict, today: date) -> tu
                   if r["pay_day"] > today - timedelta(days=365))
         return round(ttm * LOT / 12.0, 2), "booked_ttm"
     v = deed.get("dividend_per_block_month") if deed else None
-    return (float(v) if v is not None else None), ("quoted_yield" if v is not None else "unknown")
+    if v is None:
+        return None, "unknown"
+    return float(v), (deed.get("dividend_source") or "quoted_yield")
 
 
 def fund_metrics(ticker: str, *, shares: int, price: float | None, price_source: str,

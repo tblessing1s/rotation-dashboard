@@ -1742,3 +1742,12 @@ usual logged paycheck; a same-amount hand-logged contribution within 4 days is
 flagged as a likely duplicate). A tap books the normal index_ledger contribution;
 log or dismiss records the transaction id in the ingestion dedupe ledger. Never
 auto-booked (NO_AUTO_REMEDIATION).
+
+**Average dividend per fund (2026-12-02).** `dividend_history.py` pulls each
+deck fund's real dividend history (Alpha Vantage `DIVIDENDS`, which covers ETFs;
+LIVE_VERIFY on field names), cached a week, and averages the per-share payouts
+over the last 3 FULL calendar years (the year in progress never counts). The
+deed's dividend per block now prefers that average over the one-day quoted
+yield; the metrics order is: your own booked dividends (after a year held) →
+3-year average → quoted yield → unknown. Shown on the Fund Deck card and in the
+Future split. Display/forecast only.

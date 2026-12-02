@@ -348,7 +348,7 @@ def gross_monthly_target(settings: dict) -> float | None:
 
 def build_deed(ticker: str, df: pd.DataFrame | None, annual_div_pct: float | None,
                *, shares_owned: int, settings: dict, weeklies: bool | None,
-               weeklies_known: bool) -> dict:
+               weeklies_known: bool, div_history: dict | None = None) -> dict:
     """One fund's deed card. PURE — every input is passed in."""
     lot = config.SHARES_PER_LOT
     deed = {"ticker": ticker, "model": "estimate", "data_ok": False,
@@ -379,9 +379,24 @@ def build_deed(ticker: str, df: pd.DataFrame | None, annual_div_pct: float | Non
     deed["volatility_pct"] = None if pd.isna(hv) else round(float(hv) * 100, 1)
     deed["max_drawdown_1y_pct"] = _max_drawdown_pct(closes.tail(252))
 
-    # Dividends per block.
-    div_month = (annual_div_pct / 100.0 * spot * lot / 12.0
-                 if annual_div_pct is not None else None)
+    # Dividends per block: the fund's real average over the last full years when
+    # its history is known (dividend_history), else today's quoted yield.
+    avg = (div_history or {}).get("avg_annual_per_share")
+    if avg:
+        div_month = avg * lot / 12.0
+        deed.update({"dividend_source": "avg_history",
+                     "dividend_avg_annual_per_share": avg,
+                     "dividend_avg_years": (div_history or {}).get("years_used"),
+                     "dividend_ttm_per_share": (div_history or {}).get("ttm_per_share"),
+                     "dividend_by_year": (div_history or {}).get("by_year"),
+                     "dividend_avg_yield_pct": round(avg / spot * 100, 2),
+                     "dividend_known": True})
+        if annual_div_pct is None:
+            annual_div_pct = round(avg / spot * 100, 4)   # also feeds the call model's q
+    else:
+        div_month = (annual_div_pct / 100.0 * spot * lot / 12.0
+                     if annual_div_pct is not None else None)
+        deed["dividend_source"] = "quoted_yield" if div_month is not None else "unknown"
     deed["dividend_per_block_month"] = round(div_month, 2) if div_month is not None else None
 
     # Rent: per depth x cadence, typical (median) model call income per block.
@@ -449,6 +464,7 @@ def _warm(tickers: list[str]) -> None:
             return
         try:
             import data_handler
+            import dividend_history
             import dividends
             import weeklies
             for t in tickers:
@@ -456,6 +472,7 @@ def _warm(tickers: list[str]) -> None:
                     data_handler.get_daily(t)
                     weeklies.has_weeklies(t)
                     dividends.yield_for(t)
+                    dividend_history.refresh(t)
                 except Exception:  # noqa: BLE001 — warming is best-effort
                     pass
         finally:
@@ -473,11 +490,14 @@ def current_regime() -> str | None:
 
 def deck(state: dict | None = None, *, warm: bool = True) -> dict:
     """Every deed, grouped by color set, plus the settings and the regime default."""
+    import alpha_vantage
     import data_handler
+    import dividend_history
     import dividends
     import weeklies
 
     state = state if state is not None else log.load_state()
+    av = alpha_vantage.configured()
     settings = resolve(state)
     held = owned_shares(state)
     cold: list[str] = []
@@ -490,10 +510,13 @@ def deck(state: dict | None = None, *, warm: bool = True) -> dict:
             df = data_handler.get_daily(t)
             q = dividends.cached_annual_yield_pct(t, state)
             found, wk = weeklies.cached(t)
-            if df is None or df.empty or q is None or not found:
+            hist = dividend_history.cached_summary(t)
+            if (df is None or df.empty or q is None or not found
+                    or (av and not dividend_history.is_fresh(t))):
                 cold.append(t)
             deed = build_deed(t, df, q, shares_owned=held.get(t, 0),
-                              settings=settings, weeklies=wk, weeklies_known=found)
+                              settings=settings, weeklies=wk, weeklies_known=found,
+                              div_history=hist)
             deed["role"] = fund["role"]
             deeds.append(deed)
         sets.append({"key": group["key"], "name": group["name"],
