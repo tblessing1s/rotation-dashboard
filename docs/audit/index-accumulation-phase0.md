@@ -1837,3 +1837,21 @@ adjusted-basis floor when it would sit below it, on the next weekly (monthly for
 funds without weeklies) — model premium, advisory. Shown on the Farm's empty plot
 ("Plant: 504 call · 12-18 ≈ $252") and as a 📬 card for 14 days after the
 assignment ("plant its first call", opening the ticket).
+
+**Flywheel outcomes with fewer taps (2026-12-02).** `csp_outcomes.py`.
+*Expired worthless* — recorded automatically (scheduler, every 30 min, per account)
+only when every piece of evidence holds: the expiration has passed; a Schwab
+holdings snapshot taken after that day's close (reconciliation, broker_ok) no
+longer shows the put; Schwab's share count still matches the log; nothing
+assignment-like on the transaction feed; the fund closed at/above the strike on
+expiry. Otherwise the operator's "how did it end?" card stays. Booked through
+`executor.book_flywheel_put_expired` (booking only — never the placement path,
+even with put placement enabled), tagged `booked_by: auto_expiry`, and pushed.
+Never in demo. *Assigned* — one tap: the Seed bed and the inbox show "Schwab shows
+your IWM 498 put was assigned → Confirm"; `adopt_assignment` books put_assigned
+and marks the transaction ingested (NO_AUTO_REMEDIATION kept: a human tap).
+
+BUG FIXED: transaction ingestion recognized assignments and unrecognized put
+activity but stored only counts in `ingestion.last`, so the PUT_ASSIGNED /
+PUT_ACTIVITY_UNRECOGNIZED alerts never saw them. Both are now persisted
+(assignments kept until adopted, like deposits).

@@ -3405,10 +3405,23 @@ def _put_extras(payload: dict) -> dict:
         if fee < 0 or fee != fee:
             raise ValueError("commission can't be negative")
         out["commission"] = round(fee, 2)
-    for k in ("roll_id", "broker_order_id"):
+    for k in ("roll_id", "broker_order_id", "booked_by"):
         v = str(payload.get(k) or "").strip()
         if v:
             out[k] = v[:80]
+    return out
+
+
+def book_flywheel_put_expired(ticker: str, strike: float, expiration: str, contracts: int,
+                              booked_by: str = "auto_expiry") -> dict:
+    """Record a flywheel put that EXPIRED WORTHLESS (csp_outcomes, on Schwab
+    evidence). Booking only — an expired option has nothing to trade, so this
+    never goes through the placement path even when put placement is enabled."""
+    stock_price, _src = _capture_price(ticker, None, at_order_time=False)
+    out = _put_closed({"reason": "expired_worthless", "expiration": expiration,
+                       "strategy": "csp_flywheel", "booked_by": booked_by},
+                      ticker, strike, contracts, stock_price)
+    _heal_positions([ticker])
     return out
 
 

@@ -884,6 +884,18 @@ def _persist_report(state: dict, report: dict) -> None:
         deps[d["transaction_id"]] = d
     ing["deposit_proposals"] = [d for t, d in deps.items() if t not in already]
 
+    # Assignments and unrecognized put activity (schema v22) — the alert engine
+    # reads these. They used to live only on the in-memory report (the stored
+    # `last` kept just counts), so the PUT_ASSIGNED page never saw them. Keep each
+    # open assignment until it is adopted (its transaction id ingested), like the
+    # deposits; unrecognized activity is the latest run's, surfaced every run.
+    assigns = {a["transaction_id"]: a for a in ing.get("assignment_proposals") or []}
+    for a in report.get("assignment_proposals") or []:
+        assigns[a["transaction_id"]] = a
+    ing["assignment_proposals"] = [a for t, a in assigns.items() if t not in already]
+    ing["last"]["assignment_proposals"] = ing["assignment_proposals"]
+    ing["last"]["unrecognized_put_activity"] = list(report.get("unrecognized_put_activity") or [])
+
 
 # ---------------------------------------------------------------------------
 # Fetch wrapper

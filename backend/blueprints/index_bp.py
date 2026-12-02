@@ -181,6 +181,22 @@ def api_index_csp():
         return _err(e)
 
 
+@index_bp.route("/api/index/csp/assignment", methods=["POST"])
+def api_index_csp_assignment():
+    """One tap: confirm an assignment Schwab reported ({transaction_id}) — books
+    put_assigned at the strike (csp_outcomes.adopt_assignment)."""
+    try:
+        import csp_outcomes
+        tid = (request.get_json(silent=True) or {}).get("transaction_id")
+        if not tid:
+            raise ValueError("transaction_id is required")
+        return jsonify(csp_outcomes.adopt_assignment(str(tid)))
+    except ValueError as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
 @index_bp.route("/api/index/csp/autoroll", methods=["GET", "POST"])
 def api_index_csp_autoroll():
     """The CSP auto-roll grant (POST {enabled: bool}) and its live status: what

@@ -156,7 +156,14 @@ Match the surrounding style; don't introduce a linter unless asked.
   assigned campaigns' put premium, `csp_flywheel.put_credit`), and every block
   without a call gets a first-call suggestion (`index_roll_rules.first_call`:
   the light's strike, floored at that basis) on its Farm plot plus a 📬 card for
-  two weeks after the assignment. The Fund Deck (`fund_deck.py`,
+  two weeks after the assignment. OUTCOMES (`csp_outcomes.py`): a worthless
+  expiry is recorded automatically ONLY on Schwab evidence (post-expiry
+  holdings snapshot without the put, shares unchanged, nothing assignment-like
+  on the feed, close ≥ strike) via the booking-only
+  `executor.book_flywheel_put_expired`; an assignment Schwab reports is one tap
+  (`adopt_assignment`) — never auto-booked. Ingestion now persists
+  `assignment_proposals` / `unrecognized_put_activity` (the PUT_ASSIGNED alert
+  reads them). The Fund Deck (`fund_deck.py`,
   `swap_opportunities.py`) is read-only with zero authority, like the shadow
   metrics. Plan + decisions: `docs/audit/index-accumulation-phase0.md`.
 - **Optional deps:** `pywebpush` (web-push) and `boto3` (S3 backup) are lazily

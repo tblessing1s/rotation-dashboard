@@ -408,6 +408,7 @@ def campaigns(executions: list[dict], tickers: set[str] | None = None) -> list[d
         if a == "put_closed":
             leg["debit"] = round(float(e.get("debit_total") or 0), 2)
             leg["outcome"] = "expired" if e.get("reason") == "expired_worthless" else "closed"
+            leg["auto"] = e.get("booked_by") == "auto_expiry"
             leg["closed"] = str(e.get("date") or "")[:10]
         else:
             leg["outcome"] = "assigned"
@@ -486,7 +487,13 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
     deck_tickers = {f["ticker"] for g in fund_deck.fund_sets(state) for f in g["funds"]}
     camps = campaigns(log.derived_executions(state), deck_tickers)
     light = fund_deck.current_regime()
+    try:
+        import csp_outcomes
+        pending = csp_outcomes.pending_assignments(state)
+    except Exception:  # noqa: BLE001
+        pending = []
     out = {"authority": "none", "strategy": STRATEGY, "light": light, "fund": fund,
+           "pending_assignments": pending,
            "chosen": nb.get("stage") == "chosen", "cadence": cadence, "campaigns": camps,
            "ladder": LADDER,
            "rules": {"delta": [DELTA_MIN, DELTA_MAX], "spread_max": SPREAD_MAX_DOLLARS,

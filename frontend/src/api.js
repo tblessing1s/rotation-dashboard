@@ -586,6 +586,9 @@ export const api = {
   indexForecastDefaults: () => request("/api/index/forecast"),
   // The book vs Schwab (cash, index-fund shares, trades to adopt) — read-only.
   indexSync: () => request("/api/index/sync"),
+  // One tap: confirm an assignment Schwab reported (books put_assigned).
+  adoptCspAssignment: (transactionId) =>
+    request("/api/index/csp/assignment", { method: "POST", body: JSON.stringify({ transaction_id: transactionId }) }),
   // CSP auto-roll at 80% captured: its grant + live status (real orders when on).
   cspAutoroll: () => request("/api/index/csp/autoroll"),
   setCspAutoroll: (enabled) =>

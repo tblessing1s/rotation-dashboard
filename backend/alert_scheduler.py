@@ -541,6 +541,7 @@ def _tick() -> None:
     _maybe_warm_scan(now)  # keep the full-universe scan cache warm between slots
     _maybe_dry_powder_scan(now)  # dry-powder CSP shadow sweep — logs only, never places an order
     _maybe_csp_autoroll(now)  # index-mode put flywheel: roll at 80% captured (only when granted)
+    _maybe_csp_outcomes(now)  # flywheel puts provably expired worthless -> recorded (Schwab evidence)
     # Mandatory date-specific put expiry check. Runs every tick (its own date gate
     # decides), so it must sit BEFORE the slot-based early return below — a put
     # expiring today must be evaluated even on a day no recurring slot is due.
@@ -699,6 +700,30 @@ def _reconcile_window(now: datetime) -> bool:
     if now.weekday() >= 5:
         return False
     return "09:30" <= now.strftime("%H:%M") <= "16:30"
+
+
+_last_csp_outcomes: datetime | None = None
+CSP_OUTCOMES_EVERY_SECONDS = 1800
+
+
+def _maybe_csp_outcomes(now: datetime) -> None:
+    """Record flywheel puts that are provably expired worthless (csp_outcomes),
+    every 30 minutes, per account. Needs a post-expiry Schwab holdings snapshot,
+    so in practice it lands after the next reconciliation."""
+    global _last_csp_outcomes
+    if _last_csp_outcomes and (now - _last_csp_outcomes).total_seconds() < CSP_OUTCOMES_EVERY_SECONDS:
+        return
+    _last_csp_outcomes = now
+
+    def one(account_id):
+        try:
+            import csp_outcomes
+            for r in csp_outcomes.auto_expire(now.date()):
+                logger.info("csp outcomes (%s): %s", _account_label(account_id), r)
+        except Exception as e:  # noqa: BLE001 — never kill the scheduler thread
+            logger.error("csp outcomes failed for account %s: %s", _account_label(account_id), e)
+
+    for_each_account("csp outcomes", one)
 
 
 _last_csp_autoroll: datetime | None = None

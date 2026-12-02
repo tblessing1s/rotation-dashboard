@@ -107,6 +107,27 @@ function Outcome({ fund, put, onDone }) {
   );
 }
 
+// Schwab already reported the assignment: one tap books it (the shares join the
+// blocks, then the Farm suggests their first call).
+function ConfirmAssignment({ a, onDone }) {
+  const [busy, setBusy] = React.useState(false);
+  const [err, setErr] = React.useState(null);
+  const go = async () => {
+    setBusy(true); setErr(null);
+    try { await api.adoptCspAssignment(a.transaction_id); onDone(); } catch (e) { setErr(e.message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="mt-2 rounded-lg border border-amber-400/50 bg-amber-900/20 p-2 text-[12px] text-amber-100">
+      Schwab shows this {usd2(a.strike)} put was <b>assigned</b>{a.time ? ` (${String(a.time).slice(0, 10)})` : ""}.
+      <button type="button" onClick={go} disabled={busy}
+              className="ml-2 rounded-full bg-amber-400 px-3 py-1 text-xs font-bold text-slate-950 disabled:opacity-50">
+        {busy ? "…" : "Confirm the assignment"}
+      </button>
+      {err && <div className="mt-1 text-rose-300">{err}</div>}
+    </div>
+  );
+}
+
 function Campaigns({ camps }) {
   if (!camps?.length) return <div className="text-xs text-slate-500">No puts yet — your first one starts the wheel.</div>;
   return (
@@ -124,6 +145,7 @@ function Campaigns({ camps }) {
                 <span className="text-slate-400">
                   {money(p.premium)} · fee {usd2(p.commission)}{p.debit ? ` · paid ${money(p.debit)}` : ""} ·{" "}
                   <b className={p.outcome === "assigned" ? "text-amber-300" : p.outcome === "open" ? "text-sky-300" : "text-slate-200"}>{p.outcome}</b>
+                  {p.auto && <span className="ml-1 text-[10px] text-slate-500">(auto-recorded)</span>}
                 </span>
               </div>
             ))}
@@ -244,7 +266,17 @@ export default function CspPanel({ onOpenTicket, onChanged }) {
             Buy {data.fund} shares
           </button>
         )}
-        {op && <Outcome fund={data.fund} put={op} onDone={refresh} />}
+        {op && (() => {
+          const reported = (data.pending_assignments || []).find((a) => a.ticker === data.fund);
+          return reported
+            ? <ConfirmAssignment a={reported} onDone={refresh} />
+            : <Outcome fund={data.fund} put={op} onDone={refresh} />;
+        })()}
+        {op && (
+          <div className="mt-1 text-[11px] text-slate-500">
+            Expired worthless? It records itself once Schwab confirms the put is gone after expiry.
+          </div>
+        )}
         {(data.action === "sell_put" || data.action === "need_cash") && put && (
           <div className="mt-2">
             <div className="text-lg font-black text-slate-100">

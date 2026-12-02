@@ -78,7 +78,9 @@ function Gauge({ f }) {
   );
 }
 
-function DecisionCards({ cards, onOpenTicket, onRoll, onNavigate, onScene }) {
+function DecisionCards({ cards, onOpenTicket, onRoll, onNavigate, onScene, onAdopt }) {
+  const [busy, setBusy] = React.useState(null);
+  const [err, setErr] = React.useState(null);
   if (!cards.length) {
     return <div className="text-sm text-slate-500">Nothing needs you right now. The dashboard is watching.</div>;
   }
@@ -89,6 +91,10 @@ function DecisionCards({ cards, onOpenTicket, onRoll, onNavigate, onScene }) {
     else if (cta.type === "tab") onNavigate?.(cta.tab);
     else if (cta.type === "scene") {
       onScene?.(cta.scene);
+    } else if (cta.type === "adopt_assignment") {
+      setBusy(cta.transaction_id); setErr(null);
+      Promise.resolve(onAdopt?.(cta.transaction_id))
+        .catch((e) => setErr(e.message)).finally(() => setBusy(null));
     }
   };
   return (
@@ -107,7 +113,7 @@ function DecisionCards({ cards, onOpenTicket, onRoll, onNavigate, onScene }) {
                 <div className="mt-1 text-xs text-slate-400">{c.body}</div>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   {c.cta && (
-                    <button type="button" onClick={() => go(c.cta)}
+                    <button type="button" onClick={() => go(c.cta)} disabled={busy === c.cta.transaction_id && !!busy}
                             className="rounded border border-slate-600 px-2 py-1 text-xs text-slate-200 hover:bg-slate-800">
                       {c.cta.label}
                     </button>
@@ -123,6 +129,7 @@ function DecisionCards({ cards, onOpenTicket, onRoll, onNavigate, onScene }) {
           </div>
         );
       })}
+      {err && <div className="text-sm text-rose-300 sm:col-span-2">{err}</div>}
     </div>
   );
 }
@@ -564,7 +571,8 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate, onOpen
         <DepositCards deposits={g.deposits} onChanged={reload} />
         {(g.cards.length > 0 || !g.deposits?.length) && (
           <DecisionCards cards={g.cards} onOpenTicket={leave(onOpenTicket)} onRoll={leave(onAction)}
-                         onNavigate={leave(onNavigate)} onScene={(id) => { setInbox(false); setScene(id); }} />
+                         onNavigate={leave(onNavigate)} onScene={(id) => { setInbox(false); setScene(id); }}
+                         onAdopt={async (tid) => { await api.adoptCspAssignment(tid); reload(); }} />
         )}
       </TurnSheet>
     </FundCardProvider>

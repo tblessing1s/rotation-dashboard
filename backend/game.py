@@ -400,6 +400,18 @@ def _csp_cards(state, metrics, light, spendable, today) -> list[dict]:
     brief = _csp_brief(state, metrics, light, spendable, today)
     fund = brief["fund"]
     cards = []
+    # Schwab already reported an assignment: one tap books it.
+    try:
+        import csp_outcomes
+        for a in csp_outcomes.pending_assignments(state):
+            cards.append({"id": f"csp-assigned-{a['transaction_id']}", "kind": "csp", "urgent": True,
+                          "title": f"Schwab shows your {a['ticker']} {float(a.get('strike') or 0):g} put was assigned",
+                          "body": "Confirm it and the 100 shares join your blocks — then plant their first call.",
+                          "cta": {"type": "adopt_assignment", "transaction_id": a["transaction_id"],
+                                  "ticker": a["ticker"], "label": "Confirm the assignment"}})
+    except Exception:  # noqa: BLE001
+        pass
+    assigned_now = {c["cta"]["ticker"] for c in cards}
     cur = next((c for c in brief["campaigns"] if c["ticker"] == fund and c["status"] == "open"), None)
     op = (cur or {}).get("open_put")
     if op:
@@ -407,7 +419,7 @@ def _csp_cards(state, metrics, light, spendable, today) -> list[dict]:
             days = (date.fromisoformat(str(op["expiration"])[:10]) - today).days
         except ValueError:
             days = None
-        if days is not None and days <= 0:
+        if days is not None and days <= 0 and fund not in assigned_now:
             cards.append({"id": f"csp-outcome-{fund}-{op['expiration']}", "kind": "csp", "urgent": True,
                           "title": f"{fund} {op['strike']:g} put expired {op['expiration']}: how did it end?",
                           "body": "Log it as expired (then sell next week's put) or assigned (the 100 "
