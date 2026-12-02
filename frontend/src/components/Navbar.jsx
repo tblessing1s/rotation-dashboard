@@ -32,7 +32,8 @@ function AutopilotBadge({ onClick, accountId }) {
       <span className={`inline-block h-2 w-2 rounded-full ${
         on ? (armed ? "bg-emerald-400 shadow-[0_0_6px_1px_rgba(52,211,153,0.7)]" : "bg-slate-400")
            : "border border-slate-500"}`} />
-      <span>{on ? `Autopilot${armed ? ` · ${armed}` : ""}` : "Autopilot off"}</span>
+      {/* Phones show the status dot only (the label still reads out via aria-label). */}
+      <span className="hidden sm:inline">{on ? `Autopilot${armed ? ` · ${armed}` : ""}` : "Autopilot off"}</span>
     </button>
   );
 }
@@ -80,7 +81,7 @@ function TabButton({ label, active, onClick }) {
 // The account switcher earns its place in the chrome because every tab under it
 // reads ONE book: which book that is has to be visible while trading, not two
 // clicks away. It renders nothing until a second account exists.
-export default function Navbar({ tabs, active, onChange, regimeStatus, onLogout,
+export default function Navbar({ tabs, active, onChange, regimeStatus,
                                 alertCount = 0, onAlertsClick, accounts,
                                 accountId, accountBusy, onSelectAccount,
                                 onManageAccounts, children }) {
@@ -105,7 +106,7 @@ export default function Navbar({ tabs, active, onChange, regimeStatus, onLogout,
           </div>
 
           {/* Right-side controls */}
-          <div className="ml-auto flex items-center gap-2 sm:gap-3">
+          <div className="ml-auto flex min-w-0 items-center gap-2 sm:gap-3">
             <AutopilotBadge accountId={accountId} onClick={() => onChange("Recommendations")} />
             <AccountSwitcher accounts={accounts} activeId={accountId} busy={accountBusy}
                              onSelect={onSelectAccount} onManage={onManageAccounts} />
@@ -114,15 +115,7 @@ export default function Navbar({ tabs, active, onChange, regimeStatus, onLogout,
               <span className="hidden sm:inline">Regime</span>
             </div>
             {onAlertsClick && <AlertBell count={alertCount} onClick={onAlertsClick} />}
-            {onLogout && (
-              <button
-                onClick={onLogout}
-                title="Sign out"
-                className="rounded-full border border-slate-700 bg-slate-800/60 px-2.5 py-1.5 text-xs font-semibold text-slate-300 transition hover:bg-slate-800 hover:text-slate-100"
-              >
-                Sign out
-              </button>
-            )}
+            {/* Sign out lives at the bottom of Settings (it pushed this row past a phone's width). */}
           </div>
         </div>
 
