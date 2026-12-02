@@ -10,6 +10,7 @@ import IndexRollAdvice from "./IndexRollAdvice.jsx";
 import IndexShadow from "./IndexShadow.jsx";
 import { FundCardProvider, FundLink } from "./FundCard.jsx";
 import CspPanel from "./CspPanel.jsx";
+import Scoreboard from "./Scoreboard.jsx";
 
 // The Cashflow game (index accumulation, Step 7). Blocks are how you get out of
 // the Rat Race: this screen shows how far along you are, what each block pays,
@@ -451,6 +452,7 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate, onOpen
         <Panel title="🌱 Seed bed — cash-secured puts">
           <CspPanel onOpenTicket={leave(onOpenTicket)} onChanged={reload} />
         </Panel>
+        <Panel title="🏁 Flywheel scoreboard"><Scoreboard s={g.scoreboard} /></Panel>
       </div>
     ),
     quests: (

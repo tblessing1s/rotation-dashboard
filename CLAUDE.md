@@ -163,7 +163,12 @@ Match the surrounding style; don't introduce a linter unless asked.
   `executor.book_flywheel_put_expired`; an assignment Schwab reports is one tap
   (`adopt_assignment`) — never auto-booked. Ingestion now persists
   `assignment_proposals` / `unrecognized_put_activity` (the PUT_ASSIGNED alert
-  reads them). The Fund Deck (`fund_deck.py`,
+  reads them). The flywheel SCOREBOARD (`index_scoreboard.py`, Farm, zero
+  authority) numbers each fund's shares in arrival order into 100-share blocks
+  and attributes premium to them — an assigned campaign's net put premium to the
+  shares it delivered, each realized call split across the blocks held that day —
+  for % of each block paid by premium, weeks per block and "free shares"
+  (all premium ÷ today's price). The Fund Deck (`fund_deck.py`,
   `swap_opportunities.py`) is read-only with zero authority, like the shadow
   metrics. Plan + decisions: `docs/audit/index-accumulation-phase0.md`.
 - **Optional deps:** `pywebpush` (web-push) and `boto3` (S3 backup) are lazily

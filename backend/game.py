@@ -446,6 +446,16 @@ def _deposits(state: dict) -> list[dict]:
         return []
 
 
+def _scoreboard(state, tickers, funds, today) -> dict | None:
+    """The flywheel scoreboard (display only); a failure never takes the game down."""
+    import index_scoreboard
+    try:
+        return index_scoreboard.scoreboard(state, tickers, {t: f.get("price") for t, f in funds.items()},
+                                           today)
+    except Exception as e:  # noqa: BLE001
+        return {"error": str(e)}
+
+
 def view(state: dict | None = None, today: date | None = None) -> dict:
     import account_gate
     import executor
@@ -539,6 +549,7 @@ def view(state: dict | None = None, today: date | None = None) -> dict:
                                 achievements=ach, spendable=spendable,
                                 light_change=recent_light_change(today), today=today,
                                 bonus=_recent_bonus(state, today)),
+        "scoreboard": _scoreboard(state, tickers, funds, today),
         "achievements": ach,
         "progression": prog,
         "doodads": doodads,

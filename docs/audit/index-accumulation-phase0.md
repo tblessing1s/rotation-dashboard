@@ -1855,3 +1855,16 @@ BUG FIXED: transaction ingestion recognized assignments and unrecognized put
 activity but stored only counts in `ingestion.last`, so the PUT_ASSIGNED /
 PUT_ACTIVITY_UNRECOGNIZED alerts never saw them. Both are now persisted
 (assignments kept until adopted, like deposits).
+
+**Flywheel scoreboard (2026-12-02).** `index_scoreboard.py`, the Farm's 🏁 panel —
+display only, zero authority (in test_game's import guard). Each fund's shares are
+numbered in arrival order (buys and assignments by date); every 100 is a BLOCK,
+costed at what those shares cost (assigned at the strike) and complete on the day
+its 100th share arrived; shares out (sold / called away) leave first-in-first-out.
+Premium per block: an assigned campaign's net put premium rides on the shares it
+delivered; each realized call (`close_short`, net of intrinsic covered — the
+income statement's line) is split evenly across the fund's blocks held that day; a
+still-running campaign is the next block's "head start". Shows % of each block
+paid by premium, weeks to fill (first put → assignment), weeks between blocks
+(average of the last 4 gaps), and FREE SHARES = all premium ÷ today's price.
+Dividends are listed beside it, not counted as premium.
