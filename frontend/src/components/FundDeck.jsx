@@ -85,7 +85,43 @@ function Section({ title, children }) {
   );
 }
 
-export function Deed({ deed, tone, depth, cadence }) {
+// "Make this my next block": the operator's pick (index_allocation.chosen_fund)
+// wins over the automatic choice until they switch back. Advisory — it only
+// names where the next shares go; nothing is bought without a tap.
+export function PickBar({ ticker, chosen, onChoose }) {
+  const [busy, setBusy] = React.useState(false);
+  const [err, setErr] = React.useState(null);
+  if (!onChoose) return null;
+  const mine = chosen === ticker;
+  const go = async (t) => {
+    setBusy(true); setErr(null);
+    try { await onChoose(t); } catch (e) { setErr(e.message); } finally { setBusy(false); }
+  };
+  return (
+    <div className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs ${mine ? "bg-amber-500/10" : "bg-slate-900/60"}`}>
+      {mine ? (
+        <>
+          <span className="font-semibold text-amber-200">⭐ Your next block — new shares go here</span>
+          <button type="button" disabled={busy} onClick={() => go("")}
+                  className="rounded-full border border-slate-600 px-2.5 py-1 text-slate-300 disabled:opacity-50">
+            Back to automatic
+          </button>
+        </>
+      ) : (
+        <>
+          <span className="text-slate-400">{chosen ? `Your pick is ${chosen}` : "Next block is picked automatically"}</span>
+          <button type="button" disabled={busy} onClick={() => go(ticker)}
+                  className="rounded-full bg-amber-400 px-3 py-1 font-bold text-slate-950 disabled:opacity-50">
+            ⭐ Make this my next block
+          </button>
+        </>
+      )}
+      {err && <span className="w-full text-rose-300">{err}</span>}
+    </div>
+  );
+}
+
+export function Deed({ deed, tone, depth, cadence, chosen, onChoose }) {
   const head = (
     <div className={`${tone.band} flex items-center justify-between px-3 py-2`}>
       <span className="flex items-baseline gap-2">
@@ -103,6 +139,7 @@ export function Deed({ deed, tone, depth, cadence }) {
     return (
       <div className={`overflow-hidden rounded-lg border ${tone.ring} bg-slate-950`}>
         {head}
+        <PickBar ticker={deed.ticker} chosen={chosen} onChoose={onChoose} />
         <div className="px-3 py-4 text-sm text-slate-400">
           {deed.why || "No data yet"} — loading in the background. Check back shortly.
         </div>
@@ -124,6 +161,7 @@ export function Deed({ deed, tone, depth, cadence }) {
   return (
     <div className={`overflow-hidden rounded-lg border ${tone.ring} bg-slate-950 text-sm`}>
       {head}
+      <PickBar ticker={deed.ticker} chosen={chosen} onChoose={onChoose} />
       <Section title="Block price (100 shares)">
         <Row label="Now" value={cash(deed.block_price)} sub={`@ $${fmt(deed.price, 2)}`} />
         <Row
@@ -240,48 +278,100 @@ export function Deed({ deed, tone, depth, cadence }) {
   );
 }
 
-function CompareTable({ sets, depth, cadence }) {
+function CompareTable({ sets, depth, cadence, chosen, onChoose }) {
   const rows = [];
   for (const s of sets) {
     for (const d of s.deeds) {
       if (!d.data_ok) continue;
+      // Each fund at the cycle it can actually trade (monthly-only funds use
+      // their shortest real cycle, whatever cadence is toggled).
       const eff = (d.available_cadences || [cadence]).includes(cadence) ? cadence : (d.min_cadence || "monthly");
       const r = (d.rent?.[depth] || {})[eff] || {};
       rows.push({ ...d, r, eff, tone: SET_TONE[s.color] || SET_TONE.slate });
     }
   }
-  rows.sort((a, b) => (b.r.yield_on_block_pct_yr ?? -1) - (a.r.yield_on_block_pct_yr ?? -1));
+  rows.sort((a, b) => (b.r.income_pct_yr ?? b.r.yield_on_block_pct_yr ?? -1) - (a.r.income_pct_yr ?? a.r.yield_on_block_pct_yr ?? -1));
   if (!rows.length) return null;
+  const pct = (v, plus) => (v == null ? "—" : `${plus && v > 0 ? "+" : ""}${fmt(v, 1)}%`);
+  const weekly = (d) => (d.weeklies === true ? "Yes"
+    : `${d.weeklies === false ? "No" : "?"} · ${CADENCE_LABEL[d.eff].toLowerCase()}`);
+  const Star = ({ d }) => (onChoose ? (
+    <button type="button" onClick={() => onChoose(chosen === d.ticker ? "" : d.ticker)}
+            title={chosen === d.ticker ? "Your next block — tap to go back to automatic" : `Make ${d.ticker} my next block`}
+            aria-label={chosen === d.ticker ? `${d.ticker} is your next block` : `Make ${d.ticker} my next block`}
+            className={`text-base leading-none ${chosen === d.ticker ? "" : "opacity-40 grayscale hover:opacity-100 hover:grayscale-0"}`}>
+      ⭐
+    </button>
+  ) : null);
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-sm">
-        <thead className="text-left text-[11px] uppercase tracking-wide text-slate-500">
-          <tr>
-            <th className="py-1 pr-3">Fund</th>
-            <th className="py-1 pr-3 text-right">Block</th>
-            <th className="py-1 pr-3 text-right">Income/mo</th>
-            <th className="py-1 pr-3 text-right">Yield/yr</th>
-            <th className="py-1 pr-3 text-right">Blocks to freedom</th>
-            <th className="py-1 pr-3 text-right">Next block</th>
-            <th className="py-1 text-right">Weeklies</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((d) => (
-            <tr key={d.ticker} className="border-t border-slate-800">
-              <td className={`py-1 pr-3 font-semibold ${d.tone.text}`}>{d.ticker}</td>
-              <td className="py-1 pr-3 text-right">{cash(d.block_price)}</td>
-              <td className="py-1 pr-3 text-right">{cash(d.r.total_per_block_month)}</td>
-              <td className="py-1 pr-3 text-right">{d.r.yield_on_block_pct_yr == null ? "—" : `${fmt(d.r.yield_on_block_pct_yr, 1)}%`}</td>
-              <td className="py-1 pr-3 text-right">{d.r.blocks_to_freedom ?? "—"}</td>
-              <td className="py-1 pr-3 text-right">
-                {d.paychecks_to_next_block == null ? cash(d.dollars_to_next_block) : `${d.paychecks_to_next_block} paychecks`}
-              </td>
-              <td className="py-1 text-right">{d.weeklies === true ? "Yes" : d.weeklies === false ? `No · ${CADENCE_LABEL[d.eff].toLowerCase()}` : `? · ${CADENCE_LABEL[d.eff].toLowerCase()}`}</td>
+    <div>
+      {/* Phones: one stacked row per fund — every figure, no sideways scroll. */}
+      <div className="divide-y divide-slate-800 sm:hidden">
+        {rows.map((d) => (
+          <div key={d.ticker} className={`py-2 text-[12px] text-slate-300 ${chosen === d.ticker ? "bg-amber-500/5" : ""}`}>
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="flex items-center gap-2">
+                <Star d={d} />
+                <span className={`text-sm font-bold ${d.tone.text}`}>{d.ticker}</span>
+                <span className="text-slate-500">{cash(d.block_price)}</span>
+              </span>
+              <span className="text-sm font-black text-emerald-300">
+                {pct(d.r.income_pct_yr ?? d.r.yield_on_block_pct_yr)}<span className="text-[10px] font-normal text-slate-500">/yr</span>
+              </span>
+            </div>
+            <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-slate-400">
+              <span>Calls {pct(d.r.calls_pct_yr)}</span>
+              <span>Div {pct(d.r.dividend_pct_yr)}</span>
+              <span>{cash(d.r.total_per_block_month)}/mo</span>
+              <span>Price 1y {pct(d.price_change_1y_pct, true)}</span>
+              <span>Freedom in {d.r.blocks_to_freedom ?? "—"} blocks</span>
+              <span>Weeklies {weekly(d)}</span>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="hidden sm:block">
+        <table className="w-full text-sm">
+          <thead className="text-left text-[11px] uppercase tracking-wide text-slate-500">
+            <tr>
+              <th className="py-1 pr-2" aria-label="Next block" />
+              <th className="py-1 pr-3">Fund</th>
+              <th className="py-1 pr-3 text-right">Block</th>
+              <th className="py-1 pr-3 text-right">Income/mo</th>
+              <th className="py-1 pr-3 text-right">Calls/yr</th>
+              <th className="py-1 pr-3 text-right">Div/yr</th>
+              <th className="py-1 pr-3 text-right">Income return/yr</th>
+              <th className="py-1 pr-3 text-right">Price 1y</th>
+              <th className="py-1 pr-3 text-right">Blocks to freedom</th>
+              <th className="py-1 pr-3 text-right">Next block</th>
+              <th className="py-1 text-right">Weeklies</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {rows.map((d) => (
+              <tr key={d.ticker} className={`border-t border-slate-800 ${chosen === d.ticker ? "bg-amber-500/5" : ""}`}>
+                <td className="py-1 pr-2"><Star d={d} /></td>
+                <td className={`py-1 pr-3 font-semibold ${d.tone.text}`}>{d.ticker}</td>
+                <td className="py-1 pr-3 text-right">{cash(d.block_price)}</td>
+                <td className="py-1 pr-3 text-right">{cash(d.r.total_per_block_month)}</td>
+                <td className="py-1 pr-3 text-right">{pct(d.r.calls_pct_yr)}</td>
+                <td className="py-1 pr-3 text-right">{pct(d.r.dividend_pct_yr)}</td>
+                <td className="py-1 pr-3 text-right font-semibold text-emerald-300">{pct(d.r.income_pct_yr ?? d.r.yield_on_block_pct_yr)}</td>
+                <td className="py-1 pr-3 text-right">{pct(d.price_change_1y_pct, true)}</td>
+                <td className="py-1 pr-3 text-right">{d.r.blocks_to_freedom ?? "—"}</td>
+                <td className="py-1 pr-3 text-right">
+                  {d.paychecks_to_next_block == null ? cash(d.dollars_to_next_block) : `${d.paychecks_to_next_block} paychecks`}
+                </td>
+                <td className="py-1 text-right">{weekly(d)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="mt-1 text-[11px] text-slate-500">
+        Income return = typical call premium + dividends, per year, on today's block price. Price 1y is last
+        year's move — history, not a promise. ⭐ picks where your next block goes.
+      </div>
     </div>
   );
 }
@@ -543,6 +633,10 @@ function FundsEditor({ data, onSaved }) {
 
 export default function FundDeck() {
   const { data, error, loading, reload } = useApi(() => api.fundDeck(), []);
+  const choose = async (t) => {
+    await api.saveAllocationSettings({ chosen_fund: t });
+    reload();
+  };
   const [depth, setDepth] = React.useState(null);
   const [cadence, setCadence] = React.useState("weekly");
   const [showSettings, setShowSettings] = React.useState(false);
@@ -621,7 +715,7 @@ export default function FundDeck() {
       </Card>
 
       <Card title={`Compare · ${DEPTH_LABEL[d]} · ${CADENCE_LABEL[cadence]}`}>
-        <CompareTable sets={data.sets} depth={d} cadence={cadence} />
+        <CompareTable sets={data.sets} depth={d} cadence={cadence} chosen={data.chosen_fund} onChoose={choose} />
       </Card>
 
       {data.sets.map((s) => {
@@ -631,7 +725,8 @@ export default function FundDeck() {
             <div className={`mb-2 text-sm font-semibold ${tone.text}`}>{s.name}</div>
             <div className="grid items-start gap-3 sm:grid-cols-2">
               {s.deeds.map((deed) => (
-                <Deed key={deed.ticker} deed={deed} tone={tone} depth={d} cadence={cadence} />
+                <Deed key={deed.ticker} deed={deed} tone={tone} depth={d} cadence={cadence}
+                      chosen={data.chosen_fund} onChoose={choose} />
               ))}
             </div>
           </div>

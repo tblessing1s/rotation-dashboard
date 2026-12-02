@@ -1751,3 +1751,11 @@ deed's dividend per block now prefers that average over the one-day quoted
 yield; the metrics order is: your own booked dividends (after a year held) →
 3-year average → quoted yield → unknown. Shown on the Fund Deck card and in the
 Future split. Display/forecast only.
+
+**Your pick for the next block (2026-12-02).** `index_allocation` gains
+`chosen_fund`: set from any fund card ("⭐ Make this my next block") or the
+compare table's star, it outranks every stage (starter, core, block in progress,
+rotation) until cleared ("Back to automatic"). Validated against the deck;
+advisory like the rest of allocation — it only names where new shares go. The
+compare table adds calls %/yr, dividends %/yr, income return %/yr and the 1-year
+price move, at each fund's tradeable cycle.

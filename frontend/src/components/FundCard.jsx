@@ -26,7 +26,7 @@ export function FundLink({ ticker, children, className = "" }) {
   );
 }
 
-function Sheet({ ticker, deck, error, onClose, onOpenDeck }) {
+function Sheet({ ticker, deck, error, onClose, onOpenDeck, onChoose }) {
   const [depth, setDepth] = React.useState(null);
   const [cadence, setCadence] = React.useState(null);
   React.useEffect(() => {
@@ -63,7 +63,8 @@ function Sheet({ ticker, deck, error, onClose, onOpenDeck }) {
               <Toggle options={["green", "yellow", "red"]} value={d} onChange={setDepth} labels={DEPTH_LABEL} tones={DEPTH_TONE} />
               <Toggle options={["weekly", "biweekly", "monthly"]} value={cad} onChange={setCadence} labels={CADENCE_LABEL} />
             </div>
-            <Deed deed={deed} tone={tone} depth={d} cadence={cad} />
+            <Deed deed={deed} tone={tone} depth={d} cadence={cad}
+                  chosen={deck?.chosen_fund || ""} onChoose={onChoose} />
           </>
         )}
         {onOpenDeck && (
@@ -78,7 +79,7 @@ function Sheet({ ticker, deck, error, onClose, onOpenDeck }) {
   );
 }
 
-export function FundCardProvider({ children, onOpenDeck }) {
+export function FundCardProvider({ children, onOpenDeck, onChosen }) {
   const [ticker, setTicker] = React.useState(null);
   const [deck, setDeck] = React.useState(null);
   const [error, setError] = React.useState(null);
@@ -93,10 +94,20 @@ export function FundCardProvider({ children, onOpenDeck }) {
     }
   }, []);
   const value = React.useMemo(() => ({ open }), [open]);
+  // Picking a fund for the next block from its card: save, then refresh the deck
+  // here and tell the game (its next-block card and board) to reload.
+  const choose = React.useCallback(async (t) => {
+    await api.saveAllocationSettings({ chosen_fund: t });
+    const d = await api.fundDeck();
+    setDeck(d);
+    loadedAt.current = Date.now();
+    onChosen?.(t);
+  }, [onChosen]);
   return (
     <Ctx.Provider value={value}>
       {children}
-      {ticker && <Sheet ticker={ticker} deck={deck} error={error} onClose={() => setTicker(null)} onOpenDeck={onOpenDeck} />}
+      {ticker && <Sheet ticker={ticker} deck={deck} error={error} onClose={() => setTicker(null)}
+                        onOpenDeck={onOpenDeck} onChoose={choose} />}
     </Ctx.Provider>
   );
 }

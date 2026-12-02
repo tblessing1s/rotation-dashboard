@@ -505,6 +505,14 @@ def _warm(tickers: list[str]) -> None:
     threading.Thread(target=run, name="fund-deck-warm", daemon=True).start()
 
 
+def _chosen_fund(state: dict) -> str:
+    try:
+        import index_allocation
+        return index_allocation.resolve(state).get("chosen_fund") or ""
+    except Exception:  # noqa: BLE001 — the pick is display sugar on the deck
+        return ""
+
+
 def current_regime() -> str | None:
     try:
         import screening
@@ -568,6 +576,9 @@ def deck(state: dict | None = None, *, warm: bool = True) -> dict:
         "gross_monthly_target": (round(gross_monthly_target(settings), 2)
                                  if gross_monthly_target(settings) else None),
         "regime": regime,
+        # The fund the operator picked for their next block (index_allocation),
+        # so each card can show / change it. "" = automatic.
+        "chosen_fund": _chosen_fund(state),
         "default_depth": depth,
         "depths": {d: config.INDEX_STRIKE_DEPTH_ATR[d] for d in DEPTHS},
         "cadences": dict(config.FUND_DECK_CADENCE_DAYS),
