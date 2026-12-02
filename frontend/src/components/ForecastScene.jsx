@@ -70,6 +70,39 @@ function IncomeSplit({ f, typed }) {
   );
 }
 
+// Under "Fund to build": is this fund your pick for the next block? One tap
+// makes it so (or goes back to automatic). Advisory — it names where new shares
+// go; nothing is bought.
+function FundPick({ fund, chosen, onPick }) {
+  const [busy, setBusy] = React.useState(false);
+  const [err, setErr] = React.useState(null);
+  const go = async (t) => {
+    setBusy(true); setErr(null);
+    try { await onPick(t); } catch (e) { setErr(e.message); } finally { setBusy(false); }
+  };
+  const mine = chosen === fund;
+  return (
+    <span className="block space-y-1 leading-snug">
+      {mine ? (
+        <span className="block">
+          <span className="text-amber-300">⭐ your next block</span>{" "}
+          <button type="button" disabled={busy} onClick={() => go("")} className="underline disabled:opacity-50">
+            back to automatic
+          </button>
+        </span>
+      ) : (
+        <button type="button" disabled={busy} onClick={() => go(fund)}
+                className="rounded-full bg-amber-400 px-2.5 py-0.5 text-[11px] font-bold text-slate-950 disabled:opacity-50">
+          ⭐ Make {fund} my next block
+        </button>
+      )}
+      {!mine && chosen && <span className="block">Your pick now: {chosen}</span>}
+      <FundLink ticker={fund} className="text-slate-300">🃏 see the {fund} card</FundLink>
+      {err && <span className="block text-rose-300">{err}</span>}
+    </span>
+  );
+}
+
 function Field({ label, children, hint }) {
   return (
     <label className="block text-[11px] text-slate-400">
@@ -287,6 +320,12 @@ export default function ForecastScene() {
   const [busy, setBusy] = React.useState(false);
   const [v, setV] = React.useState(null);
   const [showTable, setShowTable] = React.useState(false);
+  // Your pick for the next block (index_allocation.chosen_fund; "" = automatic).
+  const [chosen, setChosen] = React.useState(null);
+  const pickFund = React.useCallback(async (t) => {
+    await api.saveAllocationSettings({ chosen_fund: t });
+    setChosen(t);
+  }, []);
   const [playing, setPlaying] = React.useState(false);
 
   const run = React.useCallback(async (inputs) => {
@@ -311,6 +350,10 @@ export default function ForecastScene() {
     }
   }, []);
   React.useEffect(() => { run(null); }, [run]);
+  // Your pick arrives with the book's defaults; a tap here keeps it current after.
+  React.useEffect(() => {
+    if (data?.defaults && chosen === null) setChosen(data.defaults.chosen_fund || "");
+  }, [data, chosen]);
 
   if (!data && !err) return <Loading label="Looking into the future…" />;
   if (err && !data) return <ErrorState error={err} onRetry={() => run(null)} />;
@@ -364,9 +407,11 @@ export default function ForecastScene() {
             <input className={box} inputMode="decimal" value={v?.typical_bonus ?? ""} onChange={set("typical_bonus")} />
           </Field>
           <Field label="Fund to build"
-                 hint={v?.fund ? <FundLink ticker={v.fund} className="text-slate-300">🃏 see the {v.fund} card</FundLink> : null}>
+                 hint={v?.fund ? (
+                   <FundPick fund={v.fund} chosen={chosen} onPick={pickFund} />
+                 ) : null}>
             <select className={box} value={v?.fund ?? ""} onChange={set("fund")}>
-              {funds.map((t) => <option key={t} value={t}>{t}</option>)}
+              {funds.map((t) => <option key={t} value={t}>{t === chosen ? `${t} ⭐ your pick` : t}</option>)}
             </select>
           </Field>
           <Field label="Income per block ($/mo)" hint={<IncomeSplit f={(d.funds || {})[v?.fund]} typed={v?.income_per_block} />}>
