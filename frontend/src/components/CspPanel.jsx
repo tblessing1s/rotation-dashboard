@@ -247,7 +247,22 @@ export default function CspPanel({ onOpenTicket, onChanged }) {
             <div className="text-lg font-black text-slate-100">
               Sell 1 {put.ticker} {fmt(put.strike, 2)} put · {put.expiration}
             </div>
-            <Row label="Premium" value={`${money(put.premium_total)}`} sub={`$${fmt(put.premium_per_share, 2)}/share`} />
+            {data.buy_price && (
+              <div className="my-2 rounded-lg border border-sky-500/40 bg-sky-950/30 p-2">
+                <div className="text-[11px] text-slate-400">Recommended buy price for the shares</div>
+                <div className="text-base font-black text-sky-200">
+                  {usd2(data.buy_price.price)}
+                  <span className="ml-1 text-xs font-normal text-slate-300">({data.buy_price.basis})</span>
+                </div>
+                <div className="text-[12px] text-slate-300">
+                  This put buys at <b>{usd2(put.effective_cost)}</b> after premium
+                  {" "}({put.effective_vs_spot_pct > 0 ? "+" : ""}{fmt(put.effective_vs_spot_pct, 1)}% vs today's {usd2(put.spot)})
+                  {put.under_buy_price ? " ✓ at or under your price" : " — nothing gets under it today; this is the closest"}
+                </div>
+                <div className="text-[10px] text-slate-500">{data.buy_price.light} light: {data.buy_price.rule}</div>
+              </div>
+            )}
+            <Row label="Premium" value={`${money(put.premium_total)}`} sub={`${usd2(put.premium_per_share)}/share`} />
             <Row label="Strike vs price" value={`${usd2(put.strike)} vs ${usd2(put.spot)}`}
                  sub={put.below_spot_pct < 0 ? `${fmt(-put.below_spot_pct, 1)}% above (in the money)`
                    : put.below_spot_pct === 0 ? "at the money" : `${fmt(put.below_spot_pct, 1)}% below`} />
@@ -280,8 +295,8 @@ export default function CspPanel({ onOpenTicket, onChanged }) {
               </div>
             )}
             <Row label="If assigned, basis" value={`${usd2(put.basis_if_assigned)}/share`} sub="strike − premiums" />
-            <Row label="Bid / ask" value={`${fmt(put.checks.bid, 2)} / ${fmt(put.checks.ask, 2)}`}
-                 sub={put.checks.spread == null ? null : `spread $${fmt(put.checks.spread, 2)}`} />
+            <Row label="Bid / ask" value={`${usd2(put.checks.bid)} / ${usd2(put.checks.ask)}`}
+                 sub={put.checks.spread == null ? null : `spread ${usd2(put.checks.spread)}`} />
             <Row label="Open interest" value={put.checks.open_interest ?? "—"} warn={(put.checks.open_interest ?? 0) < 100} />
             {put.checks.warnings.map((w) => <div key={w} className="mt-1 text-[12px] text-amber-300">⚠️ {w}</div>)}
             {data.action === "sell_put" && <LogPut put={put} onDone={refresh} />}

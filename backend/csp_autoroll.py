@@ -13,7 +13,8 @@ The rule (decisions 2026-12-02):
   * captured = (premium collected − the put's ASK now) / premium collected ≥ 80%;
   * ROLL = ONE two-leg order: buy to close + sell next week's put on the put
     ladder for TODAY's light (green slightly ITM / yellow at / red below — the
-    same rules as a manual suggestion), one contract, ALWAYS for a net credit
+    same rules as a manual suggestion), its strike driven by TODAY's recommended
+    buy price (strike − premium at or under it), one contract, ALWAYS for a net credit
     (≥ $0.05). Never a debit, never a defensive roll — a put that goes against
     you just runs to expiry (assignment is the goal);
   * the new strike's extra collateral must fit free cash above the call reserve:
@@ -148,7 +149,7 @@ def next_expiration(contracts: list[dict], old_exp: str, monthly: bool) -> str |
 
 
 def plan(put: dict, contracts: list[dict], spot: float, light: str | None, spendable: float | None,
-         ticker: str, today: date, monthly: bool = False) -> dict:
+         ticker: str, today: date, monthly: bool = False, target: float | None = None) -> dict:
     """What to do with one open flywheel put right now. PURE.
     Returns {action: hold|roll|close|wait, why, ...}."""
     old = next((c for c in contracts if c.get("expiration") == put["expiration"]
@@ -173,7 +174,7 @@ def plan(put: dict, contracts: list[dict], spot: float, light: str | None, spend
     if exp:
         extra_cap = (spendable / 100.0) if spendable is not None else 0.0
         max_strike = float(put["strike"]) + extra_cap
-        new = cf.pick_strike(contracts, spot, exp, light, max_strike=max_strike)
+        new = cf.pick_strike(contracts, spot, exp, light, max_strike=max_strike, target=target)
     if new is None:
         tk = cf.tick_size(ticker, old.get("ask") or 0)
         spread = (old.get("ask") or 0) - (old.get("bid") or 0)
@@ -196,7 +197,8 @@ def plan(put: dict, contracts: list[dict], spot: float, light: str | None, spend
     return {**base, "action": "roll", "price": price,
             "new": {"strike": float(new["strike"]), "expiration": exp[:10], "symbol": new.get("symbol"),
                     "bid": new.get("bid"), "ask": new.get("ask"), "mid": cf._mid(new),
-                    "abs_delta": new.get("abs_delta"), "rung": new.get("rung")},
+                    "abs_delta": new.get("abs_delta"), "rung": new.get("rung"),
+                    "effective_cost": new.get("effective_cost"), "buy_price": target},
             "why": f"{cap:.0f}% captured — rolling to next week's {float(new['strike']):g} put."}
 
 
@@ -369,7 +371,12 @@ def run(now: datetime | None = None, client=None) -> list[dict]:
             continue
         import weeklies
         monthly = weeklies.cached(t)[1] is not True
-        p = plan(put, contracts, float(spot), light, spendable, t, now.date(), monthly=monthly)
+        try:
+            import data_handler
+            bp = (cf.buy_price(data_handler.get_daily(t), float(spot), light) or {}).get("price")
+        except Exception:  # noqa: BLE001 — no history: the delta ladder alone picks
+            bp = None
+        p = plan(put, contracts, float(spot), light, spendable, t, now.date(), monthly=monthly, target=bp)
         if p["action"] not in ("roll", "close"):
             done.append({"key": key, "result": p["action"], "why": p["why"]})
             continue

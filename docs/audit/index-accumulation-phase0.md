@@ -1815,3 +1815,13 @@ step one tick toward the floor every 2 minutes, at most 3 steps, then cancel,
 notify, cool down 15 minutes. A mid more than 15% from the model waits a cycle.
 Fills book `put_closed` (reason `closed_profit_take`) + `put_opened` (mode live,
 one roll id, the broker order id) via `executor.book_flywheel_profit_take`.
+
+**Recommended buy price for the shares (2026-12-02).** "A price I'm happy to
+pay", per fund, by the market light (`csp_flywheel.buy_price`): green ≈ today's
+price (its 10-day average if lower); yellow = the lower of the 20-day average and
+today − ½ ATR; red = the lower of the 50-day average and today − 1 ATR. It
+DRIVES the put strike (decision 2): the put whose strike − premium (the cost if
+assigned) is closest to the buy price without going over — inside the light's
+delta band when possible, else anywhere in its window; if nothing gets under it,
+the cheapest in the band, flagged. Auto-roll uses the day's buy price for the new
+put (decision 3). Shown on the Seed bed, the Fund Deck card and the Forecast.

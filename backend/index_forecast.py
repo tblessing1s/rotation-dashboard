@@ -379,15 +379,17 @@ def _put_rates(state: dict) -> dict:
         import fund_deck
         d = fund_deck.deck(state, warm=False)
     except Exception:  # noqa: BLE001 — no rate means the put option just stays off
-        return {}
-    out = {}
+        return {}, {}
+    out, buys = {}, {}
     for g in d.get("sets") or []:
         for deed in g.get("deeds") or []:
             cad = deed.get("min_cadence") or "monthly"
             pct = (((deed.get("rent") or {}).get("yellow") or {}).get(cad) or {}).get("typical_wk_pct")
             if pct is not None:
                 out[deed["ticker"]] = round(float(pct), 4)
-    return out
+            if deed.get("buy_price"):
+                buys[deed["ticker"]] = deed["buy_price"]
+    return out, buys
 
 
 def _chosen(state: dict) -> str:
@@ -417,9 +419,13 @@ def defaults_from_book(state: dict | None = None) -> dict:
              for t, x in (m.get("funds") or {}).items() if x.get("block_cost") and x.get("monthly_per_block")}
     # A near-the-money put pays about what a near-the-money call does: each fund's
     # typical yellow-light premium (% of price per week) at its shortest cycle.
-    for t, rate in _put_rates(state).items():
+    rates, buys = _put_rates(state)
+    for t, rate in rates.items():
         if t in funds:
             funds[t]["put_weekly_pct"] = rate
+    for t, bp in buys.items():
+        if t in funds:
+            funds[t]["buy_price"] = bp
     # Today's blocks are a mix of funds; express them in the chosen fund's terms
     # so the starting passive matches the live figure.
     start_blocks = owned

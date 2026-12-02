@@ -218,3 +218,13 @@ def test_autoroll_api(live_book):
     assert c.get("/api/index/csp/autoroll").get_json()["granted"] is False
     assert c.post("/api/index/csp/autoroll", json={"enabled": True}).get_json()["granted"] is True
     assert c.post("/api/index/csp/autoroll", json={}).status_code == 400
+
+
+def test_roll_strike_follows_todays_buy_price():
+    # Target 218.20: next week's 220 pays 1.94 -> buys at 218.06, under the target.
+    p = ar.plan(PUT, CHAIN, SPOT, "yellow", 50000, "IWM", TODAY, target=218.20)
+    assert p["action"] == "roll" and p["new"]["strike"] == 220
+    assert p["new"]["effective_cost"] == pytest.approx(218.06) and p["new"]["buy_price"] == 218.20
+    # A lower target (red-ish dip) walks the new strike down to 215 (0.83 -> 214.17).
+    low = ar.plan(PUT, CHAIN, SPOT, "yellow", 50000, "IWM", TODAY, target=215.0)
+    assert low["action"] == "roll" and low["new"]["strike"] == 215

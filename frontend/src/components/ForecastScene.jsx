@@ -73,7 +73,7 @@ function IncomeSplit({ f, typed }) {
 // Under "Fund to build": is this fund your pick for the next block? One tap
 // makes it so (or goes back to automatic). Advisory — it names where new shares
 // go; nothing is bought.
-function FundPick({ fund, chosen, onPick }) {
+function FundPick({ fund, chosen, onPick, buy }) {
   const [busy, setBusy] = React.useState(false);
   const [err, setErr] = React.useState(null);
   const go = async (t) => {
@@ -97,6 +97,11 @@ function FundPick({ fund, chosen, onPick }) {
         </button>
       )}
       {!mine && chosen && <span className="block">Your pick now: {chosen}</span>}
+      {buy && (
+        <span className="block text-sky-300">
+          Recommended buy price ${Number(buy.price).toFixed(2)} ({buy.basis})
+        </span>
+      )}
       <FundLink ticker={fund} className="text-slate-300">🃏 see the {fund} card</FundLink>
       {err && <span className="block text-rose-300">{err}</span>}
     </span>
@@ -408,7 +413,7 @@ export default function ForecastScene() {
           </Field>
           <Field label="Fund to build"
                  hint={v?.fund ? (
-                   <FundPick fund={v.fund} chosen={chosen} onPick={pickFund} />
+                   <FundPick fund={v.fund} chosen={chosen} onPick={pickFund} buy={(d.funds || {})[v.fund]?.buy_price} />
                  ) : null}>
             <select className={box} value={v?.fund ?? ""} onChange={set("fund")}>
               {funds.map((t) => <option key={t} value={t}>{t === chosen ? `${t} ⭐ your pick` : t}</option>)}

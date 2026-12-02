@@ -221,3 +221,48 @@ def test_inbox_cards_sell_a_put_or_log_the_outcome():
                          "premium_total": 120.0}]
     out = game._csp_cards(st, metrics, "red", 30000.0, TODAY)
     assert len(out) == 1 and out[0]["urgent"] and "how did it end" in out[0]["title"]
+
+
+def _df(closes):
+    import pandas as pd
+    idx = pd.date_range("2026-01-01", periods=len(closes), freq="B")
+    return pd.DataFrame({"Open": closes, "High": [c + 1.5 for c in closes],
+                         "Low": [c - 1.5 for c in closes], "Close": closes}, index=idx)
+
+
+def test_recommended_buy_price_by_light():
+    import indicators
+    closes = [480 + i * 0.25 for i in range(80)]           # steady climb to ~499.75
+    df = _df(closes)
+    spot = closes[-1]
+    sma10, sma20, sma50 = (indicators.sma(df, n) for n in (10, 20, 50))
+    atr = indicators.atr(df)
+    g = cf.buy_price(df, spot, "green")
+    assert g["price"] == pytest.approx(min(spot, sma10), abs=0.01) and g["light"] == "green"
+    y = cf.buy_price(df, spot, "yellow")
+    assert y["price"] == pytest.approx(min(sma20, spot - 0.5 * atr), abs=0.01)
+    r = cf.buy_price(df, spot, "red")
+    assert r["price"] == pytest.approx(min(sma50, spot - atr), abs=0.01)
+    assert r["price"] < y["price"] <= g["price"] <= spot           # deeper discount as the light worsens
+    assert r["discount_pct"] > 0
+    assert cf.buy_price(None, 500, "red") is None
+
+
+def test_buy_price_drives_the_strike():
+    chain = [
+        _c(222, WEEKLY, 3.20, 3.30, 0.53),     # pays 3.25 -> buys at 218.75
+        _c(220, WEEKLY, 1.90, 2.00, 0.47),     # 1.95 -> 218.05
+        _c(219, WEEKLY, 1.40, 1.50, 0.42),     # 1.45 -> 217.55
+        _c(217, WEEKLY, 0.70, 0.76, 0.33),     # 0.73 -> 216.27 (outside yellow's band)
+    ]
+    # Target 218.50: the closest effective cost without going over is the 220 (218.05).
+    p = cf.pick_strike(chain, SPOT, WEEKLY, "yellow", target=218.50)
+    assert p["strike"] == 220 and p["effective_cost"] == pytest.approx(218.05) and p["under_target"]
+    # A lower target walks the strike down; outside the band only if the band can't get under it.
+    p2 = cf.pick_strike(chain, SPOT, WEEKLY, "yellow", target=217.00)
+    assert p2["strike"] == 217 and p2["under_target"] and not p2["in_delta_band"]
+    # Nothing gets under the target: the cheapest effective cost within the band, flagged.
+    p3 = cf.pick_strike(chain, SPOT, WEEKLY, "yellow", target=210.0)
+    assert p3["strike"] == 219 and p3["under_target"] is False and p3["in_delta_band"]
+    # No target: the delta ladder alone, as before.
+    assert cf.pick_strike(chain, SPOT, WEEKLY, "yellow")["strike"] == 220

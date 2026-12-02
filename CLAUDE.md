@@ -138,8 +138,11 @@ Match the surrounding style; don't introduce a linter unless asked.
   is index mode's put strategy — separate from the CSP-entry route and the
   dry-powder sleeve: ENTRIES are suggestions only — one contract on the put
   LADDER by market light (green slightly ITM ≤3% above, |delta| ~0.60; yellow
-  at/just below ~0.45; red below ~0.35; never deep ITM), with a recommended
-  limit (mid, floor, model fair value). It READS the existing put events (tagged
+  at/just below ~0.45; red below ~0.35; never deep ITM). The strike is DRIVEN
+  by a recommended BUY price for the shares (`csp_flywheel.buy_price`: green ≈
+  today or its 10-day avg; yellow min(20-day avg, today − ½ ATR); red
+  min(50-day avg, today − 1 ATR)) — strike − premium closest to it without
+  going over — plus a recommended option limit (mid, floor, model fair value). It READS the existing put events (tagged
   `strategy: "csp_flywheel"`) and shows an adjusted basis (strike − premiums) as
   a display figure only — the log keeps assigned shares at the strike. EXITS
   are automated by `csp_autoroll.py` — the one place this strategy places REAL

@@ -123,12 +123,50 @@ LADDER = {
 }
 
 
+# ---------------------------------------------------------------------------
+# The recommended BUY price for the shares (Travis, 2026-12-02) — "a price I'm
+# happy to pay", from the fund's own chart, by the market light:
+#   GREEN  about today's price (or its 10-day average if lower) — it's rising;
+#   YELLOW the lower of the 20-day average and today − ½ ATR — a normal week's dip;
+#   RED    the lower of the 50-day average and today − 1 ATR — a deeper discount.
+# It DRIVES the strike: the put whose strike − premium (what you pay if assigned)
+# lands closest to, without going over, this price.
+# ---------------------------------------------------------------------------
+BUY_PRICE_RULES = {
+    "green": {"ma": 10, "atr_mult": 0.0, "label": "about today's price (10-day average if lower)"},
+    "yellow": {"ma": 20, "atr_mult": 0.5, "label": "lower of the 20-day average and today − ½ ATR"},
+    "red": {"ma": 50, "atr_mult": 1.0, "label": "lower of the 50-day average and today − 1 ATR"},
+}
+
+
+def buy_price(df, spot: float | None, light: str | None) -> dict | None:
+    """The recommended buy price for one fund today. None without price history."""
+    import indicators
+    if df is None or getattr(df, "empty", True):
+        return None
+    spot = float(spot) if spot else indicators.last(df)
+    if not spot:
+        return None
+    key = light if light in BUY_PRICE_RULES else "yellow"
+    rule = BUY_PRICE_RULES[key]
+    ma = indicators.sma(df, rule["ma"])
+    atr = indicators.atr(df) if len(df) > config.ATR_WINDOW else None
+    pull = spot - rule["atr_mult"] * atr if (atr is not None and rule["atr_mult"]) else spot
+    candidates = {"today": spot, f"{rule['ma']}-day average": ma,
+                  ("today − ATR" if rule["atr_mult"] == 1 else "today − ½ ATR") if rule["atr_mult"] else "today": pull}
+    vals = {k: float(v) for k, v in candidates.items() if v}
+    basis, price = min(vals.items(), key=lambda kv: kv[1])
+    return {"price": round(price, 2), "basis": basis, "light": key, "rule": rule["label"],
+            "ma": round(ma, 2) if ma else None, "atr": round(atr, 2) if atr else None,
+            "spot": round(spot, 2), "discount_pct": round((spot - price) / spot * 100, 2)}
+
+
 def rung(light: str | None) -> dict:
     return LADDER.get(light or "", LADDER["yellow"])
 
 
 def pick_strike(contracts: list[dict], spot: float, expiration: str, light: str | None = None,
-                max_strike: float | None = None) -> dict | None:
+                max_strike: float | None = None, target: float | None = None) -> dict | None:
     """The ladder rung for this light: strikes inside its price window (never more
     than 3% above the price), |delta| closest to its target inside its band — else
     the closest to the band still inside the window. ``max_strike`` caps the
@@ -157,6 +195,25 @@ def pick_strike(contracts: list[dict], spot: float, expiration: str, light: str 
         return None
     dmin, dmax = r["band"]
     in_band = [x for x in rows if x["abs_delta"] is not None and dmin <= x["abs_delta"] <= dmax]
+    if target:
+        # The recommended buy price drives it: what you'd pay if assigned
+        # (strike − premium) closest to the target without going over — in the
+        # light's delta band when possible, else anywhere in its window; if
+        # nothing gets under the target, the one closest above it.
+        for x in rows:
+            x["effective_cost"] = round(float(x["strike"]) - x["premium_per_share"], 4)
+        for pool in (in_band, rows):
+            under = [x for x in pool if x["effective_cost"] <= target + 1e-9]
+            if under:
+                best = max(under, key=lambda x: (x["effective_cost"], -abs(
+                    (x["abs_delta"] if x["abs_delta"] is not None else r["target"]) - r["target"])))
+                best.update(in_delta_band=bool(in_band) and best in in_band, under_target=True,
+                            rung=light if light in LADDER else "yellow")
+                return best
+        best = min(in_band or rows, key=lambda x: x["effective_cost"])
+        best.update(in_delta_band=bool(in_band) and best in in_band, under_target=False,
+                    rung=light if light in LADDER else "yellow")
+        return best
     pool = in_band or [x for x in rows if x["abs_delta"] is not None] or rows
     if r["above_pct"] > 0 and not in_band:
         # Green with nothing in band: prefer a strike at/above the price.
@@ -453,7 +510,13 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
         return out
     spot = spot or price
     exp = choose_expiration(contracts, use_cad, today)
-    pick = pick_strike(contracts, spot, exp, light) if (exp and spot) else None
+    try:
+        import data_handler
+        bp = buy_price(data_handler.get_daily(fund), spot, light)
+    except Exception:  # noqa: BLE001 — no history: the delta ladder alone picks
+        bp = None
+    out["buy_price"] = bp
+    pick = pick_strike(contracts, spot, exp, light, target=(bp or {}).get("price")) if (exp and spot) else None
     if not pick:
         out["put"] = None
         out["chain_error"] = "No put at or just below the price with a usable quote."
@@ -468,6 +531,9 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
     weekly_pct = extrinsic / strike * 100 * 7 / dte
     out["put"] = {
         "rung": pick.get("rung"), "itm": strike > spot,
+        "effective_cost": round(strike - prem, 2),
+        "under_buy_price": pick.get("under_target"),
+        "effective_vs_spot_pct": round((strike - prem - float(spot)) / float(spot) * 100, 2),
         "price": entry_price(pick, float(spot), dte, fund),
         "ticker": fund, "strike": strike, "expiration": exp[:10], "dte": dte, "contracts": 1,
         "premium_per_share": round(prem, 2), "premium_total": round(prem * LOT, 2),
