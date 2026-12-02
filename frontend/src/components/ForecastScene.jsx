@@ -204,11 +204,10 @@ function SpeedPanel({ data }) {
         <div className="text-sm font-bold text-slate-200">🚀 How compounding speeds it up</div>
         <div className="text-[11px] text-slate-400">How long it takes to buy one more 100-share block, reinvesting the income.</div>
       </div>
-      <div className="flex gap-2 overflow-x-auto pb-1">
+      <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-7">
         {marks.map((m, i) => (
-          <div key={m.year} className="flex shrink-0 items-center gap-2">
-            {i > 0 && <span className="text-slate-600">→</span>}
-            <div className={`shrink-0 rounded-xl border px-3 py-2 text-center ${i === 0 ? "border-white/10 bg-slate-950" : "border-sky-500/40 bg-sky-900/20"}`}>
+          <div key={m.year} className="min-w-0">
+            <div className={`rounded-xl border px-2 py-2 text-center ${i === 0 ? "border-white/10 bg-slate-950" : "border-sky-500/40 bg-sky-900/20"}`}>
               <div className="text-[10px] uppercase tracking-wide text-slate-400">Year {m.year}</div>
               <div className="text-base font-black text-slate-100">{every(m.months_per_block)}</div>
               <div className="text-[10px] text-emerald-300">{i === 0 ? "per block" : `${m.times_faster}× faster`}</div>
@@ -398,7 +397,24 @@ export default function ForecastScene() {
           {showTable ? "▾" : "▸"} Year by year
         </button>
         {showTable && (
-          <div className="mt-2 overflow-x-auto">
+          <div className="mt-2 divide-y divide-slate-800 sm:hidden">
+            {data.years.map((r) => (
+              <div key={r.year} className="py-2 text-[12px] text-slate-300">
+                <div className="flex items-baseline justify-between">
+                  <span className="font-semibold text-slate-200">{r.year === 0 ? "Now" : `Year ${r.year}`}</span>
+                  <span className="text-sm font-black text-slate-100">{r.blocks} blocks · {money(r.passive)}/mo</span>
+                </div>
+                <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-slate-400">
+                  <span>No reinvest {r.blocks_no_reinvest} · {money(r.passive_no_reinvest)}</span>
+                  {r.year > 0 && <span>A block every {every(r.months_per_block)}</span>}
+                  <span className="text-slate-500">Put in {money(r.contributed)}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        {showTable && (
+          <div className="mt-2 hidden sm:block">
             <table className="w-full text-sm">
               <thead className="text-left text-[11px] uppercase tracking-wide text-slate-500">
                 <tr>

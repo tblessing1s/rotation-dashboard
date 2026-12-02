@@ -194,7 +194,25 @@ function IncomeTable({ income }) {
           </button>
         ))}
       </div>
-      <div className="overflow-x-auto">
+      {/* Phones: one stacked row per period (every figure, no sideways scroll). */}
+      <div className="divide-y divide-slate-800 sm:hidden">
+        {rows.map((r) => (
+          <div key={r.period} className="py-2 text-[12px] text-slate-300">
+            <div className="flex items-baseline justify-between">
+              <span className="font-semibold text-slate-200">{r.period}</span>
+              <span className="text-sm font-black text-slate-100">{money(r.income)}</span>
+            </div>
+            <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-slate-400">
+              <span>Calls {money(r.calls)}</span>
+              <span>Dividends {money(r.dividends)}</span>
+              <span>Yield on cost {r.yield_on_cost_pct == null ? "—" : `${fmt(r.yield_on_cost_pct, 1)}%`}</span>
+              <span>on value {r.yield_on_value_pct == null ? "—" : `${fmt(r.yield_on_value_pct, 1)}%`}</span>
+              <span className="text-slate-500">Added {money(r.contributions)}</span>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="hidden sm:block">
         <table className="w-full text-sm">
           <thead className="text-left text-[11px] uppercase tracking-wide text-slate-500">
             <tr>
@@ -313,7 +331,7 @@ function Hud({ g, onInbox, onOpenDashboard }) {
           <span className="text-[9px] font-semibold text-slate-400">Dashboard</span>
         </button>
       </div>
-      <div className="mt-2 flex gap-1.5 overflow-x-auto text-[11px]">
+      <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
         <span className="shrink-0 rounded-full bg-emerald-500/15 px-2 py-0.5 font-semibold text-emerald-200">💰 {money(g.freedom?.passive)}/mo</span>
         <span className="shrink-0 rounded-full bg-sky-500/15 px-2 py-0.5 text-sky-200">▦ {g.freedom?.blocks_owned ?? 0} of {g.freedom?.blocks_needed ?? "?"} blocks</span>
         <span className="shrink-0 rounded-full bg-white/5 px-2 py-0.5 text-slate-200">◎ {fmt(g.freedom?.gauge_pct, 0)}% free</span>
