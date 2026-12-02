@@ -17,12 +17,15 @@ Rules (Travis):
 * the fund is the next block's fund (your ⭐ pick, else the automatic one);
 * expiry: next weekly by default, monthly optional (a fund without weeklies uses
   monthly);
-* strike AT or just BELOW the price, |delta| ≈ 0.40–0.50 — never above the price
-  (an in-the-money put is never suggested);
+* strike by the market light — the put LADDER (see LADDER): green slightly ITM
+  (≤3% above, |delta| ~0.60), yellow at/just below (~0.45), red below (~0.35);
+  never deep ITM (nothing more than 3% above the price);
 * ONE contract (= one 100-share block), cash required = strike × 100, and it must
   fit in cash above the call reserve (no margin);
-* market light: RED/YELLOW → sell a put; GREEN and no put open → buy the shares
-  outright instead;
+* CSPs in every light (Travis, 2026-12-02: "we already know we want the shares —
+  get them at a discount"); one put at a time;
+* a recommended limit price (target = mid, a floor, the model's fair value);
+* at 80% captured the put rolls to next week's (csp_autoroll.py, when granted);
 * not assigned → the next week's put; assigned → the shares join the blocks
   (index_ledger counts put_assigned shares) and the calls take over.
 
@@ -49,6 +52,7 @@ import config
 STRATEGY = "csp_flywheel"
 LOT = config.SHARES_PER_LOT
 DELTA_MIN, DELTA_MAX, DELTA_TARGET = 0.40, 0.50, 0.45
+ATM_TOLERANCE_PCT = 0.5      # "at the money" = within 0.5% below the price
 JUST_BELOW_PCT = 3.0          # a strike more than 3% under the price is not "just below"
 SPREAD_MAX_DOLLARS = 0.10
 SPREAD_MAX_PCT_OF_PREMIUM = 10.0
@@ -105,32 +109,138 @@ def _abs_delta(c: dict, spot: float) -> float | None:
     return round(abs(float(d)), 4) if d is not None else None
 
 
-def pick_strike(contracts: list[dict], spot: float, expiration: str) -> dict | None:
-    """At or just below the price, |delta| closest to 0.45 inside 0.40–0.50 —
-    else the closest-to-band strike that is still at/below the price and within
-    JUST_BELOW_PCT of it. A strike above the price is never returned."""
+# The put ladder mirrors the covered-call ladder (Travis, 2026-12-02: "we know we
+# want the shares — get them at a discount with CSPs" in every light):
+#   GREEN  slightly ITM (≤3% ABOVE the price), |delta| ~0.60 — likely assigned;
+#          the extra premium is the discount on a block that keeps rising;
+#   YELLOW at / just below (≤3% below), |delta| ~0.45;
+#   RED    below (≤5% below), |delta| ~0.35 — a bigger discount while it falls.
+# Never deep ITM: nothing more than 3% above the price, ever.
+LADDER = {
+    "green": {"band": (0.55, 0.65), "target": 0.60, "above_pct": 3.0, "below_pct": 0.0},
+    "yellow": {"band": (0.40, 0.50), "target": 0.45, "above_pct": 0.0, "below_pct": 3.0},
+    "red": {"band": (0.30, 0.40), "target": 0.35, "above_pct": 0.0, "below_pct": 5.0},
+}
+
+
+def rung(light: str | None) -> dict:
+    return LADDER.get(light or "", LADDER["yellow"])
+
+
+def pick_strike(contracts: list[dict], spot: float, expiration: str, light: str | None = None,
+                max_strike: float | None = None) -> dict | None:
+    """The ladder rung for this light: strikes inside its price window (never more
+    than 3% above the price), |delta| closest to its target inside its band — else
+    the closest to the band still inside the window. ``max_strike`` caps the
+    strike (a roll whose extra collateral must fit your free cash)."""
+    r = rung(light)
+    lo_k = spot * (1 - r["below_pct"] / 100.0)
+    hi_k = spot * (1 + r["above_pct"] / 100.0)
+    if r["above_pct"] == 0:
+        hi_k = spot
+    if r["below_pct"] == 0:
+        lo_k = spot * (1 - ATM_TOLERANCE_PCT / 100.0)   # green may fall back to at-the-money
     rows = []
     for c in contracts:
         k = c.get("strike")
-        if c.get("expiration") != expiration or not k or k > spot + 1e-9:
+        if c.get("expiration") != expiration or not k:
             continue
-        if (spot - k) / spot * 100 > JUST_BELOW_PCT:
+        if not (lo_k - 1e-9 <= k <= hi_k + 1e-9):
+            continue
+        if max_strike is not None and k > max_strike + 1e-9:
             continue
         mid = _mid(c)
         if not mid or mid <= 0:
             continue
-        d = _abs_delta(c, spot)
-        rows.append({**c, "premium_per_share": mid, "abs_delta": d})
+        rows.append({**c, "premium_per_share": mid, "abs_delta": _abs_delta(c, spot)})
     if not rows:
         return None
-    in_band = [r for r in rows if r["abs_delta"] is not None and DELTA_MIN <= r["abs_delta"] <= DELTA_MAX]
-    pool = in_band or [r for r in rows if r["abs_delta"] is not None] or rows
+    dmin, dmax = r["band"]
+    in_band = [x for x in rows if x["abs_delta"] is not None and dmin <= x["abs_delta"] <= dmax]
+    pool = in_band or [x for x in rows if x["abs_delta"] is not None] or rows
+    if r["above_pct"] > 0 and not in_band:
+        # Green with nothing in band: prefer a strike at/above the price.
+        above = [x for x in pool if x["strike"] >= spot - 1e-9]
+        pool = above or pool
 
-    def dist(r):
-        return abs((r["abs_delta"] if r["abs_delta"] is not None else DELTA_TARGET) - DELTA_TARGET)
-    best = min(pool, key=lambda r: (dist(r), -r["strike"]))
+    def dist(x):
+        return abs((x["abs_delta"] if x["abs_delta"] is not None else r["target"]) - r["target"])
+    best = min(pool, key=lambda x: (dist(x), -x["strike"]))
     best["in_delta_band"] = bool(in_band)
+    best["rung"] = light if light in LADDER else "yellow"
     return best
+
+
+# ---------------------------------------------------------------------------
+# The recommended price (Travis, 2026-12-02)
+# ---------------------------------------------------------------------------
+PENNY_TICKERS = {"SPY", "QQQ", "IWM"}
+MODEL_DEV_MAX_PCT = 15.0
+
+
+def tick_size(ticker: str, price: float) -> float:
+    """Option price increment: penny-pilot names trade in $0.01; others $0.01
+    under $3 and $0.05 from $3."""
+    return 0.01 if (ticker or "").upper() in PENNY_TICKERS or price < 3 else 0.05
+
+
+def round_tick(x: float, tick: float, down: bool = True) -> float:
+    import math
+    n = x / tick
+    n = math.floor(n + 1e-9) if down else math.ceil(n - 1e-9)
+    return round(n * tick, 2)
+
+
+def model_put_price(spot: float, strike: float, dte: int, iv_pct: float | None) -> float | None:
+    """Black–Scholes put value from the chain's implied volatility."""
+    import indicators
+    if not (spot and strike and dte and iv_pct) or iv_pct <= 0:
+        return None
+    try:
+        return round(indicators._bs_put_price(float(spot), float(strike), max(dte, 1) / 365.0,
+                                              config.RISK_FREE_RATE, float(iv_pct) / 100.0), 4)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def entry_price(c: dict, spot: float, dte: int, ticker: str) -> dict:
+    """Selling a put: target = the mid; floor = mid − ¼ of the spread (never
+    below the bid); the natural is the bid; plus the model's fair value and a
+    warning when the market mid is more than 15% away from it."""
+    bid, ask = c.get("bid"), c.get("ask")
+    mid = _mid(c)
+    if mid is None:
+        return {}
+    tk = tick_size(ticker, mid)
+    spread = (ask - bid) if (bid is not None and ask is not None) else 0.0
+    target = round_tick(mid, tk, down=True)
+    floor = max(bid or 0.0, round_tick(mid - spread / 4.0, tk, down=False))
+    model = model_put_price(spot, c.get("strike"), dte, c.get("volatility"))
+    dev = round((mid - model) / model * 100, 1) if model else None
+    return {"target": target, "floor": round(min(floor, target), 2), "natural": bid, "tick": tk,
+            "model": round(model, 2) if model is not None else None, "model_dev_pct": dev,
+            "model_warning": (f"The market mid is {abs(dev):.0f}% {'above' if dev > 0 else 'below'} "
+                              "the model's fair value — the quote may be stale; check it before trading."
+                              if dev is not None and abs(dev) > MODEL_DEV_MAX_PCT else None)}
+
+
+def roll_price(old: dict, new: dict, ticker: str) -> dict:
+    """A roll's net credit: target = new mid − old mid; floor = target − ½ of the
+    two legs' combined spread, never below a $0.05 credit."""
+    om, nm = _mid(old), _mid(new)
+    if om is None or nm is None:
+        return {}
+    net = nm - om
+    tk = tick_size(ticker, max(nm, om))
+    spread = sum((x.get("ask") or 0) - (x.get("bid") or 0) for x in (old, new))
+    target = round_tick(net, tk, down=True)
+    floor = max(MIN_ROLL_CREDIT, round_tick(net - spread / 2.0, tk, down=False))
+    return {"target": target, "floor": round(min(floor, target), 2), "tick": tk,
+            "natural": round((new.get("bid") or 0) - (old.get("ask") or 0), 2),
+            "credit_ok": target >= MIN_ROLL_CREDIT}
+
+
+MIN_ROLL_CREDIT = 0.05
 
 
 def checks_for(c: dict) -> dict:
@@ -276,17 +386,19 @@ def _finish(c: dict) -> dict:
 # The suggestion
 # ---------------------------------------------------------------------------
 def decide_action(light: str | None, open_put: dict | None, cash_ok: bool | None) -> tuple[str, str]:
-    """(action, why). PURE — the traffic-light rule."""
+    """(action, why). PURE. CSPs in every light (the ladder picks the strike);
+    one put at a time; cash for one contract first."""
     if open_put:
         return "wait", (f"Your {open_put['strike']:g} put is open until {open_put['expiration']}. "
-                        "If it expires, sell next week's; if assigned, the shares join your blocks.")
-    if light == "green":
-        return "buy_shares", ("🟢 Green light: the trend is up and puts would cap you below it — "
-                              "buy the shares outright instead.")
+                        "It rolls itself at 80% captured (if auto-roll is on); if it expires, sell "
+                        "next week's; if assigned, the shares join your blocks.")
     if cash_ok is False:
         return "need_cash", "Not enough cash above the call reserve to secure one contract yet."
-    return "sell_put", ("🔴🟡 The light is not green: sell a cash-secured put and get paid "
-                        "while you wait to buy at a discount.")
+    why = {"green": "🟢 Green: a slightly in-the-money put — likely assigned, and its extra premium "
+                    "is your discount on a block that's rising.",
+           "red": "🔴 Red: a put below the price — get paid, and buy at a bigger discount if it keeps falling.",
+           }.get(light, "🟡 Sell a put at or just below the price — get paid while you wait to buy at a discount.")
+    return "sell_put", why
 
 
 def suggest(state: dict | None = None, cadence: str = "weekly", today: date | None = None,
@@ -306,6 +418,7 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
     light = fund_deck.current_regime()
     out = {"authority": "none", "strategy": STRATEGY, "light": light, "fund": fund,
            "chosen": nb.get("stage") == "chosen", "cadence": cadence, "campaigns": camps,
+           "ladder": LADDER,
            "rules": {"delta": [DELTA_MIN, DELTA_MAX], "spread_max": SPREAD_MAX_DOLLARS,
                      "spread_max_pct": SPREAD_MAX_PCT_OF_PREMIUM, "min_open_interest": MIN_OPEN_INTEREST,
                      "contracts": 1}}
@@ -329,7 +442,7 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
     est_cash_ok = (spendable >= price * LOT) if (spendable is not None and price) else None
     action, why = decide_action(light, open_put, est_cash_ok)
     out.update(action=action, why=why, current_campaign=current)
-    if action in ("buy_shares", "wait"):
+    if action == "wait":
         return out
     # Sell a put (or need cash): read the chain for the concrete contract.
     try:
@@ -340,7 +453,7 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
         return out
     spot = spot or price
     exp = choose_expiration(contracts, use_cad, today)
-    pick = pick_strike(contracts, spot, exp) if (exp and spot) else None
+    pick = pick_strike(contracts, spot, exp, light) if (exp and spot) else None
     if not pick:
         out["put"] = None
         out["chain_error"] = "No put at or just below the price with a usable quote."
@@ -349,15 +462,23 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
     prem = float(pick["premium_per_share"])
     dte = max(1, (date.fromisoformat(exp[:10]) - today).days)
     cash_req = round(strike * LOT, 2)
-    weekly_pct = prem / strike * 100 * 7 / dte
+    # Yield counts only the time value: an in-the-money (green) put's intrinsic part
+    # is not income — it comes back as the higher price you pay if assigned.
+    extrinsic = max(prem - max(strike - float(spot), 0.0), 0.0)
+    weekly_pct = extrinsic / strike * 100 * 7 / dte
     out["put"] = {
+        "rung": pick.get("rung"), "itm": strike > spot,
+        "price": entry_price(pick, float(spot), dte, fund),
         "ticker": fund, "strike": strike, "expiration": exp[:10], "dte": dte, "contracts": 1,
         "premium_per_share": round(prem, 2), "premium_total": round(prem * LOT, 2),
         "abs_delta": pick.get("abs_delta"), "in_delta_band": pick.get("in_delta_band"),
         "spot": round(float(spot), 2), "below_spot_pct": round((spot - strike) / spot * 100, 2),
+        # Intrinsic (an in-the-money green put) is part of the premium, not a "yield".
         "cash_required": cash_req,
         "cash_ok": (spendable >= cash_req) if spendable is not None else None,
-        "yield_on_cash_pct": round(prem / strike * 100, 2),
+        "extrinsic_per_share": round(extrinsic, 2),
+        "intrinsic_per_share": round(max(strike - float(spot), 0.0), 2),
+        "yield_on_cash_pct": round(extrinsic / strike * 100, 2),
         "weekly_yield_pct": round(weekly_pct, 3),
         "annualized_yield_pct": round(weekly_pct * 365 / 7, 1),
         "basis_if_assigned": round(strike - prem - ((current or {}).get("net_premium") or 0) / LOT, 2),

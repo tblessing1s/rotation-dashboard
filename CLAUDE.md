@@ -136,11 +136,19 @@ Match the surrounding style; don't introduce a linter unless asked.
   the Freedom inbox (`index_deposits.py`) — booked on the operator's tap, never
   automatically. The CSP flywheel (`csp_flywheel.py`, Freedom's Farm "Seed bed")
   is index mode's put strategy — separate from the CSP-entry route and the
-  dry-powder sleeve: suggestions only, one contract at/just below the price
-  (|delta| 0.40–0.50, never ITM), red/yellow light → sell a put, green → buy
-  shares; it READS the existing put events (tagged `strategy: "csp_flywheel"`)
-  and shows an adjusted basis (strike − premiums) as a display figure only — the
-  log keeps assigned shares at the strike. The Fund Deck (`fund_deck.py`,
+  dry-powder sleeve: ENTRIES are suggestions only — one contract on the put
+  LADDER by market light (green slightly ITM ≤3% above, |delta| ~0.60; yellow
+  at/just below ~0.45; red below ~0.35; never deep ITM), with a recommended
+  limit (mid, floor, model fair value). It READS the existing put events (tagged
+  `strategy: "csp_flywheel"`) and shows an adjusted basis (strike − premiums) as
+  a display figure only — the log keeps assigned shares at the strike. EXITS
+  are automated by `csp_autoroll.py` — the one place this strategy places REAL
+  orders: at 80% captured (vs the ask) it rolls to next week's put in one
+  two-leg order, always for a ≥$0.05 credit (never a debit/defensive roll), or
+  closes only when the new strike won't fit free cash. Gated by its own grant
+  (`csp_autoroll_enabled`, default off) + the Autopilot master switch + live
+  trading + index mode + 9:45–15:45 ET; fills book via
+  `executor.book_flywheel_profit_take` (mode live). The Fund Deck (`fund_deck.py`,
   `swap_opportunities.py`) is read-only with zero authority, like the shadow
   metrics. Plan + decisions: `docs/audit/index-accumulation-phase0.md`.
 - **Optional deps:** `pywebpush` (web-push) and `boto3` (S3 backup) are lazily

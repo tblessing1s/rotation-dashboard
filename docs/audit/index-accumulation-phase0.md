@@ -1789,3 +1789,29 @@ Forecast: "Buy blocks with puts" — cash builds to one contract, premium at the
 fund's typical near-the-money weekly rate (yellow-light call yield at its
 shortest cycle) for 100/assign% weeks (default 45% → ~2.2 weeks), then the block.
 Compared against buying shares directly. The green-light rule is not modelled.
+
+### CSP flywheel — the ladder, the price, and auto-roll (2026-12-02)
+
+Decisions (Travis): entering stays manual; EXITS are automated. (1) at 80%
+captured, roll to next week's put even on green ("roll anyway"); (2) re-entry
+after a worthless expiry is manual, with a notification (index-mode wording on
+the PUT_EXPIRY_ACTION page); (3) strike moved → the highest strike whose extra
+collateral fits free cash inside today's ladder window, else close only;
+(4) straight to automatic, no notify-first phase; (5) captured is measured
+against the ASK. "We know we want the shares — get them at a discount with
+CSPs": CSPs in every light, on a ladder that mirrors the covered calls (green
+slightly ITM ≤3% above ~0.60 delta, yellow at/just below ~0.45, red below ≤5%
+~0.35; never more than 3% above the price).
+
+Recommended price: entry target = the mid (tick-rounded; $0.01 for SPY/QQQ/IWM
+and under $3, else $0.05), floor = mid − ¼ spread (never below the bid), model
+fair value from the chain's IV with a warning past 15%. Roll target = new mid −
+old mid, floor = target − ½ the combined spread, never below a $0.05 credit.
+
+Auto-roll (`csp_autoroll.py`, scheduler every minute, per account): gated by its
+own grant (default off, confirm to enable) + Autopilot + live trading + index
+mode + 9:45–15:45 ET. One order per put; durable record before the broker call;
+step one tick toward the floor every 2 minutes, at most 3 steps, then cancel,
+notify, cool down 15 minutes. A mid more than 15% from the model waits a cycle.
+Fills book `put_closed` (reason `closed_profit_take`) + `put_opened` (mode live,
+one roll id, the broker order id) via `executor.book_flywheel_profit_take`.

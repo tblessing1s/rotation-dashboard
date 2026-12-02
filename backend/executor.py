@@ -3405,11 +3405,41 @@ def _put_extras(payload: dict) -> dict:
         if fee < 0 or fee != fee:
             raise ValueError("commission can't be negative")
         out["commission"] = round(fee, 2)
+    for k in ("roll_id", "broker_order_id"):
+        v = str(payload.get(k) or "").strip()
+        if v:
+            out[k] = v[:80]
     return out
 
 
+def book_flywheel_profit_take(ticker: str, old_strike: float, old_expiration: str, contracts: int,
+                           debit_per_share: float, new: dict | None = None,
+                           premium_per_share: float | None = None, order_id: str | None = None,
+                           roll_id: str | None = None) -> dict:
+    """Book a FILLED profit roll (or close-only) that csp_autoroll placed for an
+    index-mode flywheel put: put_closed (reason closed_profit_take) and, for a roll,
+    put_opened for next week's put — both mode "live" (they WERE placed and filled
+    at Schwab, so reconciliation checks them), both tagged with the broker order id
+    and one roll id. Never places anything itself; the order already filled."""
+    stock_price, _src = _capture_price(ticker, None, at_order_time=False)
+    common = {"strategy": "csp_flywheel", "roll_id": roll_id, "broker_order_id": order_id}
+    closed = _put_closed({"reason": "closed_profit_take", "expiration": old_expiration,
+                          "debit_per_share": debit_per_share, **common},
+                         ticker, old_strike, contracts, stock_price, mode="live")
+    opened = None
+    if new:
+        opened = _put_opened({"expiration": new["expiration"], "premium_per_share": premium_per_share,
+                              "source": "csp_autoroll", **common},
+                             ticker, new["strike"], contracts, stock_price, mode="live")
+    _heal_positions([ticker])
+    return {"closed": closed, "opened": opened}
+
+
 _PUT_CLOSE_REASONS = ("expired_worthless", "closed_gate_failure",
-                      "closed_structural", "closed_manual")
+                      "closed_structural", "closed_manual",
+                      # The index-mode put flywheel's 80%-captured profit roll/close
+                      # (csp_autoroll) — always for a profit, never a defensive roll.
+                      "closed_profit_take")
 
 
 def _enforce_put_ticket_gates(payload, ticker, strike, expiration, contracts):

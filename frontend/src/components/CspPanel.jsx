@@ -13,7 +13,7 @@ const STAGES = [
   { id: "shares", icon: "▦", label: "Assigned: a block" },
   { id: "calls", icon: "🌾", label: "Covered calls" },
 ];
-const usd2 = (x) => (x == null ? "—" : `$${fmt(x, 2)}`);
+const usd2 = (x) => (x == null ? "—" : `$${Number(x).toFixed(2)}`);
 const LIGHT_DOT = { green: "🟢", yellow: "🟡", red: "🔴" };
 
 function Wheel({ stage }) {
@@ -149,6 +149,53 @@ function Campaigns({ camps }) {
   );
 }
 
+// "Auto-roll at 80%": when on (and Autopilot + live trading are on), the app
+// places the roll itself — buy back + next week's put, one order, for a credit.
+function AutoRoll() {
+  const [s, setS] = React.useState(null);
+  const [busy, setBusy] = React.useState(false);
+  const [err, setErr] = React.useState(null);
+  React.useEffect(() => { api.cspAutoroll().then(setS).catch((e) => setErr(e.message)); }, []);
+  const flip = async () => {
+    const on = !s?.granted;
+    if (on && !window.confirm(
+      "Turn on auto-roll? When a put has captured 80% of its premium, the app will place a REAL order at "
+      + "Schwab on its own: buy it back and sell next week's put in one order, always for a credit. If the new "
+      + "put doesn't fit your cash, it just buys the old one back. Entering new puts stays manual.")) return;
+    setBusy(true); setErr(null);
+    try { setS(await api.setCspAutoroll(on)); } catch (e) { setErr(e.message); } finally { setBusy(false); }
+  };
+  if (!s) return err ? <div className="text-xs text-rose-300">{err}</div> : null;
+  return (
+    <div className={`rounded-xl border p-2 ${s.active ? "border-emerald-500/50 bg-emerald-900/15" : "border-white/10 bg-slate-950/60"}`}>
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-[13px] text-slate-200">
+          🔁 <b>Auto-roll at {fmt(s.capture_pct, 0)}%</b>
+          <span className="ml-1 text-[11px] text-slate-400">
+            {s.active ? "on — rolls itself to next week's put" : s.granted ? "on, but waiting" : "off"}
+          </span>
+        </div>
+        <button type="button" onClick={flip} disabled={busy} role="switch" aria-checked={!!s.granted}
+                aria-label="Auto-roll at 80%"
+                className={`relative h-6 w-11 shrink-0 rounded-full transition disabled:opacity-50 ${s.granted ? "bg-emerald-500" : "bg-slate-600"}`}>
+          <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition ${s.granted ? "left-5" : "left-0.5"}`} />
+        </button>
+      </div>
+      {s.granted && s.blockers.length > 0 && (
+        <div className="mt-1 text-[11px] text-amber-300">Not running yet: {s.blockers.join(" · ")}.</div>
+      )}
+      {(s.orders || []).map((o) => (
+        <div key={o.roll_id} className="mt-1 text-[11px] text-sky-300">
+          Working: {o.kind === "roll" ? "roll" : "close"} {o.ticker} {fmt(o.old?.strike, 2)}P
+          {o.new ? ` → ${fmt(o.new.strike, 2)}P ${o.new.expiration}` : ""} at ${fmt(o.limit, 2)}
+          {o.kind === "roll" ? " credit" : ""} (step {o.steps + 1} of 4)
+        </div>
+      ))}
+      {err && <div className="mt-1 text-[11px] text-rose-300">{err}</div>}
+    </div>
+  );
+}
+
 export default function CspPanel({ onOpenTicket, onChanged }) {
   const [cadence, setCadence] = React.useState("weekly");
   const [data, setData] = React.useState(null);
@@ -171,6 +218,7 @@ export default function CspPanel({ onOpenTicket, onChanged }) {
   return (
     <div className="space-y-3">
       <Wheel stage={stage} />
+      <AutoRoll />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="text-sm text-slate-200">
           {LIGHT_DOT[data.light] || "●"} Next block: <b><FundLink ticker={data.fund} /></b>{data.chosen ? " ⭐" : ""}
@@ -200,13 +248,37 @@ export default function CspPanel({ onOpenTicket, onChanged }) {
               Sell 1 {put.ticker} {fmt(put.strike, 2)} put · {put.expiration}
             </div>
             <Row label="Premium" value={`${money(put.premium_total)}`} sub={`$${fmt(put.premium_per_share, 2)}/share`} />
-            <Row label="Strike vs price" value={`${fmt(put.strike, 2)} vs ${fmt(put.spot, 2)}`} sub={`${fmt(put.below_spot_pct, 1)}% below`} />
-            <Row label="Delta" value={put.abs_delta == null ? "—" : fmt(put.abs_delta, 2)}
-                 sub={put.in_delta_band ? "in 0.40–0.50" : "closest at/below the price"} warn={!put.in_delta_band} />
+            <Row label="Strike vs price" value={`${usd2(put.strike)} vs ${usd2(put.spot)}`}
+                 sub={put.below_spot_pct < 0 ? `${fmt(-put.below_spot_pct, 1)}% above (in the money)`
+                   : put.below_spot_pct === 0 ? "at the money" : `${fmt(put.below_spot_pct, 1)}% below`} />
+            <Row label="Delta" value={put.abs_delta == null ? "—" : Number(put.abs_delta).toFixed(2)}
+                 sub={(() => {
+                   const band = data.ladder?.[put.rung]?.band;
+                   const label = band ? `${band[0].toFixed(2)}–${band[1].toFixed(2)}` : "";
+                   return put.in_delta_band ? `in the ${put.rung || ""} band ${label}` : `closest to the ${put.rung || ""} band ${label}`;
+                 })()} warn={!put.in_delta_band} />
             <Row label="Cash required" value={money(put.cash_required)} sub="strike × 100"
                  warn={put.cash_ok === false} />
+            {put.itm && (
+              <Row label="In the money" value={`${usd2(put.intrinsic_per_share)} + ${usd2(put.extrinsic_per_share)}`}
+                   sub="intrinsic + time value" />
+            )}
             <Row label="Return on the cash" value={`${fmt(put.yield_on_cash_pct, 2)}%`}
-                 sub={`${fmt(put.weekly_yield_pct, 2)}%/wk · ${fmt(put.annualized_yield_pct, 0)}%/yr`} />
+                 sub={`${fmt(put.weekly_yield_pct, 2)}%/wk · ${fmt(put.annualized_yield_pct, 0)}%/yr${put.itm ? " (time value only)" : ""}`} />
+            {put.price?.target != null && (
+              <div className="mt-2 rounded-lg border border-emerald-500/40 bg-emerald-950/30 p-2">
+                <div className="text-[11px] text-slate-400">Recommended limit at Schwab</div>
+                <div className="text-base font-black text-emerald-300">
+                  Sell at {usd2(put.price.target)}
+                  <span className="ml-1 text-xs font-normal text-slate-300">(the mid)</span>
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  Don't go below {usd2(put.price.floor)} · natural (bid) {usd2(put.price.natural)}
+                  {put.price.model != null && ` · model fair value ${usd2(put.price.model)}`}
+                </div>
+                {put.price.model_warning && <div className="mt-1 text-[11px] text-amber-300">⚠️ {put.price.model_warning}</div>}
+              </div>
+            )}
             <Row label="If assigned, basis" value={`${usd2(put.basis_if_assigned)}/share`} sub="strike − premiums" />
             <Row label="Bid / ask" value={`${fmt(put.checks.bid, 2)} / ${fmt(put.checks.ask, 2)}`}
                  sub={put.checks.spread == null ? null : `spread $${fmt(put.checks.spread, 2)}`} />

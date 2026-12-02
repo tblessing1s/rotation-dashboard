@@ -181,6 +181,25 @@ def api_index_csp():
         return _err(e)
 
 
+@index_bp.route("/api/index/csp/autoroll", methods=["GET", "POST"])
+def api_index_csp_autoroll():
+    """The CSP auto-roll grant (POST {enabled: bool}) and its live status: what
+    would block it, and any order it is working. Turning it on lets the app place
+    real roll orders unattended (csp_autoroll.py)."""
+    try:
+        import csp_autoroll
+        if request.method == "POST":
+            body = request.get_json(silent=True) or {}
+            if "enabled" not in body:
+                raise ValueError("send {enabled: true|false}")
+            return jsonify(csp_autoroll.set_granted(bool(body["enabled"])))
+        return jsonify(csp_autoroll.status())
+    except ValueError as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
 @index_bp.route("/api/index/sync")
 def api_index_sync():
     """What the book knows vs what Schwab reports (cash, index-fund shares, trades

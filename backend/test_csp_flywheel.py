@@ -67,12 +67,57 @@ def test_spread_and_open_interest_checks():
     assert any("open interest 40" in w for w in thin["warnings"])
 
 
-def test_traffic_light_rule():
-    assert cf.decide_action("red", None, True)[0] == "sell_put"
-    assert cf.decide_action("yellow", None, True)[0] == "sell_put"
-    assert cf.decide_action("green", None, True)[0] == "buy_shares"
+def test_csps_in_every_light():
+    for light in ("red", "yellow", "green", None):
+        assert cf.decide_action(light, None, True)[0] == "sell_put"
+    assert "in-the-money" in cf.decide_action("green", None, True)[1]
     assert cf.decide_action("green", {"strike": 220, "expiration": WEEKLY}, True)[0] == "wait"
     assert cf.decide_action("red", None, False)[0] == "need_cash"
+
+
+LADDER_CHAIN = [
+    _c(227, WEEKLY, 7.0, 7.2, 0.80),     # 2.9% above, too deep for the band
+    _c(224, WEEKLY, 4.6, 4.7, 0.61),     # 1.6% above: green's rung
+    _c(222, WEEKLY, 3.2, 3.3, 0.53),
+    _c(220, WEEKLY, 1.20, 1.26, 0.47),   # at/just below: yellow's rung
+    _c(215, WEEKLY, 0.55, 0.60, 0.36),   # 2.5% below: red's rung
+    _c(205, WEEKLY, 0.10, 0.12, 0.08),   # 7% below: outside every window
+    _c(231, WEEKLY, 10.8, 11.0, 0.90),   # 4.8% above: deep ITM, never
+]
+
+
+def test_put_ladder_by_market_light():
+    assert cf.pick_strike(LADDER_CHAIN, SPOT, WEEKLY, "green")["strike"] == 224
+    assert cf.pick_strike(LADDER_CHAIN, SPOT, WEEKLY, "yellow")["strike"] == 220
+    assert cf.pick_strike(LADDER_CHAIN, SPOT, WEEKLY, "red")["strike"] == 215
+    # Never more than 3% above the price, whatever the light.
+    for light in ("green", "yellow", "red"):
+        assert cf.pick_strike(LADDER_CHAIN, SPOT, WEEKLY, light)["strike"] <= SPOT * 1.03
+    # A cash cap (roll's extra collateral) lowers the green strike.
+    assert cf.pick_strike(LADDER_CHAIN, SPOT, WEEKLY, "green", max_strike=222)["strike"] == 222
+
+
+def test_recommended_entry_price():
+    c = {"strike": 220, "bid": 1.20, "ask": 1.28, "volatility": 18.0, "dte": 2}
+    p = cf.entry_price(c, SPOT, 2, "IWM")
+    assert p["target"] == 1.24 and p["natural"] == 1.20
+    assert p["floor"] == 1.22 and p["floor"] <= p["target"]          # mid − ¼ spread
+    assert p["model"] is not None
+    nickel = cf.entry_price({"strike": 50, "bid": 3.10, "ask": 3.40, "volatility": 20, "dte": 7}, 50, 7, "SCHA")
+    assert nickel["tick"] == 0.05 and nickel["target"] == 3.25
+    stale = cf.entry_price({"strike": 220, "bid": 3.0, "ask": 3.2, "volatility": 18.0, "dte": 2}, SPOT, 2, "IWM")
+    assert stale["model_warning"] and stale["model_dev_pct"] > 15
+
+
+def test_recommended_roll_price_is_a_credit_with_a_floor():
+    old = {"bid": 0.18, "ask": 0.22}
+    new = {"bid": 1.40, "ask": 1.48}
+    r = cf.roll_price(old, new, "IWM")
+    assert r["target"] == 1.24 and r["credit_ok"]                    # 1.44 − 0.20
+    assert r["floor"] == 1.18                                         # − ½ of 0.12 combined spread
+    assert r["natural"] == 1.18
+    thin = cf.roll_price({"bid": 0.9, "ask": 1.0}, {"bid": 0.9, "ask": 1.0}, "IWM")
+    assert thin["credit_ok"] is False and thin["floor"] >= 0.0
 
 
 def test_next_ex_date_estimated_from_history():
@@ -139,7 +184,7 @@ def test_suggest_end_to_end_with_a_stubbed_chain(tmp_path, monkeypatch):
     monkeypatch.setattr(account_gate, "resolve_operating_cash", lambda st: {"amount": 30000.0, "source": "schwab"})
     monkeypatch.setattr(strategy_mode, "position_management_reserve", lambda st: 1000.0)
     monkeypatch.setattr(cf, "ex_dividend", lambda t, today=None: {"ex_date": "2026-12-18", "days": 16})
-    for light, action in (("red", "sell_put"), ("green", "buy_shares")):
+    for light, action in (("red", "sell_put"), ("green", "sell_put")):
         monkeypatch.setattr(fund_deck, "current_regime", lambda light=light: light)
         out = cf.suggest({"metadata": {}, "executions": []}, today=TODAY,
                          fetch_chain=lambda t: (SPOT, CHAIN))
