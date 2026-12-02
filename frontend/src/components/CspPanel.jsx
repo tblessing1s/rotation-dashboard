@@ -48,6 +48,7 @@ function Row({ label, value, sub, warn }) {
 
 function LogPut({ put, onDone }) {
   const [premium, setPremium] = React.useState(String(put.premium_per_share));
+  const [qty, setQty] = React.useState(String(put.contracts || 1));
   const [commission, setCommission] = React.useState("0.65");
   const [busy, setBusy] = React.useState(false);
   const [err, setErr] = React.useState(null);
@@ -57,7 +58,7 @@ function LogPut({ put, onDone }) {
     try {
       await api.execute({
         action: "put_opened", ticker: put.ticker, strike: put.strike, expiration: put.expiration,
-        contracts: 1, premium_per_share: Number(premium), commission: commission === "" ? undefined : Number(commission),
+        contracts: Math.max(1, parseInt(qty, 10) || 1), premium_per_share: Number(premium), commission: commission === "" ? undefined : Number(commission),
         strategy: "csp_flywheel",
       });
       onDone();
@@ -67,6 +68,7 @@ function LogPut({ put, onDone }) {
     <div className="mt-2 rounded-xl border border-white/10 bg-slate-950/70 p-2 text-xs text-slate-300">
       <div className="mb-1 text-slate-400">Placed it at Schwab? Log what you got:</div>
       <div className="flex flex-wrap items-end gap-2">
+        <label>Contracts<br /><input className="w-16 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-sm text-slate-100" inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value)} /></label>
         <label>Premium / share<br /><input className={box} inputMode="decimal" value={premium} onChange={(e) => setPremium(e.target.value)} /></label>
         <label>Commission<br /><input className={box} inputMode="decimal" value={commission} onChange={(e) => setCommission(e.target.value)} /></label>
         <button type="button" onClick={save} disabled={busy}
@@ -221,6 +223,33 @@ function AutoRoll() {
   );
 }
 
+// The cap on contracts per put; the suggestion sizes to what free cash secures, up to it.
+function MaxContracts({ sizing, limit, onDone }) {
+  const [busy, setBusy] = React.useState(false);
+  const [err, setErr] = React.useState(null);
+  const cap = sizing?.cap ?? 1;
+  const set = async (n) => {
+    if (n < 1 || n > (limit || 10)) return;
+    setBusy(true); setErr(null);
+    try { await api.setCspMaxContracts(n); onDone(); } catch (e) { setErr(e.message); } finally { setBusy(false); }
+  };
+  const btn = "h-7 w-7 rounded-full border border-slate-600 text-sm font-bold text-slate-200 disabled:opacity-40";
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-slate-300">
+      <span>Max contracts</span>
+      <button type="button" aria-label="Fewer" className={btn} disabled={busy || cap <= 1} onClick={() => set(cap - 1)}>−</button>
+      <b className="w-4 text-center text-slate-100">{cap}</b>
+      <button type="button" aria-label="More" className={btn} disabled={busy || cap >= (limit || 10)} onClick={() => set(cap + 1)}>+</button>
+      <span className="text-slate-400">
+        {sizing?.fits == null ? "cash unknown"
+          : sizing.limited_by === "cap" ? `cash would secure ${sizing.fits} — capped at ${cap}`
+          : `cash secures ${sizing.fits}`}
+      </span>
+      {err && <span className="text-rose-300">{err}</span>}
+    </div>
+  );
+}
+
 export default function CspPanel({ onOpenTicket, onChanged }) {
   const [cadence, setCadence] = React.useState("weekly");
   const [data, setData] = React.useState(null);
@@ -280,8 +309,12 @@ export default function CspPanel({ onOpenTicket, onChanged }) {
         {(data.action === "sell_put" || data.action === "need_cash") && put && (
           <div className="mt-2">
             <div className="text-lg font-black text-slate-100">
-              Sell 1 {put.ticker} {fmt(put.strike, 2)} put · {put.expiration}
+              Sell {put.contracts || 1} {put.ticker} {fmt(put.strike, 2)} put{(put.contracts || 1) > 1 ? "s" : ""} · {put.expiration}
             </div>
+            <div className="text-[12px] text-slate-400">
+              {(put.contracts || 1) > 1 ? `One order, ${put.contracts} contracts = ${put.contracts * 100} shares if assigned · they roll together` : "1 contract = 100 shares if assigned"}
+            </div>
+            <MaxContracts sizing={put.sizing} limit={data.rules?.max_contracts_limit} onDone={refresh} />
             {data.buy_price && (
               <div className="my-2 rounded-lg border border-sky-500/40 bg-sky-950/30 p-2">
                 <div className="text-[11px] text-slate-400">Recommended buy price for the shares</div>
@@ -297,7 +330,8 @@ export default function CspPanel({ onOpenTicket, onChanged }) {
                 <div className="text-[10px] text-slate-500">{data.buy_price.light} light: {data.buy_price.rule}</div>
               </div>
             )}
-            <Row label="Premium" value={`${money(put.premium_total)}`} sub={`${usd2(put.premium_per_share)}/share`} />
+            <Row label="Premium" value={`${money(put.premium_total)}`}
+                 sub={`${usd2(put.premium_per_share)}/share${(put.contracts || 1) > 1 ? ` × ${put.contracts * 100} shares` : ""}`} />
             <Row label="Strike vs price" value={`${usd2(put.strike)} vs ${usd2(put.spot)}`}
                  sub={put.below_spot_pct < 0 ? `${fmt(-put.below_spot_pct, 1)}% above (in the money)`
                    : put.below_spot_pct === 0 ? "at the money" : `${fmt(put.below_spot_pct, 1)}% below`} />
@@ -307,7 +341,8 @@ export default function CspPanel({ onOpenTicket, onChanged }) {
                    const label = band ? `${band[0].toFixed(2)}–${band[1].toFixed(2)}` : "";
                    return put.in_delta_band ? `in the ${put.rung || ""} band ${label}` : `closest to the ${put.rung || ""} band ${label}`;
                  })()} warn={!put.in_delta_band} />
-            <Row label="Cash required" value={money(put.cash_required)} sub="strike × 100"
+            <Row label="Cash required" value={money(put.cash_required)}
+                 sub={(put.contracts || 1) > 1 ? `${money(put.cash_per_contract)} each × ${put.contracts}` : "strike × 100"}
                  warn={put.cash_ok === false} />
             {put.itm && (
               <Row label="In the money" value={`${usd2(put.intrinsic_per_share)} + ${usd2(put.extrinsic_per_share)}`}
@@ -334,7 +369,7 @@ export default function CspPanel({ onOpenTicket, onChanged }) {
                  sub={put.checks.spread == null ? null : `spread ${usd2(put.checks.spread)}`} />
             <Row label="Open interest" value={put.checks.open_interest ?? "—"} warn={(put.checks.open_interest ?? 0) < 100} />
             {put.checks.warnings.map((w) => <div key={w} className="mt-1 text-[12px] text-amber-300">⚠️ {w}</div>)}
-            {data.action === "sell_put" && <LogPut put={put} onDone={refresh} />}
+            {data.action === "sell_put" && <LogPut key={`${put.strike}-${put.expiration}-${put.contracts}`} put={put} onDone={refresh} />}
           </div>
         )}
         {data.chain_error && (data.action === "sell_put" || data.action === "need_cash") && (

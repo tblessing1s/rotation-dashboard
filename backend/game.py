@@ -380,16 +380,19 @@ def _first_call_cards(state, advice, today) -> list[dict]:
             recent = False
         if not recent:
             continue
+        n = max(1, int(fc.get("uncovered_blocks") or 1))
         floor_note = (f" — the {fc['light_target']:g} the light wants is under your adjusted basis "
                       f"${fc['adjusted_basis']:.2f}, so it's raised to {fc['strike']:g}"
                       if fc.get("floor_binds") else "")
         cards.append({
             "id": f"first-call-{t}-{when}", "kind": "csp", "urgent": True,
             "title": f"🎉 {t} put assigned — plant its first call",
-            "body": (f"You own a new {t} block at an adjusted ${fc['adjusted_basis']:.2f}/share "
-                     f"(strike − ${pc['credit']:,.0f} of put premium). Sell the {fc['strike']:g} call "
+            "body": (f"You own {'a new ' + t + ' block' if n == 1 else f'{n} {t} blocks without a call'} "
+                     f"at an adjusted ${fc['adjusted_basis']:.2f}/share "
+                     f"(strike − ${pc['credit']:,.0f} of put premium). Sell "
+                     f"{'the' if n == 1 else f'{n} ×'} {fc['strike']:g} call "
                      f"expiring {fc['expiration']} — about ${fc['premium_per_share']:.2f}/share "
-                     f"(${fc['premium_total']:,.0f}) by the model{floor_note}."),
+                     f"(${fc['premium_total'] * n:,.0f}) by the model{floor_note}."),
             "cta": {"type": "ticket", "ticker": t, "label": f"Open the {t} ticket"}})
     return cards
 

@@ -308,3 +308,51 @@ def test_empty_plot_carries_its_first_call():
                               harvest_this_week=0, harvest_streak=0)
     plot = field["plots"][0]
     assert plot["status"] == "empty" and plot["first_call"]["strike"] == 504.0
+
+
+# --- #4: more than one contract (cash fits, with a cap; one put, N contracts) -----------
+def test_size_cash_fits_with_a_cap():
+    assert cf.size(70000, 220, 2) == {"contracts": 2, "fits": 3, "cap": 2, "limited_by": "cap"}
+    assert cf.size(50000, 220, 5) == {"contracts": 2, "fits": 2, "cap": 5, "limited_by": "cash"}
+    assert cf.size(10000, 220, 2)["contracts"] == 1           # short: shows as need_cash
+    assert cf.size(None, 220, 2)["contracts"] == 1
+    assert cf.max_contracts({"metadata": {}}) == cf.DEFAULT_MAX_CONTRACTS == 2
+    assert cf.max_contracts({"metadata": {cf.SETTINGS_KEY: {"max_contracts": 99}}}) == cf.MAX_CONTRACTS_LIMIT
+
+
+def test_suggest_sizes_to_cash_up_to_the_cap(tmp_path, monkeypatch):
+    import account_gate
+    import config
+    import fund_deck
+    import index_metrics
+    import strategy_mode
+    monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(config, "STATE_PATH", str(tmp_path / "state.json"))
+    monkeypatch.setattr(config, "_demo_mode", False)
+    monkeypatch.setattr(index_metrics, "live", lambda st, deck=None: {
+        "next_block": {"target": "IWM", "stage": "chosen"},
+        "funds": {"IWM": {"price": 220.5, "cadence": "weekly"}}})
+    monkeypatch.setattr(strategy_mode, "position_management_reserve", lambda st: 1000.0)
+    monkeypatch.setattr(cf, "ex_dividend", lambda t, today=None: {"ex_date": None, "days": None})
+    monkeypatch.setattr(fund_deck, "current_regime", lambda: "yellow")
+    monkeypatch.setattr(account_gate, "resolve_operating_cash", lambda st: {"amount": 90000.0, "source": "schwab"})
+    st = {"metadata": {}, "executions": []}
+    put = cf.suggest(st, today=TODAY, fetch_chain=lambda t: (SPOT, CHAIN))["put"]
+    assert put["contracts"] == 2 and put["sizing"]["limited_by"] == "cap" and put["sizing"]["fits"] == 4
+    assert put["cash_required"] == 44000.0 and put["premium_total"] == 246.0
+    st["metadata"][cf.SETTINGS_KEY] = {"max_contracts": 5}
+    put = cf.suggest(st, today=TODAY, fetch_chain=lambda t: (SPOT, CHAIN))["put"]
+    assert put["contracts"] == 4 and put["sizing"]["limited_by"] == "cash"
+
+
+def test_settings_api(tmp_path, monkeypatch):
+    import app as app_module
+    import config
+    import logging_handler as log
+    monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(config, "STATE_PATH", str(tmp_path / "state.json"))
+    c = app_module.app.test_client()
+    assert c.post("/api/index/csp/settings", json={}).status_code == 400
+    assert c.post("/api/index/csp/settings", json={"max_contracts": 0}).status_code == 400
+    assert c.post("/api/index/csp/settings", json={"max_contracts": 3}).get_json() == {"max_contracts": 3}
+    assert cf.max_contracts(log.load_state()) == 3

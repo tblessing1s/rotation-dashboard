@@ -14,7 +14,7 @@ The rule (decisions 2026-12-02):
   * ROLL = ONE two-leg order: buy to close + sell next week's put on the put
     ladder for TODAY's light (green slightly ITM / yellow at / red below — the
     same rules as a manual suggestion), its strike driven by TODAY's recommended
-    buy price (strike − premium at or under it), one contract, ALWAYS for a net credit
+    buy price (strike − premium at or under it), every contract of the put together, ALWAYS for a net credit
     (≥ $0.05). Never a debit, never a defensive roll — a put that goes against
     you just runs to expiry (assignment is the goal);
   * the new strike's extra collateral must fit free cash above the call reserve:
@@ -172,7 +172,9 @@ def plan(put: dict, contracts: list[dict], spot: float, light: str | None, spend
                                           "symbol": old.get("symbol")}}
     new = None
     if exp:
-        extra_cap = (spendable / 100.0) if spendable is not None else 0.0
+        n = int(put.get("contracts") or 1)
+        # Every contract rolls together: the extra strike must be secured n times.
+        extra_cap = (spendable / (100.0 * n)) if spendable is not None else 0.0
         max_strike = float(put["strike"]) + extra_cap
         new = cf.pick_strike(contracts, spot, exp, light, max_strike=max_strike, target=target)
     if new is None:
@@ -235,9 +237,9 @@ def _place(client, account_hash, rec: dict) -> str | None:
     import schwab_api
     if rec["kind"] == "roll":
         from decimal import Decimal
-        order = schwab_api.build_roll_order(1, rec["old_symbol"], rec["new_symbol"], Decimal(str(rec["limit"])))
+        order = schwab_api.build_roll_order(int(rec.get("contracts") or 1), rec["old_symbol"], rec["new_symbol"], Decimal(str(rec["limit"])))
     else:
-        order = schwab_api.build_single_leg_order("BUY_TO_CLOSE", 1, rec["old_symbol"], rec["limit"])
+        order = schwab_api.build_single_leg_order("BUY_TO_CLOSE", int(rec.get("contracts") or 1), rec["old_symbol"], rec["limit"])
     resp = client.place_order(account_hash, order) or {}
     return str(resp.get("orderId") or "") or None
 
@@ -294,7 +296,7 @@ def run(now: datetime | None = None, client=None) -> list[dict]:
         if st == "FILLED":
             debit, prem = _fill_prices(order, rec)
             executor.book_flywheel_profit_take(
-                rec["ticker"], rec["old"]["strike"], rec["old"]["expiration"], 1, debit,
+                rec["ticker"], rec["old"]["strike"], rec["old"]["expiration"], int(rec.get("contracts") or 1), debit,
                 new=rec.get("new") if rec["kind"] == "roll" else None, premium_per_share=prem,
                 order_id=rec["order_id"], roll_id=rec["roll_id"])
             log.append_order_journal({"kind": "csp_autoroll_fill", "order_id": rec["order_id"],
@@ -380,7 +382,7 @@ def run(now: datetime | None = None, client=None) -> list[dict]:
         if p["action"] not in ("roll", "close"):
             done.append({"key": key, "result": p["action"], "why": p["why"]})
             continue
-        rec = {"ticker": t, "kind": p["action"], "roll_id": f"cspr-{uuid.uuid4().hex[:10]}",
+        rec = {"ticker": t, "kind": p["action"], "contracts": int(put.get("contracts") or 1), "roll_id": f"cspr-{uuid.uuid4().hex[:10]}",
                "old": {"strike": float(put["strike"]), "expiration": put["expiration"][:10]},
                "old_symbol": _symbol(t, {**p["old"]}), "old_mid": p["old"].get("mid"),
                "new": p.get("new"), "new_symbol": _symbol(t, p["new"]) if p.get("new") else None,
@@ -399,7 +401,7 @@ def run(now: datetime | None = None, client=None) -> list[dict]:
         log.append_order_journal({"kind": "csp_autoroll_place", "order_id": oid, "ticker": t,
                                   "action": rec["kind"], "limit": rec["limit"], "roll_id": rec["roll_id"],
                                   "old": rec["old"], "new": rec["new"]})
-        _notify(state, f"{t} put at {p['captured_pct']:.0f}% — {'rolling' if rec['kind'] == 'roll' else 'closing'}",
+        _notify(state, f"{t} put{' ×' + str(rec['contracts']) if rec['contracts'] > 1 else ''} at {p['captured_pct']:.0f}% — {'rolling' if rec['kind'] == 'roll' else 'closing'}",
                 p["why"] + f" Limit ${rec['limit']:.2f} ({'credit' if rec['kind'] == 'roll' else 'debit'}).", t)
         done.append({"key": key, "result": "placed", "kind": rec["kind"], "limit": rec["limit"]})
     return done

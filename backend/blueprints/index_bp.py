@@ -197,6 +197,22 @@ def api_index_csp_assignment():
         return _err(e)
 
 
+@index_bp.route("/api/index/csp/settings", methods=["POST"])
+def api_index_csp_settings():
+    """Flywheel settings: {max_contracts: 1–10} — the cap on contracts per put
+    (the suggestion sizes to what free cash secures, up to this)."""
+    try:
+        import csp_flywheel
+        body = request.get_json(silent=True) or {}
+        if "max_contracts" not in body:
+            raise ValueError("send {max_contracts: n}")
+        return jsonify({"max_contracts": csp_flywheel.set_max_contracts(body["max_contracts"])})
+    except (ValueError, TypeError) as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
 @index_bp.route("/api/index/csp/autoroll", methods=["GET", "POST"])
 def api_index_csp_autoroll():
     """The CSP auto-roll grant (POST {enabled: bool}) and its live status: what

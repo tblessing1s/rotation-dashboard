@@ -1868,3 +1868,16 @@ still-running campaign is the next block's "head start". Shows % of each block
 paid by premium, weeks to fill (first put → assignment), weeks between blocks
 (average of the last 4 gaps), and FREE SHARES = all premium ÷ today's price.
 Dividends are listed beside it, not counted as premium.
+
+**Flywheel: more than one contract (2026-12-02).** Travis: "cash fits, with a
+cap" and "one put, N contracts". The suggestion sizes to as many contracts as free
+cash above the call reserve secures (strike × 100 each), capped by the operator's
+max (`metadata.csp_flywheel_settings.max_contracts`, default 2, 1–10; the Seed
+bed's − / + stepper, `POST /api/index/csp/settings`). All contracts sit on ONE put
+— same strike and week, one order, one campaign. Auto-roll moves every contract
+in one two-leg order (quantity n) and books both legs with n; a higher new strike
+must fit free cash n times (extra strike ≤ free cash / (100 × n)), else the
+lower-strike / close-only rules apply as before. "Log this put" takes the
+contract count (defaults to the suggestion's). The first-call card asks for one
+call per uncovered block. The forecast's CSP simulation already sold as many
+contracts as the simulated cash covered.

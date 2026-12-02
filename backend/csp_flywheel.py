@@ -20,8 +20,10 @@ Rules (Travis):
 * strike by the market light — the put LADDER (see LADDER): green slightly ITM
   (≤3% above, |delta| ~0.60), yellow at/just below (~0.45), red below (~0.35);
   never deep ITM (nothing more than 3% above the price);
-* ONE contract (= one 100-share block), cash required = strike × 100, and it must
-  fit in cash above the call reserve (no margin);
+* contracts: as many as free cash above the call reserve secures (strike × 100
+  each, no margin), capped by the operator's max (``max_contracts``, default 2;
+  Travis 2026-12-02, "cash fits, with a cap") — all on ONE put (same strike and
+  week), one order, one campaign, rolled together;
 * CSPs in every light (Travis, 2026-12-02: "we already know we want the shares —
   get them at a discount"); one put at a time;
 * a recommended limit price (target = mid, a floor, the model's fair value);
@@ -60,6 +62,41 @@ MIN_OPEN_INTEREST = 100
 WEEKLY_DTE = (1, 10)          # the next weekly expiration
 MONTHLY_DTE = (14, 45)        # the next monthly expiration
 PUT_EVENTS = ("put_opened", "put_closed", "put_assigned")
+SETTINGS_KEY = "csp_flywheel_settings"
+DEFAULT_MAX_CONTRACTS = 2
+MAX_CONTRACTS_LIMIT = 10
+
+
+def max_contracts(state: dict | None = None) -> int:
+    """The operator's cap on contracts per flywheel put (Seed bed setting)."""
+    if state is None:
+        import logging_handler as log
+        state = log.load_state()
+    v = ((state.get("metadata") or {}).get(SETTINGS_KEY) or {}).get("max_contracts")
+    try:
+        return max(1, min(MAX_CONTRACTS_LIMIT, int(v)))
+    except (TypeError, ValueError):
+        return DEFAULT_MAX_CONTRACTS
+
+
+def set_max_contracts(n) -> int:
+    import logging_handler as log
+    n = int(n)
+    if not 1 <= n <= MAX_CONTRACTS_LIMIT:
+        raise ValueError(f"max contracts must be 1–{MAX_CONTRACTS_LIMIT}")
+    log.mutate_state(lambda st: st.setdefault("metadata", {}).setdefault(SETTINGS_KEY, {})
+                     .__setitem__("max_contracts", n))
+    return n
+
+
+def size(spendable: float | None, strike: float, cap: int) -> dict:
+    """How many contracts to suggest. PURE. As many as free cash secures (strike ×
+    100 each), at most ``cap``; at least 1 (a shortfall shows as need_cash)."""
+    per = strike * LOT
+    fits = int(spendable // per) if (spendable is not None and per > 0) else None
+    n = max(1, min(cap, fits)) if fits is not None else 1
+    limited = "cap" if (fits is not None and fits > cap) else "cash" if fits is not None else "unknown"
+    return {"contracts": n, "fits": fits, "cap": cap, "limited_by": limited}
 
 
 # ---------------------------------------------------------------------------
@@ -498,7 +535,7 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
            "ladder": LADDER,
            "rules": {"delta": [DELTA_MIN, DELTA_MAX], "spread_max": SPREAD_MAX_DOLLARS,
                      "spread_max_pct": SPREAD_MAX_PCT_OF_PREMIUM, "min_open_interest": MIN_OPEN_INTEREST,
-                     "contracts": 1}}
+                     "contracts": max_contracts(state), "max_contracts_limit": MAX_CONTRACTS_LIMIT}}
     if not fund:
         out.update(action="none", why="Add funds to your deck to get a suggestion.")
         return out
@@ -544,7 +581,9 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
     strike = float(pick["strike"])
     prem = float(pick["premium_per_share"])
     dte = max(1, (date.fromisoformat(exp[:10]) - today).days)
-    cash_req = round(strike * LOT, 2)
+    sz = size(spendable, strike, max_contracts(state))
+    n = sz["contracts"]
+    cash_req = round(strike * LOT * n, 2)
     # Yield counts only the time value: an in-the-money (green) put's intrinsic part
     # is not income — it comes back as the higher price you pay if assigned.
     extrinsic = max(prem - max(strike - float(spot), 0.0), 0.0)
@@ -555,8 +594,9 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
         "under_buy_price": pick.get("under_target"),
         "effective_vs_spot_pct": round((strike - prem - float(spot)) / float(spot) * 100, 2),
         "price": entry_price(pick, float(spot), dte, fund),
-        "ticker": fund, "strike": strike, "expiration": exp[:10], "dte": dte, "contracts": 1,
-        "premium_per_share": round(prem, 2), "premium_total": round(prem * LOT, 2),
+        "ticker": fund, "strike": strike, "expiration": exp[:10], "dte": dte, "contracts": n,
+        "sizing": sz, "cash_per_contract": round(strike * LOT, 2),
+        "premium_per_share": round(prem, 2), "premium_total": round(prem * LOT * n, 2),
         "abs_delta": pick.get("abs_delta"), "in_delta_band": pick.get("in_delta_band"),
         "spot": round(float(spot), 2), "below_spot_pct": round((spot - strike) / spot * 100, 2),
         # Intrinsic (an in-the-money green put) is part of the premium, not a "yield".
@@ -567,12 +607,12 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
         "yield_on_cash_pct": round(extrinsic / strike * 100, 2),
         "weekly_yield_pct": round(weekly_pct, 3),
         "annualized_yield_pct": round(weekly_pct * 365 / 7, 1),
-        "basis_if_assigned": round(strike - prem - ((current or {}).get("net_premium") or 0) / LOT, 2),
+        "basis_if_assigned": round(strike - prem - ((current or {}).get("net_premium") or 0) / (LOT * n), 2),
         "checks": checks_for(pick),
     }
     if out["put"]["cash_ok"] is False:
         out["action"], out["why"] = "need_cash", (
-            f"One contract needs ${cash_req:,.0f} of cash; you have "
+            f"One contract needs ${strike * LOT:,.0f} of cash; you have "
             f"${spendable:,.0f} above the call reserve.")
     return out
 

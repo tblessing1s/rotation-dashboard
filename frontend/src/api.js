@@ -590,6 +590,8 @@ export const api = {
   adoptCspAssignment: (transactionId) =>
     request("/api/index/csp/assignment", { method: "POST", body: JSON.stringify({ transaction_id: transactionId }) }),
   // CSP auto-roll at 80% captured: its grant + live status (real orders when on).
+  setCspMaxContracts: (n) =>
+    request("/api/index/csp/settings", { method: "POST", body: JSON.stringify({ max_contracts: n }) }),
   cspAutoroll: () => request("/api/index/csp/autoroll"),
   setCspAutoroll: (enabled) =>
     request("/api/index/csp/autoroll", { method: "POST", body: JSON.stringify({ enabled }) }),

@@ -228,3 +228,35 @@ def test_roll_strike_follows_todays_buy_price():
     # A lower target (red-ish dip) walks the new strike down to 215 (0.83 -> 214.17).
     low = ar.plan(PUT, CHAIN, SPOT, "yellow", 50000, "IWM", TODAY, target=215.0)
     assert low["action"] == "roll" and low["new"]["strike"] == 215
+
+
+# --- #4: every contract of the put rolls together ---------------------------------------
+def test_multi_contract_roll_must_secure_each_contract():
+    two = {**PUT, "contracts": 2, "premium": 300.0}
+    # $500 free covers +$2.50 per contract for ONE contract, but only +$2.50 total for two.
+    g = ar.plan(two, CHAIN, SPOT, "green", 500, "IWM", TODAY)
+    assert g["action"] == "roll" and g["new"]["strike"] == 222       # 220 + 500/(100*2)
+    assert ar.plan(PUT, CHAIN, SPOT, "green", 500, "IWM", TODAY)["new"]["strike"] == 224
+
+
+def test_multi_contract_order_quantity_and_booking(live_book, monkeypatch):
+    import executor
+    import logging_handler as log
+    r = executor.execute({"action": "put_opened", "ticker": "QQQ", "strike": 220, "expiration": OLD_EXP,
+                          "contracts": 3, "premium_per_share": 1.50, "strategy": "csp_flywheel",
+                          "stock_price": SPOT})
+    assert r["success"]
+    import fund_deck
+    monkeypatch.setattr(fund_deck, "fund_sets", lambda st=None: [{"funds": [{"ticker": "QQQ"}]}])
+    ar.set_granted(True)
+    broker = FakeBroker()
+    ar.run(NOW, client=broker)
+    qty = {o: {l["quantity"] for l in order["orderLegCollection"]} for o, order in broker.placed}
+    assert sorted(map(tuple, qty.values())) == [(1,), (3,)]        # IWM's 1-lot and QQQ's 3-lot
+    oid = next(o for o, q in qty.items() if q == {3})
+    broker.status[oid]["status"] = "FILLED"
+    ar.run(NOW.replace(minute=1), client=broker)
+    execs = log.load_state()["executions"]
+    opened = [e for e in execs if e["action"] == "put_opened" and e["ticker"] == "QQQ"][-1]
+    closed = next(e for e in execs if e["action"] == "put_closed" and e["ticker"] == "QQQ")
+    assert opened["contracts"] == 3 and closed["contracts"] == 3 and opened["expiration"] == NEW_EXP
