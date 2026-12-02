@@ -387,3 +387,19 @@ def test_sample_alert_without_positions_has_no_ticker():
     sample = alerts.sample_alert()
     assert sample["ticker"] is None and sample["action_url"] is None
     assert notifier.format_subject([sample]) == "[CFM TEST · HIGH] 1 alert(s) — portfolio"
+
+
+def test_one_action_link_wins_over_tab_links_whatever_the_date():
+    """The monthly summary (a tab link) fires on the first days of a month in the
+    same batch as a routine roll; the phone must still open the roll ticket. Two
+    action links still open the dashboard (no single right action)."""
+    roll = {"type": "EXPIRY_FRIDAY", "severity": "MEDIUM", "ticker": TICKER,
+            "action_url": f"/?action=roll&ticker={TICKER}&reason=scheduled"}
+    monthly = {"type": "MONTHLY_SUMMARY", "severity": "LOW", "action_url": "/?tab=Payouts"}
+    digest = {"type": "DAILY_OUTLOOK", "severity": "LOW"}
+    url = lambda batch: json.loads(webpush._payload("s", "b", batch))["url"]  # noqa: E731
+    assert url([digest, monthly, roll]) == roll["action_url"]
+    assert url([digest, monthly]) == "/?tab=Payouts"            # only a tab link: open it
+    other = dict(roll, ticker="AVGO", action_url="/?action=roll&ticker=AVGO&reason=scheduled")
+    assert url([roll, other, monthly]) == "/"                  # two actions: the dashboard
+    assert url([digest]) == "/"
