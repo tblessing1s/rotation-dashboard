@@ -197,3 +197,26 @@ def test_income_split_calls_plus_dividends():
     assert round(sp["calls_per_block"] + sp["dividends_per_block"], 2) == round(m["monthly_per_block"], 2)
     assert sp["calls_source"] == "realized_capped_at_model" and sp["depth"] == "OTM"
     assert fc.income_split({"monthly_dividend_per_block": None})["calls_per_block"] is None
+
+
+def test_forecast_starts_on_your_pick(tmp_path, monkeypatch):
+    import index_allocation
+    import index_metrics
+    monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(config, "STATE_PATH", str(tmp_path / "state.json"))
+    monkeypatch.setattr(config, "_demo_mode", False)
+    funds = {"SPY": {"block_cost": 60000.0, "monthly_per_block": 600.0, "cadence": "weekly"},
+             "IWM": {"block_cost": 22000.0, "monthly_per_block": 440.0, "cadence": "weekly"}}
+
+    def fake_live(state, deck=None):
+        pick = index_allocation.resolve(state).get("chosen_fund")
+        return {"funds": funds, "blocks_owned_total": 0, "conservative_monthly_passive": 0,
+                "next_block": {"target": pick or "IWM", "shares_to_go": 100}, "freedom": {}}
+    monkeypatch.setattr(index_metrics, "live", fake_live)
+    import account_gate
+    monkeypatch.setattr(account_gate, "resolve_operating_cash", lambda st: {"amount": 0, "source": "manual"})
+    d = fc.defaults_from_book()
+    assert d["chosen_fund"] == "" and d["fund"] == "IWM"
+    index_allocation.set_settings({"chosen_fund": "SPY"}, {"SPY", "IWM"})
+    d = fc.defaults_from_book()
+    assert d["chosen_fund"] == "SPY" and d["fund"] == "SPY" and d["block_cost"] == 60000.0

@@ -341,6 +341,14 @@ def income_split(fund_metrics: dict) -> dict:
             "cadence": fund_metrics.get("cadence")}
 
 
+def _chosen(state: dict) -> str:
+    try:
+        import index_allocation
+        return index_allocation.resolve(state).get("chosen_fund") or ""
+    except Exception:  # noqa: BLE001 — display only
+        return ""
+
+
 def defaults_from_book(state: dict | None = None) -> dict:
     """The live book's numbers as the starting inputs."""
     import fund_deck
@@ -372,6 +380,9 @@ def defaults_from_book(state: dict | None = None) -> dict:
     income = f.get("monthly_per_block")
     return {
         "fund": fund,
+        # The operator's pick for the next block ("" = automatic) — the fund the
+        # forecast starts on whenever one is set (next_block follows it).
+        "chosen_fund": _chosen(state),
         "start_blocks": start_blocks,
         "start_partial_shares": int(100 - (nb.get("shares_to_go") or 100)) if nb else 0,
         "start_cash": cash_amount,
