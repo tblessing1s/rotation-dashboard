@@ -197,6 +197,29 @@ def api_index_csp_assignment():
         return _err(e)
 
 
+@index_bp.route("/api/index/csp/shadow")
+def api_index_csp_shadow():
+    """Shadow check of the 80% roll point and the put ladder (csp_shadow.py) for
+    ?ticker= (default: the next block's fund). Zero authority — display only."""
+    try:
+        import csp_flywheel
+        import csp_shadow
+        import fund_deck
+        import index_metrics
+        st = log.load_state()
+        t = (request.args.get("ticker") or "").upper() or \
+            ((index_metrics.live(st).get("next_block") or {}).get("target"))
+        if not t:
+            raise ValueError("no fund to check — add funds to your deck")
+        deck = {f["ticker"] for g in fund_deck.fund_sets(st) for f in g["funds"]}
+        camps = csp_flywheel.campaigns(log.derived_executions(st), deck)
+        return jsonify(csp_shadow.check(t, campaigns=camps))
+    except ValueError as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
 @index_bp.route("/api/index/csp/settings", methods=["POST"])
 def api_index_csp_settings():
     """Flywheel settings: {max_contracts: 1–10} — the cap on contracts per put

@@ -172,7 +172,13 @@ Match the surrounding style; don't introduce a linter unless asked.
   and attributes premium to them — an assigned campaign's net put premium to the
   shares it delivered, each realized call split across the blocks held that day —
   for % of each block paid by premium, weeks per block and "free shares"
-  (all premium ÷ today's price). The Fund Deck (`fund_deck.py`,
+  (all premium ÷ today's price). The SHADOW CHECK (`csp_shadow.py`, Seed bed, zero
+  authority) replays the 80% roll point (vs 50/65/90/hold) and the light ladder
+  (vs flat 0.30/0.45/0.50) over the fund's last year: lights recomputed from
+  SPY via `regime_genius.compute_trace`, Black–Scholes prices (IV = realized ×
+  1.15), slippage + commission per leg, daily closes; ranked by the result vs
+  buying at the market (premium − what assignments paid above that day's
+  price). It never changes `CAPTURE_PCT` or `LADDER` — that is a reviewed change. The Fund Deck (`fund_deck.py`,
   `swap_opportunities.py`) is read-only with zero authority, like the shadow
   metrics. Plan + decisions: `docs/audit/index-accumulation-phase0.md`.
 - **Optional deps:** `pywebpush` (web-push) and `boto3` (S3 backup) are lazily

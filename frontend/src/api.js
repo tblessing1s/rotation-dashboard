@@ -592,6 +592,7 @@ export const api = {
   // CSP auto-roll at 80% captured: its grant + live status (real orders when on).
   setCspMaxContracts: (n) =>
     request("/api/index/csp/settings", { method: "POST", body: JSON.stringify({ max_contracts: n }) }),
+  cspShadow: (ticker) => request(`/api/index/csp/shadow${ticker ? `?ticker=${encodeURIComponent(ticker)}` : ""}`),
   cspAutoroll: () => request("/api/index/csp/autoroll"),
   setCspAutoroll: (enabled) =>
     request("/api/index/csp/autoroll", { method: "POST", body: JSON.stringify({ enabled }) }),

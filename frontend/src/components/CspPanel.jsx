@@ -1,4 +1,5 @@
 import React from "react";
+import CspShadow from "./CspShadow.jsx";
 import { api } from "../api.js";
 import { money, fmt } from "./ui.jsx";
 import { FundLink } from "./FundCard.jsx";
@@ -385,6 +386,7 @@ export default function CspPanel({ onOpenTicket, onChanged }) {
       <div>
         <div className="mb-1 text-sm font-bold text-slate-200">Put campaigns</div>
         <Campaigns camps={data.campaigns} />
+        {data.fund && <CspShadow key={data.fund} fund={data.fund} />}
       </div>
       <div className="text-[10px] text-slate-500">
         Suggestions only — nothing is ever placed from here. Place the put at Schwab, then log it.

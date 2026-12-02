@@ -195,7 +195,7 @@ def test_game_modules_are_never_imported_by_the_decision_path():
         # import statements (a strategy tag string like "csp_flywheel" is fine).
         import re
         for name in ("game", "index_achievements", "index_income", "index_sync", "index_forecast",
-                     "csp_flywheel", "csp_autoroll", "csp_outcomes", "index_scoreboard"):
+                     "csp_flywheel", "csp_autoroll", "csp_outcomes", "index_scoreboard", "csp_shadow"):
             assert not re.search(rf"^\s*(import|from)\s+{name}\b", src, re.M), (mod, name)
             assert not re.search(rf"^\s*import\s+[\w ,]*\b{name}\b", src, re.M), (mod, name)
 

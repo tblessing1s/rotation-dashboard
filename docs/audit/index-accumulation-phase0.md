@@ -1881,3 +1881,22 @@ lower-strike / close-only rules apply as before. "Log this put" takes the
 contract count (defaults to the suggestion's). The first-call card asks for one
 call per uncovered block. The forecast's CSP simulation already sold as many
 contracts as the simulated cash covered.
+
+**Flywheel shadow check (2026-12-02).** `csp_shadow.py`, `GET /api/index/csp/shadow`,
+the Seed bed's 🔬 panel (violet NO AUTHORITY). Replays the fund's cached daily
+history (~1 year; 60-bar warm-up, so ~40 weeks): the light for each past day is
+recomputed from SPY with the app's own four-light rules + dwell; a put is sold
+each week at the close on the next Friday expiration, strike by the variant's
+target |delta| for that light (grid strikes, never > 3% ITM); prices are
+Black–Scholes with IV = 20-day realized × 1.15 (no historical chains exist); every
+leg pays $0.02/share slippage + $0.65/contract; capture is checked at daily
+closes; rolls go to the week after the old expiration only for a ≥ $0.05 credit;
+a close under the strike at expiry is an assignment. Variants: roll at 50/65/80
+(live)/90 % or hold, on the light ladder; and the ladder vs flat 0.30/0.45/0.50 at
+80%. RANKED by the result vs buying at the market — net premium minus what each
+assignment paid above that day's price — because an ITM put's premium includes
+intrinsic that comes back as a higher purchase price (ranking on premium alone
+would always favour deeper strikes). Also shows the real puts' outcomes from the
+log. Display only: CAPTURE_PCT and LADDER are untouched (a test pins them equal to
+the shadow's "live" row); graduating a different rule is a reviewed change.
+Caveats shown in the panel: small sample, model prices, daily vs per-minute checks.
