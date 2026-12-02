@@ -325,6 +325,21 @@ def compare(plans: list[dict], defaults: dict) -> list[dict]:
     return rows
 
 
+def income_split(fund_metrics: dict) -> dict:
+    """The income per block, split: covered-call premium vs dividends (both per
+    block per month), and where the call figure came from — so a low number can
+    be traced to the part pulling it down."""
+    wk = fund_metrics.get("conservative_weekly_juice_per_block")
+    calls = round(float(wk) * config.WEEKS_PER_MONTH, 2) if wk is not None else None
+    div = fund_metrics.get("monthly_dividend_per_block")
+    return {"calls_per_block": calls,
+            "dividends_per_block": round(float(div), 2) if div is not None else 0.0,
+            "calls_source": fund_metrics.get("juice_source"),
+            "realized_weeks": fund_metrics.get("realized_weeks_held"),
+            "depth": fund_metrics.get("depth"),
+            "cadence": fund_metrics.get("cadence")}
+
+
 def defaults_from_book(state: dict | None = None) -> dict:
     """The live book's numbers as the starting inputs."""
     import fund_deck
@@ -340,7 +355,7 @@ def defaults_from_book(state: dict | None = None) -> dict:
     owned = int(m.get("blocks_owned_total") or 0)
     passive = float(m.get("conservative_monthly_passive") or 0)
     funds = {t: {"block_cost": x.get("block_cost"), "income_per_block": x.get("monthly_per_block"),
-                 "weeklies": x.get("cadence") == "weekly"}
+                 "weeklies": x.get("cadence") == "weekly", **income_split(x)}
              for t, x in (m.get("funds") or {}).items() if x.get("block_cost") and x.get("monthly_per_block")}
     # Today's blocks are a mix of funds; express them in the chosen fund's terms
     # so the starting passive matches the live figure.
