@@ -2,6 +2,7 @@ import React from "react";
 import { api } from "../api.js";
 import { Loading, ErrorState, money, fmt } from "./ui.jsx";
 import { PlayFuture, Postcards, GoalPlanner, PlansPanel } from "./FutureExtras.jsx";
+import { FundLink } from "./FundCard.jsx";
 
 // 🔮 Future — the "what if" forecast. Plays a plan forward month by month and
 // shows when the lines are crossed, with and without reinvesting the income, so
@@ -362,7 +363,8 @@ export default function ForecastScene() {
           <Field label="Typical bonus ($)">
             <input className={box} inputMode="decimal" value={v?.typical_bonus ?? ""} onChange={set("typical_bonus")} />
           </Field>
-          <Field label="Fund to build">
+          <Field label="Fund to build"
+                 hint={v?.fund ? <FundLink ticker={v.fund} className="text-slate-300">🃏 see the {v.fund} card</FundLink> : null}>
             <select className={box} value={v?.fund ?? ""} onChange={set("fund")}>
               {funds.map((t) => <option key={t} value={t}>{t}</option>)}
             </select>

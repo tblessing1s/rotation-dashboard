@@ -1,6 +1,7 @@
 import React from "react";
 import { api } from "../api.js";
 import { money } from "./ui.jsx";
+import { FundLink } from "./FundCard.jsx";
 
 // 🔗 What the book knows vs what Schwab reports — read-only. A difference is
 // shown with its fix (adopt the trade in Settings → Data health), never patched.
@@ -66,7 +67,7 @@ export default function SchwabSync({ onNavigate }) {
             <tbody>
               {s.holdings.map((r) => (
                 <tr key={r.ticker} className="border-t border-slate-800 text-slate-300">
-                  <td className="py-1 font-semibold text-slate-100">{r.ticker}</td>
+                  <td className="py-1 font-semibold text-slate-100"><FundLink ticker={r.ticker} /></td>
                   <td className="py-1 text-right">{r.book_shares}</td>
                   <td className="py-1 text-right">{r.schwab_shares ?? "—"}</td>
                   <td className="py-1 text-right">

@@ -1,6 +1,7 @@
 import React from "react";
 import { api } from "../api.js";
 import { Card, Loading, ErrorState, useApi, money, fmt } from "./ui.jsx";
+import { FundLink } from "./FundCard.jsx";
 
 // Step 5 — what the index rulebook WOULD do with each open call (advisory,
 // shadow first). Nothing here places an order; the existing autopilot is
@@ -48,7 +49,7 @@ function Leg({ a }) {
     <div className="rounded-lg border border-slate-800 bg-slate-950 p-3 text-sm">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <span className="font-semibold text-slate-100">
-          {a.ticker} {a.strike} call{a.contracts > 1 ? ` ×${a.contracts}` : ""}
+          <FundLink ticker={a.ticker} /> {a.strike} call{a.contracts > 1 ? ` ×${a.contracts}` : ""}
           <span className="ml-2 text-xs font-normal text-slate-500">
             {a.expiration} · {a.dte} DTE · stock ${fmt(a.spot, 2)}
           </span>

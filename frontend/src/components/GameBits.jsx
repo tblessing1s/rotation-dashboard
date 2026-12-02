@@ -1,5 +1,6 @@
 import React from "react";
 import { money, fmt } from "./ui.jsx";
+import { FundLink, useFundCard } from "./FundCard.jsx";
 
 // Mobile-game pieces for the Freedom screen: the player card, progress rings,
 // weekly quests, the badge collection and the unlock celebration. All figures
@@ -59,7 +60,9 @@ export function PlayerCard({ p, freedom, nextBlock, streaks }) {
             <span className="text-lg font-bold text-slate-100">{have}</span>
             <span className="text-[9px] text-slate-400">/100</span>
           </Ring>
-          <div className="mt-1 text-[11px] text-slate-400">Next block{nextBlock ? ` · ${nextBlock.target}` : ""}</div>
+          <div className="mt-1 text-[11px] text-slate-400">
+            Next block{nextBlock?.target ? <> · <FundLink ticker={nextBlock.target} /></> : ""}
+          </div>
         </div>
         <div className="text-center">
           <Ring pct={freedom.gauge_pct} color="#10b981">
@@ -249,6 +252,7 @@ function SpecialIcons({ specials }) {
 }
 
 function Space({ s, level }) {
+  const openFund = useFundCard();
   const flag = s.milestones?.length ? s.milestones[s.milestones.length - 1] : null;
   const title = [
     `Block ${s.index}${s.ticker ? ` · ${s.ticker}` : ""}`,
@@ -264,10 +268,15 @@ function Space({ s, level }) {
   else if (special === "dividend") cls = "bg-amber-950/40 text-amber-200/70 border-amber-600/60 border-dashed";
   else if (special === "payday") cls = "bg-emerald-950/40 text-emerald-200/70 border-emerald-700/60 border-dashed";
   else cls = "bg-slate-950 text-slate-600 border-slate-800 border-dashed";
+  // A filled (or filling) space opens its fund's card.
+  const tap = s.ticker && (s.kind === "owned" || s.kind === "current") ? () => openFund(s.ticker) : null;
   return (
     <div title={title}
+         role={tap ? "button" : undefined} tabIndex={tap ? 0 : undefined}
+         onClick={tap || undefined}
+         onKeyDown={tap ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); tap(); } } : undefined}
          style={s.justFilled && s.kind === "owned" ? { animation: "cfm-fill 600ms ease-out" } : undefined}
-         className={`relative flex aspect-square min-w-0 flex-col items-center justify-center rounded-lg border-2 text-center transition-colors duration-300 ${cls}`}>
+         className={`relative flex aspect-square min-w-0 flex-col items-center justify-center rounded-lg border-2 text-center transition-colors duration-300 ${tap ? "cursor-pointer" : ""} ${cls}`}>
       {s.kind === "current" && (
         <div className="absolute inset-x-0 bottom-0 rounded-b-md bg-amber-400/30"
              style={{ height: `${s.progress || 0}%` }} />

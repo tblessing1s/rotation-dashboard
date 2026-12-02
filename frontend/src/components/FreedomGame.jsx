@@ -5,6 +5,10 @@ import { PlayerCard, Quests, Badges, Celebration, useUnlocks, BoardPath, OptionF
 import ForecastScene from "./ForecastScene.jsx";
 import SchwabSync from "./SchwabSync.jsx";
 import DepositCards from "./DepositCards.jsx";
+import FundDeck from "./FundDeck.jsx";
+import IndexRollAdvice from "./IndexRollAdvice.jsx";
+import IndexShadow from "./IndexShadow.jsx";
+import { FundCardProvider, FundLink } from "./FundCard.jsx";
 
 // The Cashflow game (index accumulation, Step 7). Blocks are how you get out of
 // the Rat Race: this screen shows how far along you are, what each block pays,
@@ -96,12 +100,19 @@ function DecisionCards({ cards, onOpenTicket, onRoll, onNavigate }) {
                   {c.urgent && <span className="ml-2 rounded bg-rose-500/20 px-1.5 text-[10px] uppercase text-rose-300">urgent</span>}
                 </div>
                 <div className="mt-1 text-xs text-slate-400">{c.body}</div>
-                {c.cta && (
-                  <button type="button" onClick={() => go(c.cta)}
-                          className="mt-2 rounded border border-slate-600 px-2 py-1 text-xs text-slate-200 hover:bg-slate-800">
-                    {c.cta.label}
-                  </button>
-                )}
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  {c.cta && (
+                    <button type="button" onClick={() => go(c.cta)}
+                            className="rounded border border-slate-600 px-2 py-1 text-xs text-slate-200 hover:bg-slate-800">
+                      {c.cta.label}
+                    </button>
+                  )}
+                  {c.cta?.ticker && (
+                    <FundLink ticker={c.cta.ticker} className="rounded border border-slate-700 px-2 py-1 text-xs text-slate-300 no-underline">
+                      🃏 {c.cta.ticker} card
+                    </FundLink>
+                  )}
+                </div>
               </div>
             </div>
           </div>
@@ -117,7 +128,7 @@ function NextBlock({ nb }) {
   return (
     <div>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <span className="text-xl font-bold text-slate-100">{nb.target}</span>
+        <span className="text-xl font-bold text-slate-100"><FundLink ticker={nb.target} /></span>
         <span className="text-xs uppercase tracking-wide text-slate-500">{nb.stage}{nb.suggested ? " · suggested" : ""}</span>
       </div>
       <div className="mt-2 h-3 w-full overflow-hidden rounded-full bg-slate-800">
@@ -154,7 +165,7 @@ function Statement({ s }) {
       <div className="mt-2 mb-1 text-[11px] uppercase tracking-wide text-slate-500">Assets</div>
       {s.blocks.length ? s.blocks.map((b) => (
         <div key={b.ticker} className="flex justify-between py-0.5 text-slate-300">
-          <span>{b.blocks} × {b.ticker} block{b.blocks > 1 ? "s" : ""}</span>
+          <span>{b.blocks} × <FundLink ticker={b.ticker} /> block{b.blocks > 1 ? "s" : ""}</span>
           <span>{money(b.monthly_per_block)}/mo each</span>
         </div>
       )) : <div className="text-slate-500">No blocks yet — your first one is the starter.</div>}
@@ -169,7 +180,7 @@ function BlockCards({ cards }) {
       {cards.map((b) => (
         <div key={`${b.ticker}-${b.block}`} className="rounded-lg border border-slate-800 bg-slate-950 p-2 text-xs">
           <div className="flex justify-between">
-            <span className="font-semibold text-slate-100">{b.ticker}</span>
+            <span className="font-semibold text-slate-100"><FundLink ticker={b.ticker} /></span>
             <span className="text-slate-500">#{b.block}</span>
           </div>
           <div className="mt-1 text-base font-semibold text-emerald-300">{money(b.monthly)}<span className="text-[10px] text-slate-500">/mo</span></div>
@@ -283,6 +294,7 @@ function Achievements({ a }) {
 
 const SCENES = [
   { id: "board", icon: "🗺️", label: "Board", bg: "from-indigo-950 via-slate-950 to-slate-950" },
+  { id: "deck", icon: "🃏", label: "Deck", bg: "from-sky-950 via-slate-950 to-slate-950" },
   { id: "farm", icon: "🌾", label: "Farm", bg: "from-emerald-950 via-slate-950 to-slate-950" },
   { id: "quests", icon: "🎯", label: "Quests", bg: "from-violet-950 via-slate-950 to-slate-950" },
   { id: "trophies", icon: "🏅", label: "Trophies", bg: "from-amber-950 via-slate-950 to-slate-950" },
@@ -392,6 +404,12 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate, onOpen
     try { localStorage.setItem(SCENE_KEY, id); } catch { /* ignore */ }
     if (typeof window !== "undefined") window.scrollTo?.({ top: 0, behavior: "smooth" });
   };
+  // Another screen (a deep link, an alert) can ask for a scene, e.g. the Deck.
+  React.useEffect(() => {
+    const onScene = (e) => { if (SCENES.some((x) => x.id === e.detail?.scene)) setSceneState(e.detail.scene); };
+    window.addEventListener("cfm-game-scene", onScene);
+    return () => window.removeEventListener("cfm-game-scene", onScene);
+  }, []);
   if (loading && !data) return <Loading label="Setting up the board…" />;
   if (error && !data) return <ErrorState error={error} onRetry={reload} />;
   const g = data;
@@ -437,6 +455,14 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate, onOpen
       </div>
     ),
     future: <ForecastScene />,
+    deck: (
+      <div className="space-y-3">
+        <SceneTitle icon="🃏" title="The Fund Deck" sub="Every fund's card: what a block costs and what it pays." />
+        <FundDeck />
+        <IndexRollAdvice />
+        <IndexShadow />
+      </div>
+    ),
     bank: (
       <div className="space-y-3">
         <SceneTitle icon="🏦" title="The bank" sub="The real numbers behind the game." />
@@ -450,7 +476,11 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate, onOpen
         <Panel title="Income statement"><IncomeTable income={g.income} /></Panel>
         {g.deals.length > 0 && (
           <Panel title="Deals">
-            {g.deals.map((d) => <div key={d.ticker} className="text-sm text-emerald-300">{d.text}</div>)}
+            {g.deals.map((d) => (
+              <div key={d.ticker} className="text-sm text-emerald-300">
+                {d.text} <FundLink ticker={d.ticker} className="ml-1 text-xs text-slate-300">🃏 {d.ticker} card</FundLink>
+              </div>
+            ))}
           </Panel>
         )}
         {g.doodads.length > 0 && (
@@ -519,7 +549,7 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate, onOpen
   );
 
   return (
-    <>
+    <FundCardProvider onOpenDeck={() => setScene("deck")}>
       <Celebration news={news} onClose={clearNews} />
       {shell}
       <TurnSheet open={inbox} onClose={() => setInbox(false)} count={g.cards.length + (g.deposits?.length || 0)}>
@@ -529,6 +559,6 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate, onOpen
                          onNavigate={leave(onNavigate)} />
         )}
       </TurnSheet>
-    </>
+    </FundCardProvider>
   );
 }

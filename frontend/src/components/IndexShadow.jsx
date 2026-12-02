@@ -1,6 +1,7 @@
 import React from "react";
 import { api } from "../api.js";
 import { Card, Loading, ErrorState, useApi, money, fmt } from "./ui.jsx";
+import { FundLink } from "./FundCard.jsx";
 
 // Index-accumulation block metrics (Phase 1, Step 3) — SHADOW. Every number is
 // derived from the trade log and the Fund Deck's model, and has NO authority: it
@@ -197,7 +198,7 @@ export default function IndexShadow() {
       {nb && (
         <div className="mt-3 rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-sm text-slate-300">
           <div>
-            Next block: <span className="font-semibold text-slate-100">{nb.target}</span>
+            Next block: <span className="font-semibold text-slate-100"><FundLink ticker={nb.target} /></span>
             <span className="ml-2 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-slate-400">
               {nb.stage}{nb.suggested ? " · suggested" : ""}
             </span>
@@ -244,7 +245,7 @@ export default function IndexShadow() {
           <tbody>
             {watch.filter((x) => x.shares > 0).concat(watch.filter((x) => !x.shares)).map((x) => (
               <tr key={x.ticker} className={`border-t border-slate-800 ${x.shares ? "" : "text-slate-500"}`}>
-                <td className="py-1 pr-3 font-semibold">{x.ticker}</td>
+                <td className="py-1 pr-3 font-semibold"><FundLink ticker={x.ticker} /></td>
                 <td className="py-1 pr-3 text-right">{x.shares}</td>
                 <td className="py-1 pr-3 text-right">{x.blocks_owned}</td>
                 <td className="py-1 pr-3 text-right">{x.shares_to_next_block} sh · {money(x.dollars_to_next_block)}</td>

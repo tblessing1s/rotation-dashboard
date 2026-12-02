@@ -8,7 +8,7 @@ import IndexLedger from "./IndexLedger.jsx";
 // is a MODEL estimate (Black-Scholes at trailing realized vol from daily bars), the
 // "typical" figure is a MEDIAN, and only the call's extrinsic counts as income.
 
-const SET_TONE = {
+export const SET_TONE = {
   blue: { band: "bg-sky-600", ring: "border-sky-700/60", text: "text-sky-300" },
   purple: { band: "bg-violet-600", ring: "border-violet-700/60", text: "text-violet-300" },
   green: { band: "bg-emerald-600", ring: "border-emerald-700/60", text: "text-emerald-300" },
@@ -27,13 +27,13 @@ const ROLE_LABEL = {
   other: "Other",
 };
 
-const DEPTH_LABEL = { green: "Green · OTM", yellow: "Yellow · near the money", red: "Red · ITM" };
-const DEPTH_TONE = {
+export const DEPTH_LABEL = { green: "Green · OTM", yellow: "Yellow · near the money", red: "Red · ITM" };
+export const DEPTH_TONE = {
   green: "bg-emerald-500/20 text-emerald-200 border-emerald-600",
   yellow: "bg-amber-500/20 text-amber-200 border-amber-600",
   red: "bg-rose-500/20 text-rose-200 border-rose-600",
 };
-const CADENCE_LABEL = { weekly: "Weekly", biweekly: "Bi-weekly", monthly: "Monthly" };
+export const CADENCE_LABEL = { weekly: "Weekly", biweekly: "Bi-weekly", monthly: "Monthly" };
 
 const box = "rounded border border-slate-700 bg-slate-900/60 px-2 py-1 text-sm text-slate-200";
 const inp = `w-full ${box}`;
@@ -43,7 +43,7 @@ function cash(n) {
   return "$" + Number(n).toLocaleString(undefined, { maximumFractionDigits: 0 });
 }
 
-function Toggle({ options, value, onChange, labels, tones }) {
+export function Toggle({ options, value, onChange, labels, tones }) {
   return (
     <div className="flex flex-wrap gap-1">
       {options.map((o) => (
@@ -85,7 +85,7 @@ function Section({ title, children }) {
   );
 }
 
-function Deed({ deed, tone, depth, cadence }) {
+export function Deed({ deed, tone, depth, cadence }) {
   const head = (
     <div className={`${tone.band} flex items-center justify-between px-3 py-2`}>
       <span className="flex items-baseline gap-2">

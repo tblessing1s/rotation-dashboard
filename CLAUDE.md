@@ -126,7 +126,9 @@ Match the surrounding style; don't introduce a linter unless asked.
   the same data (`view` in `App.jsx`, remembered per device) — **Freedom**, the
   game as its own screen with its scene bar at the top and no dashboard nav
   (the default), and the **Dashboard** tabs; anything Freedom opens (a ticket,
-  Positions, Settings) switches to the Dashboard. Index tabs come first, and in index mode the
+  Positions, Settings) switches to the Dashboard. The Fund Deck lives inside
+  Freedom (its 🃏 Deck scene; `?tab=Fund Deck` links open it), and any fund
+  ticker in Freedom is a `FundLink` that opens that fund's card (`FundCard.jsx`). Index tabs come first, and in index mode the
   single-stock tabs (Recommendations, Scan, Day Trade, Calibration) are hidden
   (`SINGLE_STOCK_TABS` in `App.jsx`; display only — the mode is the operator's
   Settings switch). Schwab cash deposits on the transactions feed
