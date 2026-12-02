@@ -38,6 +38,12 @@ const CALLS_SOURCE = {
   unknown: "no call data yet",
 };
 const LIGHT = { green: "🟢 green", yellow: "🟡 yellow", red: "🔴 red" };
+const DIV_SOURCE = {
+  booked_ttm: "what you were paid, last 12 mo",
+  avg_history: "the fund's 3-yr average",
+  quoted_yield: "today's quoted yield",
+  unknown: "not known yet",
+};
 
 function IncomeSplit({ f, typed }) {
   if (!f) return "type lower to stress-test";
@@ -55,6 +61,7 @@ function IncomeSplit({ f, typed }) {
         {LIGHT[f.depth] ? ` · ${LIGHT[f.depth]}-light strike` : ""}
         {f.cadence ? ` · ${f.cadence}` : ""}
       </span>
+      {f.dividends_source && <span className="block">Dividends: {DIV_SOURCE[f.dividends_source] || f.dividends_source}</span>}
       {typed !== "" && typed != null
         ? <span className="block text-amber-300">Using your {money(Number(typed) || 0)} instead.</span>
         : <span className="block">Type a lower number to stress-test.</span>}

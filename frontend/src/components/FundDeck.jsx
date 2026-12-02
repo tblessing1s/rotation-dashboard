@@ -142,9 +142,17 @@ function Deed({ deed, tone, depth, cadence }) {
         })}
         <Row
           label="Dividend"
-          value={deed.dividend_per_block_month === null ? "unknown" : `${cash(deed.dividend_per_block_month)}/mo`}
-          sub={deed.dividend_yield_pct === null ? null : `${fmt(deed.dividend_yield_pct, 2)}%/yr`}
+          value={deed.dividend_per_block_month == null ? "unknown" : `${cash(deed.dividend_per_block_month)}/mo`}
+          sub={deed.dividend_source === "avg_history"
+            ? `${fmt(deed.dividend_avg_yield_pct, 2)}%/yr avg`
+            : deed.dividend_yield_pct == null ? null : `${fmt(deed.dividend_yield_pct, 2)}%/yr quoted`}
         />
+        {deed.dividend_source === "avg_history" && (
+          <div className="pb-0.5 text-right text-[10px] text-slate-500">
+            avg ${fmt(deed.dividend_avg_annual_per_share, 2)}/share/yr over {(deed.dividend_avg_years || []).join(", ")}
+            {deed.dividend_ttm_per_share != null && ` · last 12 mo $${fmt(deed.dividend_ttm_per_share, 2)}`}
+          </div>
+        )}
         <div className="mt-1 rounded bg-slate-900 px-2 py-1">
           <Row label={<span className="font-semibold text-slate-200">Total ({CADENCE_LABEL[cadence]})</span>}
                value={<span className="font-semibold">{r.total_per_block_month === null || r.total_per_block_month === undefined ? "—" : `${cash(r.total_per_block_month)}/mo`}</span>}
@@ -519,7 +527,8 @@ export default function FundDeck() {
       >
         <p className="mb-3 text-xs text-slate-400">
           Every fund's "title deed": what a 100-share block costs and what it pays. Call income is a
-          model estimate (typical = median), dividends use the quoted yield. Read-only — nothing here
+          model estimate (typical = median); dividends are the fund's average payout over its last 3 full
+          years when its history is available, else the quoted yield. Read-only — nothing here
           places a trade.
         </p>
         <div className="flex flex-wrap items-center gap-4">

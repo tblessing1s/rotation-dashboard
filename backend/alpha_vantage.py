@@ -169,6 +169,24 @@ def overview(symbol: str, timeout: int = 20) -> dict:
     return _get({"function": "OVERVIEW", "symbol": symbol}, timeout)
 
 
+def dividends(symbol: str, timeout: int = 20) -> list[dict]:
+    """Historical cash dividends (function=DIVIDENDS) — works for ETFs, unlike
+    OVERVIEW. Returns [{ex_date, pay_date, amount}] with amount PER SHARE PER
+    PAYMENT. LIVE_VERIFY: the field names (``ex_dividend_date``,
+    ``payment_date``, ``amount``) follow the documented payload; a missing or
+    renamed field yields no rows, never an invented one."""
+    data = _get({"function": "DIVIDENDS", "symbol": symbol.upper()}, timeout)
+    out = []
+    for row in data.get("data") or []:
+        amount = _num(row.get("amount"))
+        ex = str(row.get("ex_dividend_date") or "")[:10]
+        if amount and amount > 0 and len(ex) == 10 and ex[4] == "-":
+            pay = str(row.get("payment_date") or "")[:10]
+            out.append({"ex_date": ex, "pay_date": pay if len(pay) == 10 and pay[4] == "-" else None,
+                        "amount": round(amount, 6)})
+    return out
+
+
 def global_quote(symbol: str, timeout: int = 20) -> dict:
     """Latest price/volume snapshot for one symbol."""
     data = _get({"function": "GLOBAL_QUOTE", "symbol": symbol}, timeout)
