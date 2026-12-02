@@ -296,3 +296,40 @@ def test_fund_list_api(isolated_state, monkeypatch):
     assert client.post("/api/fund-deck/funds", json={"sets": []}).status_code == 400
     assert client.post("/api/fund-deck/funds/reset").status_code == 200
     assert client.get("/api/fund-deck").get_json()["fund_list_is_default"] is True
+
+
+def test_monthly_only_fund_uses_its_shortest_cycle_spread_into_weeks():
+    df = _frame()
+    d = fd.build_deed("QQQ", df, 0.6, shares_owned=0, settings=SETTINGS,
+                      weeklies=False, weeklies_known=True)
+    assert d["available_cadences"] == ["monthly"] and d["min_cadence"] == "monthly"
+    m = d["rent"]["yellow"]["monthly"]
+    assert m["available"] and not d["rent"]["yellow"]["weekly"]["available"]
+    assert not d["rent"]["yellow"]["biweekly"]["available"]
+    # One ~4-week call, its premium spread across its weeks.
+    assert m["weeks_per_cycle"] == 4.0
+    assert m["calls_per_cycle"] == pytest.approx(m["calls_per_block_week"] * 4, abs=0.02)
+    # Confirmed weeklies keep every cycle; weekly is the shortest.
+    w = fd.build_deed("SPY", df, 1.2, shares_owned=0, settings=SETTINGS, weeklies=True, weeklies_known=True)
+    assert w["min_cadence"] == "weekly" and w["available_cadences"] == ["weekly", "biweekly", "monthly"]
+    # Unknown counts as monthly (conservative, like the income metrics).
+    u = fd.build_deed("SPY", df, 1.2, shares_owned=0, settings=SETTINGS, weeklies=None, weeklies_known=False)
+    assert u["available_cadences"] == ["monthly"]
+
+
+def test_potential_annual_return_parts_add_up():
+    df = _frame()
+    spot = float(df["Close"].iloc[-1])
+    d = fd.build_deed("SPY", df, 1.2, shares_owned=0, settings=SETTINGS,
+                      weeklies=True, weeklies_known=True)
+    r = d["rent"]["green"]["weekly"]
+    block = spot * 100
+    assert r["calls_pct_yr"] == pytest.approx(r["calls_per_block_month"] * 12 / block * 100, abs=0.01)
+    assert r["dividend_pct_yr"] == pytest.approx(1.2, abs=0.01)
+    assert r["income_pct_yr"] == pytest.approx(r["calls_pct_yr"] + r["dividend_pct_yr"], abs=0.01)
+    assert r["income_pct_yr"] == pytest.approx(r["yield_on_block_pct_yr"], abs=0.02)
+    closes = df["Close"].astype(float)
+    assert d["price_change_1y_pct"] == pytest.approx((spot / float(closes.iloc[-252]) - 1) * 100, abs=0.05)
+    short = fd.build_deed("SPY", df.tail(100), 1.2, shares_owned=0, settings=SETTINGS,
+                          weeklies=True, weeklies_known=True)
+    assert short["price_change_1y_pct"] is None

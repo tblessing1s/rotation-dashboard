@@ -109,11 +109,18 @@ export function Deed({ deed, tone, depth, cadence }) {
       </div>
     );
   }
-  const r = (deed.rent?.[depth] || {})[cadence] || {};
+  // A fund without weeklies can only sell its shortest real cycle (monthly):
+  // the card uses that cycle — its premium spread across its weeks — whatever
+  // cadence is toggled.
+  const avail = deed.available_cadences || Object.keys(CADENCE_LABEL);
+  const eff = avail.includes(cadence) ? cadence : (deed.min_cadence || "monthly");
+  const r = (deed.rent?.[depth] || {})[eff] || {};
   const allCad = deed.rent?.[depth] || {};
   const w = r.windows_wk_pct || {};
   const perWk = (p) => (p === null || p === undefined ? null : (p / 100) * deed.block_price);
-  const weeklies = !deed.weeklies_known ? "checking…" : deed.weeklies ? "Yes" : "No (monthly only)";
+  const weeklies = deed.weeklies === true ? "Yes"
+    : deed.weeklies === false ? "No (monthly only)"
+      : deed.weeklies_known ? "Unknown — counted as monthly" : "checking… (counted as monthly)";
   return (
     <div className={`overflow-hidden rounded-lg border ${tone.ring} bg-slate-950 text-sm`}>
       {head}
@@ -129,17 +136,31 @@ export function Deed({ deed, tone, depth, cadence }) {
       <Section title={`Rent per block · ${DEPTH_LABEL[depth]}`}>
         {Object.keys(CADENCE_LABEL).map((c) => {
           const x = allCad[c] || {};
+          if (!avail.includes(c)) {
+            return (
+              <Row key={c} label={<span className="text-slate-600">Calls · {CADENCE_LABEL[c]}</span>}
+                   value={<span className="text-xs text-slate-600">not offered</span>} />
+            );
+          }
+          const perCall = x.calls_per_cycle != null && x.weeks_per_cycle > 1
+            ? `${cash(x.calls_per_cycle)}/call ÷ ${fmt(x.weeks_per_cycle, 0)} = ` : "";
           return (
             <Row
               key={c}
-              label={<span className={c === cadence ? "font-semibold text-slate-200" : ""}>Calls · {CADENCE_LABEL[c]}</span>}
+              label={<span className={c === eff ? "font-semibold text-slate-200" : ""}>Calls · {CADENCE_LABEL[c]}</span>}
               value={x.calls_per_block_month === null || x.calls_per_block_month === undefined
                 ? "—" : `${cash(x.calls_per_block_month)}/mo`}
               sub={x.calls_per_block_week === null || x.calls_per_block_week === undefined
-                ? null : `${cash(x.calls_per_block_week)}/wk`}
+                ? null : `${perCall}${cash(x.calls_per_block_week)}/wk`}
             />
           );
         })}
+        {eff !== cadence && (
+          <div className="pb-0.5 text-[10px] text-amber-300/80">
+            {deed.weeklies === false ? "No weekly options" : "Weekly options not confirmed"} — uses its shortest
+            cycle ({CADENCE_LABEL[eff].toLowerCase()}), premium spread across its weeks.
+          </div>
+        )}
         <Row
           label="Dividend"
           value={deed.dividend_per_block_month == null ? "unknown" : `${cash(deed.dividend_per_block_month)}/mo`}
@@ -154,7 +175,7 @@ export function Deed({ deed, tone, depth, cadence }) {
           </div>
         )}
         <div className="mt-1 rounded bg-slate-900 px-2 py-1">
-          <Row label={<span className="font-semibold text-slate-200">Total ({CADENCE_LABEL[cadence]})</span>}
+          <Row label={<span className="font-semibold text-slate-200">Total ({CADENCE_LABEL[eff]})</span>}
                value={<span className="font-semibold">{r.total_per_block_month === null || r.total_per_block_month === undefined ? "—" : `${cash(r.total_per_block_month)}/mo`}</span>}
                sub={r.yield_on_block_pct_yr === null || r.yield_on_block_pct_yr === undefined ? null : `${fmt(r.yield_on_block_pct_yr, 1)}%/yr`} />
         </div>
@@ -162,7 +183,31 @@ export function Deed({ deed, tone, depth, cadence }) {
           <div className="mt-1 text-[11px] text-amber-300">Estimated — only {r.obs} days of history.</div>
         )}
       </Section>
-      <Section title={`Typical call income (median, ${CADENCE_LABEL[cadence]})`}>
+      <Section title={`Potential annual return · ${CADENCE_LABEL[eff]}`}>
+        <Row label="Calls" value={r.calls_pct_yr == null ? "—" : `${fmt(r.calls_pct_yr, 1)}%/yr`}
+             sub={r.calls_per_block_month == null ? null : `${cash(r.calls_per_block_month * 12)}/yr`} />
+        <Row label="Dividends" value={r.dividend_pct_yr == null ? "unknown" : `${fmt(r.dividend_pct_yr, 1)}%/yr`}
+             sub={deed.dividend_per_block_month == null ? null : `${cash(deed.dividend_per_block_month * 12)}/yr`} />
+        <div className="mt-1 rounded bg-emerald-950/40 px-2 py-1">
+          <Row label={<span className="font-semibold text-emerald-200">Income return</span>}
+               value={<span className="font-semibold text-emerald-300">{r.income_pct_yr == null ? "—" : `${fmt(r.income_pct_yr, 1)}%/yr`}</span>}
+               sub={r.total_per_block_month == null ? null : `${cash(r.total_per_block_month * 12)}/yr per block`} />
+        </div>
+        {deed.price_change_1y_pct != null && (
+          <>
+            <Row label="Price, last 12 mo" value={`${deed.price_change_1y_pct > 0 ? "+" : ""}${fmt(deed.price_change_1y_pct, 1)}%`} />
+            {r.income_pct_yr != null && (
+              <Row label="Income + last year's price move"
+                   value={`${fmt(r.income_pct_yr + deed.price_change_1y_pct, 1)}%`} />
+            )}
+          </>
+        )}
+        <div className="text-[10px] text-slate-500">
+          Income return is the typical premium at this market light plus dividends, on today's block price. The
+          price move is last year's history — not a promise for the next.
+        </div>
+      </Section>
+      <Section title={`Typical call income (median, ${CADENCE_LABEL[eff]})`}>
         <div className="grid grid-cols-3 gap-1 text-center">
           {[["4wk", "4 wk"], ["13wk", "13 wk"], ["52wk", "52 wk"]].map(([k, lbl]) => (
             <div key={k} className="rounded bg-slate-900 py-1">
@@ -200,8 +245,9 @@ function CompareTable({ sets, depth, cadence }) {
   for (const s of sets) {
     for (const d of s.deeds) {
       if (!d.data_ok) continue;
-      const r = (d.rent?.[depth] || {})[cadence] || {};
-      rows.push({ ...d, r, tone: SET_TONE[s.color] || SET_TONE.slate });
+      const eff = (d.available_cadences || [cadence]).includes(cadence) ? cadence : (d.min_cadence || "monthly");
+      const r = (d.rent?.[depth] || {})[eff] || {};
+      rows.push({ ...d, r, eff, tone: SET_TONE[s.color] || SET_TONE.slate });
     }
   }
   rows.sort((a, b) => (b.r.yield_on_block_pct_yr ?? -1) - (a.r.yield_on_block_pct_yr ?? -1));
@@ -231,7 +277,7 @@ function CompareTable({ sets, depth, cadence }) {
               <td className="py-1 pr-3 text-right">
                 {d.paychecks_to_next_block == null ? cash(d.dollars_to_next_block) : `${d.paychecks_to_next_block} paychecks`}
               </td>
-              <td className="py-1 text-right">{!d.weeklies_known ? "…" : d.weeklies ? "Yes" : "No"}</td>
+              <td className="py-1 text-right">{d.weeklies === true ? "Yes" : d.weeklies === false ? `No · ${CADENCE_LABEL[d.eff].toLowerCase()}` : `? · ${CADENCE_LABEL[d.eff].toLowerCase()}`}</td>
             </tr>
           ))}
         </tbody>
