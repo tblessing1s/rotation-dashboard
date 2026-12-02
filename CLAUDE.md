@@ -151,7 +151,12 @@ Match the surrounding style; don't introduce a linter unless asked.
   closes only when the new strike won't fit free cash. Gated by its own grant
   (`csp_autoroll_enabled`, default off) + the Autopilot master switch + live
   trading + index mode + 9:45–15:45 ET; fills book via
-  `executor.book_flywheel_profit_take` (mode live). The Fund Deck (`fund_deck.py`,
+  `executor.book_flywheel_profit_take` (mode live). After an ASSIGNMENT the
+  index roll rules' call strike floor uses the ADJUSTED basis (lot cost −
+  assigned campaigns' put premium, `csp_flywheel.put_credit`), and every block
+  without a call gets a first-call suggestion (`index_roll_rules.first_call`:
+  the light's strike, floored at that basis) on its Farm plot plus a 📬 card for
+  two weeks after the assignment. The Fund Deck (`fund_deck.py`,
   `swap_opportunities.py`) is read-only with zero authority, like the shadow
   metrics. Plan + decisions: `docs/audit/index-accumulation-phase0.md`.
 - **Optional deps:** `pywebpush` (web-push) and `boto3` (S3 backup) are lazily

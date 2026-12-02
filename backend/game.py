@@ -152,6 +152,7 @@ def option_field(*, funds: dict[str, dict], legs_by_ticker: dict[str, list], adv
       (no call — a block that could carry one). PURE."""
     by_leg = {(a["ticker"], float(a["strike"]), a.get("expiration")): a for a in advice.get("legs", [])}
     cover = {c["ticker"]: c for c in advice.get("coverage", [])}
+    firsts = advice.get("first_calls") or {}
     plots = []
     for t, f in sorted(funds.items()):
         n = int(f.get("blocks_owned") or 0)
@@ -166,6 +167,8 @@ def option_field(*, funds: dict[str, dict], legs_by_ticker: dict[str, list], adv
             leg = crops[i] if i < len(crops) else None
             if leg is None:
                 plot.update({"status": "resting" if i >= keep else "empty"})
+                if i < keep and firsts.get(t):
+                    plot["first_call"] = firsts[t]
                 plots.append(plot)
                 continue
             exp = str(leg.get("expiration") or "")[:10] or None
@@ -350,6 +353,47 @@ def _csp_brief(state, metrics, light, spendable, today) -> dict:
         return {"campaigns": [], "fund": None, "light": light, "stage": "cash", "premium_total": 0.0}
 
 
+FIRST_CALL_CARD_DAYS = 14
+
+
+def _first_call_cards(state, advice, today) -> list[dict]:
+    """The flywheel's handoff: a put was ASSIGNED in the last two weeks and the
+    fund has a block with no call — suggest that block's first covered call, its
+    strike never below the adjusted basis (strike − put premiums)."""
+    firsts = (advice or {}).get("first_calls") or {}
+    if not firsts:
+        return []
+    try:
+        import csp_flywheel
+        import fund_deck
+        tickers = {f["ticker"] for g in fund_deck.fund_sets(state) for f in g["funds"]}
+        execs = log.derived_executions(state)
+    except Exception:  # noqa: BLE001
+        return []
+    cards = []
+    for t, fc in sorted(firsts.items()):
+        pc = csp_flywheel.put_credit(execs, t, tickers)
+        when = pc.get("last_assigned")
+        try:
+            recent = when and (today - date.fromisoformat(when[:10])).days <= FIRST_CALL_CARD_DAYS
+        except ValueError:
+            recent = False
+        if not recent:
+            continue
+        floor_note = (f" — the {fc['light_target']:g} the light wants is under your adjusted basis "
+                      f"${fc['adjusted_basis']:.2f}, so it's raised to {fc['strike']:g}"
+                      if fc.get("floor_binds") else "")
+        cards.append({
+            "id": f"first-call-{t}-{when}", "kind": "csp", "urgent": True,
+            "title": f"🎉 {t} put assigned — plant its first call",
+            "body": (f"You own a new {t} block at an adjusted ${fc['adjusted_basis']:.2f}/share "
+                     f"(strike − ${pc['credit']:,.0f} of put premium). Sell the {fc['strike']:g} call "
+                     f"expiring {fc['expiration']} — about ${fc['premium_per_share']:.2f}/share "
+                     f"(${fc['premium_total']:,.0f}) by the model{floor_note}."),
+            "cta": {"type": "ticket", "ticker": t, "label": f"Open the {t} ticket"}})
+    return cards
+
+
 def _csp_cards(state, metrics, light, spendable, today) -> list[dict]:
     """Inbox nudges from the put flywheel: an open put about to expire (log how it
     ended), or — light red/yellow, no put open, cash for one contract — sell one."""
@@ -478,7 +522,8 @@ def view(state: dict | None = None, today: date | None = None) -> dict:
         # Schwab deposits waiting for a tap (paycheck / bonus / not a contribution).
         "deposits": _deposits(state),
         "csp": _csp_brief(state, metrics, deck.get("regime"), spendable, today),
-        "cards": _csp_cards(state, metrics, deck.get("regime"), spendable, today) + decision_cards(metrics=metrics, advice=advice, swaps=deck.get("swaps") or {},
+        "cards": _first_call_cards(state, advice, today) + _csp_cards(
+            state, metrics, deck.get("regime"), spendable, today) + decision_cards(metrics=metrics, advice=advice, swaps=deck.get("swaps") or {},
                                 achievements=ach, spendable=spendable,
                                 light_change=recent_light_change(today), today=today,
                                 bonus=_recent_bonus(state, today)),

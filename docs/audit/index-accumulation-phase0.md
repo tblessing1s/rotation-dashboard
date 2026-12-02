@@ -1825,3 +1825,15 @@ assigned) is closest to the buy price without going over — inside the light's
 delta band when possible, else anywhere in its window; if nothing gets under it,
 the cheapest in the band, flagged. Auto-roll uses the day's buy price for the new
 put (decision 3). Shown on the Seed bed, the Fund Deck card and the Forecast.
+
+**Flywheel handoff: assignment → first covered call (2026-12-02).** When a put is
+assigned the block joins the calls side with its put premium attached: the index
+roll rules' strike floor now uses the ADJUSTED basis (weighted lot cost − the net
+premium of the fund's assigned put campaigns, spread over the shares held), so a
+call can never lock in a loss on shares the puts bought at a discount. Every block
+without a call gets a FIRST-CALL suggestion (`index_roll_rules.first_call`): the
+light's strike (green spot + ½ ATR, yellow − ½, red − 1 ATR), raised to the
+adjusted-basis floor when it would sit below it, on the next weekly (monthly for
+funds without weeklies) — model premium, advisory. Shown on the Farm's empty plot
+("Plant: 504 call · 12-18 ≈ $252") and as a 📬 card for 14 days after the
+assignment ("plant its first call", opening the ticket).

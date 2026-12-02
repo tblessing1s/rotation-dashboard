@@ -135,6 +135,9 @@ function Campaigns({ camps }) {
             <div className="font-semibold text-slate-100">
               Adjusted cost basis {usd2(c.adjusted_cost_basis)}/share
               <span className="ml-1 font-normal text-slate-500">(strike {usd2(c.assigned_strike)} − premiums)</span>
+              <div className="text-[11px] font-normal text-slate-400">
+                🌾 Its covered calls never go below this — see the plot above to plant its first call.
+              </div>
             </div>
           ) : c.basis_if_assigned != null && (
             <div className="text-slate-300">If assigned: adjusted basis {usd2(c.basis_if_assigned)}/share</div>

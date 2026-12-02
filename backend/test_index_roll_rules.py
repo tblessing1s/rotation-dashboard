@@ -245,3 +245,45 @@ def test_advice_is_never_imported_by_the_decision_path():
                 "recommendation_auto_execute.py", "autopilot.py", "alerts.py"):
         with open(os.path.join(here, mod)) as f:
             assert "index_roll_rules" not in f.read(), mod
+
+
+# --- the flywheel's first call after an assignment ------------------------------------
+def test_first_call_strike_by_light_never_below_the_adjusted_basis():
+    import index_roll_rules as irr
+    from datetime import date
+    today = date(2026, 12, 2)
+    kw = dict(spot=500.0, atr=8.0, sigma=0.18, q=0.012, today=today)
+    g = irr.first_call(light="green", adjusted_basis=490.0, cadence="weekly", **kw)
+    assert g["strike"] == 504.0 and not g["floor_binds"]          # spot + 0.5 ATR
+    assert g["expiration"] == "2026-12-11" and g["premium_total"] > 0
+    r = irr.first_call(light="red", adjusted_basis=496.7, cadence="weekly", **kw)
+    # Red wants spot − 1 ATR = 492, but the adjusted basis 496.70 floors it at 497.
+    assert r["light_target"] == 492.0 and r["strike"] == 497.0 and r["floor_binds"]
+    m = irr.first_call(light="yellow", adjusted_basis=None, cadence="monthly", **kw)
+    assert m["expiration"] == "2026-12-18" and m["strike"] == 496.0
+
+
+def test_adjusted_basis_subtracts_assigned_put_premium(monkeypatch):
+    import index_roll_rules as irr
+    import swap_opportunities
+    import fund_deck
+    import logging_handler as log
+    lots = {"IWM": [{"date": "2026-11-13", "qty": 100, "price": 500.0}]}
+    monkeypatch.setattr(swap_opportunities, "tax_lots", lambda st: lots)
+    monkeypatch.setattr(fund_deck, "fund_sets", lambda st=None: [{"funds": [{"ticker": "IWM"}]}])
+    execs = [
+        {"action": "put_opened", "date": "2026-11-02", "ticker": "IWM", "id": "a", "strike": 500,
+         "expiration": "2026-11-06", "contracts": 1, "premium_total": 180.0, "commission": 0.65},
+        {"action": "put_closed", "date": "2026-11-06", "ticker": "IWM", "id": "b", "strike": 500,
+         "expiration": "2026-11-06", "reason": "expired_worthless"},
+        {"action": "put_opened", "date": "2026-11-09", "ticker": "IWM", "id": "c", "strike": 500,
+         "expiration": "2026-11-13", "contracts": 1, "premium_total": 150.0, "commission": 0.65},
+        {"action": "put_assigned", "date": "2026-11-13", "ticker": "IWM", "id": "d", "strike": 500,
+         "expiration": "2026-11-13", "shares_received": 100, "assignment_date": "2026-11-13"},
+    ]
+    monkeypatch.setattr(log, "derived_executions", lambda st: execs)
+    ab = irr._adjusted_basis({}, "IWM")
+    assert ab["basis"] == 500.0 and ab["put_credit"] == pytest.approx(328.7)
+    assert ab["adjusted"] == pytest.approx(500 - 3.287, abs=1e-4)
+    monkeypatch.setattr(log, "derived_executions", lambda st: [])
+    assert irr._adjusted_basis({}, "IWM")["adjusted"] == 500.0

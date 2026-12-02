@@ -439,6 +439,19 @@ def _finish(c: dict) -> dict:
     return c
 
 
+def put_credit(executions: list[dict], ticker: str, tickers: set[str] | None = None) -> dict:
+    """Net put premium from this fund's ASSIGNED campaigns — the premium that
+    bought its blocks at a discount. The flywheel's covered calls use it to
+    lower the strike floor from the log's basis (assigned shares at the strike)
+    to the ADJUSTED basis (strike − premiums). Display/advice only."""
+    t = (ticker or "").upper()
+    done = [c for c in campaigns(executions, tickers) if c["ticker"] == t and c["status"] == "assigned"]
+    return {"credit": round(sum(c["net_premium"] for c in done), 2),
+            "shares": sum(int(c.get("shares") or LOT) for c in done),
+            "campaigns": len(done),
+            "last_assigned": max((str(c["puts"][-1].get("closed") or "") for c in done), default=None)}
+
+
 # ---------------------------------------------------------------------------
 # The suggestion
 # ---------------------------------------------------------------------------

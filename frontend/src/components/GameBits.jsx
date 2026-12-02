@@ -177,6 +177,16 @@ export function OptionField({ field, onRoll, onPlant }) {
                   </div>
                   <span className="mt-0.5 text-[10px] text-slate-400">{money(p.grown)} of {money(p.crop_value)} grown</span>
                 </>
+              ) : p.first_call ? (
+                <>
+                  <span className="text-[10px] font-semibold text-emerald-300">
+                    Plant: {p.first_call.strike} call · {p.first_call.expiration.slice(5)}
+                  </span>
+                  <span className="text-[10px] text-slate-400">≈ {money(p.first_call.premium_total)} (model)</span>
+                  {p.first_call.floor_binds && (
+                    <span className="text-[10px] text-amber-300">raised to your basis ${Number(p.first_call.adjusted_basis).toFixed(2)}</span>
+                  )}
+                </>
               ) : (
                 <span className="text-[10px] text-slate-500">
                   {p.status === "resting" ? "strong uptrend — let it run" : "no call yet · tap to plant"}

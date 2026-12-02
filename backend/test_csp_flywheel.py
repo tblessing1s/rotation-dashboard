@@ -266,3 +266,45 @@ def test_buy_price_drives_the_strike():
     assert p3["strike"] == 219 and p3["under_target"] is False and p3["in_delta_band"]
     # No target: the delta ladder alone, as before.
     assert cf.pick_strike(chain, SPOT, WEEKLY, "yellow")["strike"] == 220
+
+
+ASSIGNED = [
+    {"action": "put_opened", "date": "2026-11-23", "ticker": "IWM", "id": "a", "strike": 500,
+     "expiration": "2026-11-27", "contracts": 1, "premium_total": 150.0, "commission": 0.65},
+    {"action": "put_assigned", "date": "2026-11-27", "ticker": "IWM", "id": "b", "strike": 500,
+     "expiration": "2026-11-27", "shares_received": 100, "assignment_date": "2026-11-27"},
+]
+FIRST = {"IWM": {"strike": 504.0, "light_target": 504.0, "floor": 499.0, "adjusted_basis": 498.51,
+                 "floor_binds": False, "expiration": "2026-12-11", "dte": 9, "cadence": "weekly",
+                 "premium_per_share": 3.10, "extrinsic_per_share": 3.10, "premium_total": 310.0,
+                 "estimate": True, "cost_basis": 500.0, "put_credit": 149.35, "uncovered_blocks": 1,
+                 "suggested_calls": 1}}
+
+
+def test_put_credit_counts_only_assigned_campaigns():
+    pc = cf.put_credit(ASSIGNED, "IWM", {"IWM"})
+    assert pc["credit"] == 149.35 and pc["shares"] == 100 and pc["last_assigned"] == "2026-11-27"
+    assert cf.put_credit(ASSIGNED[:1], "IWM", {"IWM"})["credit"] == 0.0      # still open
+
+
+def test_first_call_card_after_an_assignment(monkeypatch):
+    import game
+    import logging_handler as log
+    monkeypatch.setattr(log, "derived_executions", lambda st: ASSIGNED)
+    cards = game._first_call_cards({"metadata": {}}, {"first_calls": FIRST}, TODAY)
+    assert len(cards) == 1 and "IWM put assigned" in cards[0]["title"]
+    assert "504 call" in cards[0]["body"] and "$498.51" in cards[0]["body"]
+    assert cards[0]["cta"] == {"type": "ticket", "ticker": "IWM", "label": "Open the IWM ticket"}
+    # Older than two weeks, or no uncovered block: no card.
+    assert game._first_call_cards({}, {"first_calls": FIRST}, date(2026, 12, 20)) == []
+    assert game._first_call_cards({}, {"first_calls": {}}, TODAY) == []
+
+
+def test_empty_plot_carries_its_first_call():
+    import game
+    field = game.option_field(funds={"IWM": {"blocks_owned": 1}}, legs_by_ticker={"IWM": []},
+                              advice={"legs": [], "coverage": [{"ticker": "IWM", "suggested_calls": 1}],
+                                      "first_calls": FIRST},
+                              harvest_this_week=0, harvest_streak=0)
+    plot = field["plots"][0]
+    assert plot["status"] == "empty" and plot["first_call"]["strike"] == 504.0
