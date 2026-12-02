@@ -29,6 +29,39 @@ function dateIn(m) {
   return d.toLocaleDateString(undefined, { month: "short", year: "numeric" });
 }
 
+// Where the income per block comes from: covered-call premium + dividends, and
+// what the call figure is based on — so a low number can be traced.
+const CALLS_SOURCE = {
+  realized: "from your real calls",
+  realized_capped_at_model: "your real calls, capped at the model",
+  estimated: "model estimate — no call history yet",
+  unknown: "no call data yet",
+};
+const LIGHT = { green: "🟢 green", yellow: "🟡 yellow", red: "🔴 red" };
+
+function IncomeSplit({ f, typed }) {
+  if (!f) return "type lower to stress-test";
+  const calls = f.calls_per_block;
+  const weeks = f.calls_source?.startsWith("realized") && f.realized_weeks ? ` (${f.realized_weeks} wks)` : "";
+  return (
+    <span className="block leading-snug">
+      <span className="text-slate-300">Calls {calls == null ? "—" : money(calls)}</span>
+      {" + "}
+      <span className="text-slate-300">Dividends {money(f.dividends_per_block || 0)}</span>
+      {" = "}
+      <span className="font-semibold text-slate-200">{money(f.income_per_block)}</span>
+      <span className="block">
+        Calls: {CALLS_SOURCE[f.calls_source] || "model"}{weeks}
+        {LIGHT[f.depth] ? ` · ${LIGHT[f.depth]}-light strike` : ""}
+        {f.cadence ? ` · ${f.cadence}` : ""}
+      </span>
+      {typed !== "" && typed != null
+        ? <span className="block text-amber-300">Using your {money(Number(typed) || 0)} instead.</span>
+        : <span className="block">Type a lower number to stress-test.</span>}
+    </span>
+  );
+}
+
 function Field({ label, children, hint }) {
   return (
     <label className="block text-[11px] text-slate-400">
@@ -327,7 +360,7 @@ export default function ForecastScene() {
               {funds.map((t) => <option key={t} value={t}>{t}</option>)}
             </select>
           </Field>
-          <Field label="Income per block ($/mo)" hint={`model: ${money(inp.income_per_block)} — type lower to stress-test`}>
+          <Field label="Income per block ($/mo)" hint={<IncomeSplit f={(d.funds || {})[v?.fund]} typed={v?.income_per_block} />}>
             <input className={box} inputMode="decimal" placeholder={String(Math.round(inp.income_per_block || 0))}
                    value={v?.income_per_block ?? ""} onChange={set("income_per_block")} />
           </Field>

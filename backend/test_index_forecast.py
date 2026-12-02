@@ -185,3 +185,15 @@ def test_plans_and_goal_api(tmp_path, monkeypatch):
     g = c.post("/api/index/forecast/goal", json={"inputs": {}, "by_month": 96}).get_json()
     assert g["per_paycheck"] == 1000.0
     assert c.post("/api/index/forecast/goal", json={"by_month": 0}).status_code == 400
+
+
+def test_income_split_calls_plus_dividends():
+    m = {"conservative_weekly_juice_per_block": 10.0, "monthly_dividend_per_block": 22.5,
+         "juice_source": "realized_capped_at_model", "realized_weeks_held": 6,
+         "depth": "OTM", "cadence": "weekly", "monthly_per_block": 10.0 * config.WEEKS_PER_MONTH + 22.5}
+    sp = fc.income_split(m)
+    assert sp["calls_per_block"] == round(10.0 * config.WEEKS_PER_MONTH, 2)
+    assert sp["dividends_per_block"] == 22.5
+    assert round(sp["calls_per_block"] + sp["dividends_per_block"], 2) == round(m["monthly_per_block"], 2)
+    assert sp["calls_source"] == "realized_capped_at_model" and sp["depth"] == "OTM"
+    assert fc.income_split({"monthly_dividend_per_block": None})["calls_per_block"] is None
