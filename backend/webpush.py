@@ -280,8 +280,19 @@ def _payload(subject: str, body: str, alerts: list[dict]) -> str:
     # dashboard. Informational alerts with no link (the daily digest) do not
     # count — a roll that trips alongside the morning digest still lands on its
     # roll ticket.
+    #
+    # Tab links (the monthly payout summary's /?tab=Payouts, a game screen) only
+    # open a screen to read; an action link (/?action=…, a prefilled ticket) is
+    # what the page is FOR. On the first days of a month the monthly summary
+    # rides in the same batch as a routine roll — before this, the two links
+    # made it "several" and the roll page opened the bare dashboard. So: one
+    # action link wins over any number of tab links.
     linked = [a["action_url"] for a in alerts if a.get("action_url")]
-    url = linked[0] if len(linked) == 1 else None
+    actions = [u for u in linked if "action=" in u]
+    if actions:
+        url = actions[0] if len(actions) == 1 else None
+    else:
+        url = linked[0] if len(linked) == 1 else None
     # Notifications sharing a tag replace each other on the lock screen, so a
     # delivery check (alerts.test_delivery) gets its own tag: it must never
     # overwrite a real page the operator has not looked at yet.
