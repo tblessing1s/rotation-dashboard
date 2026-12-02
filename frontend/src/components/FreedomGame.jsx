@@ -129,7 +129,7 @@ function NextBlock({ nb }) {
     <div>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <span className="text-xl font-bold text-slate-100"><FundLink ticker={nb.target} /></span>
-        <span className="text-xs uppercase tracking-wide text-slate-500">{nb.stage}{nb.suggested ? " · suggested" : ""}</span>
+        <span className="text-xs uppercase tracking-wide text-slate-500">{nb.stage === "chosen" ? "⭐ your pick" : nb.stage}{nb.suggested ? " · suggested" : ""}</span>
       </div>
       <div className="mt-2 h-3 w-full overflow-hidden rounded-full bg-slate-800">
         <div className="h-full bg-sky-500" style={{ width: `${have}%` }} />
@@ -549,7 +549,7 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate, onOpen
   );
 
   return (
-    <FundCardProvider onOpenDeck={() => setScene("deck")}>
+    <FundCardProvider onOpenDeck={() => setScene("deck")} onChosen={reload}>
       <Celebration news={news} onClose={clearNews} />
       {shell}
       <TurnSheet open={inbox} onClose={() => setInbox(false)} count={g.cards.length + (g.deposits?.length || 0)}>

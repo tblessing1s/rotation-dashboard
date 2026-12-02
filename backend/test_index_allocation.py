@@ -141,3 +141,26 @@ def test_never_imported_by_the_decision_path():
                 "recommendation_auto_execute.py", "autopilot.py", "alerts.py"):
         with open(os.path.join(here, mod)) as f:
             assert "index_allocation" not in f.read(), mod
+
+
+# --- your pick ------------------------------------------------------------------------
+def test_chosen_fund_overrides_every_stage_until_cleared():
+    # Overrides the starter suggestion...
+    nb = _decide(chosen_fund="QQQ")["next_block"]
+    assert nb["stage"] == "chosen" and nb["target"] == "QQQ" and not nb["suggested"]
+    assert "Your pick" in nb["reason"]
+    # ...a block in progress elsewhere, and the rotation ranking.
+    funds = {**FUNDS, "IWM": _f("IWM", 220, 470, shares=140), "SPY": _f("SPY", 600, 1000, shares=100)}
+    assert _decide(funds, chosen_fund="SPY", starter_blocks=0)["next_block"]["target"] == "SPY"
+    # Cleared -> automatic again (finishing the IWM block in progress).
+    assert _decide(funds, chosen_fund="", starter_blocks=0)["next_block"]["target"] == "IWM"
+    # A pick no longer on the deck is ignored, never a crash.
+    assert _decide(chosen_fund="VTI")["next_block"]["stage"] == "starter"
+
+
+def test_chosen_fund_validates_against_the_deck(isolated_state):
+    out = ia.set_settings({"chosen_fund": "iwm"}, deck_tickers={"SPYM", "IWM"})
+    assert out["chosen_fund"] == "IWM"
+    assert ia.set_settings({"chosen_fund": ""}, deck_tickers={"SPYM", "IWM"})["chosen_fund"] == ""
+    with pytest.raises(ValueError):
+        ia.set_settings({"chosen_fund": "TQQQ"}, deck_tickers={"SPYM", "IWM"})

@@ -5,6 +5,11 @@ between funds happens ONLY through where new money goes — never by selling.
 
 Stages, in order (settings per book, ``state.metadata.index_allocation``):
 
+0. YOUR PICK (Travis, 2026-12-02) — ``chosen_fund``: the fund the operator chose
+   on its card ("Make this my next block"). While set, every new share goes to
+   it, ahead of every stage below, until they switch back to automatic (clear
+   it). Still advisory: it only names the target.
+
 1. STARTER [TRAVIS_EXTENSION] — until ``starter_blocks`` (default 1) blocks of the
    starter fund exist, every new share goes to it. Travis hasn't picked one yet
    (2026-11-30); while it's unset the dashboard SUGGESTS the fund whose block is
@@ -35,7 +40,7 @@ _KEY = "index_allocation"
 MODES = ("CASHFLOW", "DISCOUNT")
 DEAL_THRESHOLD_PCT = 10.0          # PROPOSED_DEFAULT (spec)
 
-DEFAULTS = {"starter_fund": "", "starter_blocks": 1, "core_fund": "", "core_blocks": 0,
+DEFAULTS = {"chosen_fund": "", "starter_fund": "", "starter_blocks": 1, "core_fund": "", "core_blocks": 0,
             "mode": "CASHFLOW", "discount_ma": 50}
 
 
@@ -47,7 +52,7 @@ def _clean(values: dict, deck_tickers: set[str] | None = None) -> dict:
     for k, v in values.items():
         if k not in DEFAULTS:
             raise ValueError(f"unknown allocation setting: {k}")
-        if k in ("starter_fund", "core_fund"):
+        if k in ("chosen_fund", "starter_fund", "core_fund"):
             t = str(v or "").strip().upper()
             if t and deck_tickers is not None and t not in deck_tickers:
                 raise ValueError(f"{t} isn't on your Fund Deck — add it there first")
@@ -133,10 +138,14 @@ def decide(funds: dict[str, dict], settings: dict, *, discounts: dict[str, float
                 "dollars_to_go": f.get("dollars_to_next_block")}
 
     out = None
+    chosen = settings.get("chosen_fund") or ""
+    if chosen and chosen in funds:
+        out = pick(chosen, "chosen",
+                   f"Your pick: every new share goes to {chosen} until you switch back to automatic.")
     starter = settings.get("starter_fund") or ""
     n_start = int(settings.get("starter_blocks") or 0)
     total_blocks = sum(int(f.get("blocks_owned") or 0) for f in funds.values())
-    if n_start > 0:
+    if out is None and n_start > 0:
         if starter and starter in funds and int(funds[starter].get("blocks_owned") or 0) < n_start:
             out = pick(starter, "starter",
                        f"Starter stage: every new share goes to {starter} until "
