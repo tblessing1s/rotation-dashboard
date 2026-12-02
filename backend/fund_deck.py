@@ -399,6 +399,22 @@ def build_deed(ticker: str, df: pd.DataFrame | None, annual_div_pct: float | Non
         deed["dividend_source"] = "quoted_yield" if div_month is not None else "unknown"
     deed["dividend_per_block_month"] = round(div_month, 2) if div_month is not None else None
 
+    # Which expiration cycles this fund can actually trade. A fund without
+    # weeklies only lists the standard monthly (3rd-Friday) expirations, so its
+    # shortest cycle is the ~4-week call — its premium is spread across those
+    # weeks (calls_per_block_week) rather than pretending to a weekly it can't
+    # sell. Only CONFIRMED weeklies unlock the weekly/bi-weekly cycles: an
+    # unknown status counts as monthly, the conservative side — the same rule
+    # index_metrics and swap_opportunities already use for the income figures.
+    available = list(config.FUND_DECK_CADENCE_DAYS) if weeklies is True else ["monthly"]
+    deed["available_cadences"] = available
+    deed["min_cadence"] = available[0]
+    # Price change over the last year (history, shown beside the income return).
+    deed["price_change_1y_pct"] = (round((spot / float(closes.iloc[-252]) - 1) * 100, 1)
+                                   if len(closes) >= 252 and float(closes.iloc[-252]) > 0 else None)
+    block = spot * lot
+    div_pct_yr = round(div_month * 12 / block * 100, 2) if div_month is not None and block else None
+
     # Rent: per depth x cadence, typical (median) model call income per block.
     series = juice_series(df, annual_div_pct)
     target = gross_monthly_target(settings)
@@ -415,7 +431,16 @@ def build_deed(ticker: str, df: pd.DataFrame | None, annual_div_pct: float | Non
             wk = typical / 100.0 * spot * lot if typical is not None else None
             mo = wk * config.WEEKS_PER_MONTH if wk is not None else None
             total = (mo + (div_month or 0.0)) if mo is not None else None
+            weeks = config.FUND_DECK_CADENCE_DAYS[c] / 7.0
+            calls_pct_yr = round(mo * 12 / block * 100, 2) if mo is not None and block else None
             rent[d][c] = {
+                "available": c in available,
+                "weeks_per_cycle": weeks,
+                "calls_per_cycle": round(wk * weeks, 2) if wk is not None else None,
+                "calls_pct_yr": calls_pct_yr,
+                "dividend_pct_yr": div_pct_yr,
+                "income_pct_yr": (round((calls_pct_yr or 0) + (div_pct_yr or 0), 2)
+                                  if calls_pct_yr is not None else None),
                 "obs": len(vals),
                 "estimated": len(vals) < min_obs,
                 "current_wk_pct": round(vals[-1], 4) if vals else None,

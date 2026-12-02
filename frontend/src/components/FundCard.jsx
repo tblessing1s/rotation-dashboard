@@ -41,7 +41,7 @@ function Sheet({ ticker, deck, error, onClose, onOpenDeck }) {
     if (hit) { deed = hit; tone = SET_TONE[s.color] || tone; break; }
   }
   const d = depth || deck?.default_depth || "yellow";
-  const cad = cadence || (deed && deed.weeklies === false ? "monthly" : "weekly");
+  const cad = cadence || deed?.min_cadence || "weekly";
   return createPortal(
     <div className="fixed inset-0 z-[80] flex items-end justify-center bg-black/60 sm:items-center"
          onClick={onClose} role="dialog" aria-label={`${ticker} fund card`}>
