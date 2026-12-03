@@ -322,29 +322,12 @@ function EarlyWatch({ r }) {
   );
 }
 
-// The cap on contracts per put; the suggestion sizes to what free cash secures, up to it.
-function MaxContracts({ sizing, limit, onDone }) {
-  const [busy, setBusy] = React.useState(false);
-  const [err, setErr] = React.useState(null);
-  const cap = sizing?.cap ?? 1;
-  const set = async (n) => {
-    if (n < 1 || n > (limit || 10)) return;
-    setBusy(true); setErr(null);
-    try { await api.setCspMaxContracts(n); onDone(); } catch (e) { setErr(e.message); } finally { setBusy(false); }
-  };
-  const btn = "h-7 w-7 rounded-full border border-slate-600 text-sm font-bold text-slate-200 disabled:opacity-40";
+// How many contracts this put is sized to: as many as free cash secures, no cap.
+function Sizing({ sizing }) {
   return (
-    <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-slate-300">
-      <span>Max contracts</span>
-      <button type="button" aria-label="Fewer" className={btn} disabled={busy || cap <= 1} onClick={() => set(cap - 1)}>−</button>
-      <b className="w-4 text-center text-slate-100">{cap}</b>
-      <button type="button" aria-label="More" className={btn} disabled={busy || cap >= (limit || 10)} onClick={() => set(cap + 1)}>+</button>
-      <span className="text-slate-400">
-        {sizing?.fits == null ? "cash unknown"
-          : sizing.limited_by === "cap" ? `cash would secure ${sizing.fits} — capped at ${cap}`
-          : `cash secures ${sizing.fits}`}
-      </span>
-      {err && <span className="text-rose-300">{err}</span>}
+    <div className="mt-1 text-[12px] text-slate-400">
+      {sizing?.fits == null ? "cash unknown" : `free cash secures ${sizing.fits}`}
+      {sizing?.held ? ` · ${sizing.held} already working` : ""}
     </div>
   );
 }
@@ -442,12 +425,13 @@ export default function CspPanel({ onOpenTicket, onChanged, onFirstCall }) {
         {(data.action === "sell_put" || data.action === "need_cash") && put && (
           <div className="mt-2">
             <div className="text-lg font-black text-slate-100">
-              Sell {put.contracts || 1} {put.ticker} {fmt(put.strike, 2)} put{(put.contracts || 1) > 1 ? "s" : ""} · {put.expiration}
+              {data.adding ? "Add" : "Sell"} {put.contracts || 1} {data.adding ? "more " : ""}{put.ticker} {fmt(put.strike, 2)} put{(put.contracts || 1) > 1 ? "s" : ""} · {put.expiration}
             </div>
             <div className="text-[12px] text-slate-400">
               {(put.contracts || 1) > 1 ? `One order, ${put.contracts} contracts = ${put.contracts * 100} shares if assigned · they roll together` : "1 contract = 100 shares if assigned"}
+              {data.adding && ` · a separate put next to your open ${fmt(op?.strike, 2)}; each rolls on its own`}
             </div>
-            <MaxContracts sizing={put.sizing} limit={data.rules?.max_contracts_limit} onDone={refresh} />
+            <Sizing sizing={put.sizing} />
             {data.buy_price && (
               <div className="my-2 rounded-lg border border-sky-500/40 bg-sky-950/30 p-2">
                 <div className="text-[11px] text-slate-400">Recommended buy price for the shares</div>

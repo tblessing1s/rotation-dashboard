@@ -333,7 +333,8 @@ def assignment_proposals(feed: list, already: set, open_puts: dict) -> list[dict
             "action": "put_assigned",
             "strike": a.get("strike") or leg.get("strike"),
             "expiration": a.get("expiration") or leg.get("expiration"),
-            "contracts": leg.get("contracts"),
+            # Schwab's share count wins: a fund can hold more than one open put.
+            "contracts": (a["shares"] // 100) if a.get("shares") else leg.get("contracts"),
             "source": "broker_assignment",
         })
     return out

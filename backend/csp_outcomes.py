@@ -134,10 +134,8 @@ def auto_expire(today: date | None = None) -> list[dict]:
     recon = (state.get("reconciliation") or {}).get("last") or {}
     held = index_ledger.owned_shares(state)
     done = []
-    for c in cf.campaigns(log.derived_executions(state), tickers):
-        put = c.get("open_put")
-        if c["status"] != "open" or not put:
-            continue
+    for c, put in ((c, p) for c in cf.campaigns(log.derived_executions(state), tickers)
+                   for p in cf.open_legs(c)):
         t = c["ticker"]
         exp = date.fromisoformat(str(put["expiration"])[:10])
         if exp >= today:
@@ -176,9 +174,9 @@ def early_watch(today: date | None = None, fetch_chain=None) -> list[dict]:
     prev = dict((state.get("metadata") or {}).get(WATCH_KEY) or {})
     seen: dict[str, dict] = {}
     out = []
-    for c in cf.campaigns(log.derived_executions(state), tickers):
-        put = c.get("open_put")
-        if c["status"] != "open" or not put or str(put["expiration"])[:10] < today.isoformat():
+    for c, put in ((c, p) for c in cf.campaigns(log.derived_executions(state), tickers)
+                   for p in cf.open_legs(c)):
+        if str(put["expiration"])[:10] < today.isoformat():
             continue
         t = c["ticker"]
         key = f"{t}|{put['strike']:g}|{str(put['expiration'])[:10]}"

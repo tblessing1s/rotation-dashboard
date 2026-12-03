@@ -310,17 +310,15 @@ def test_empty_plot_carries_its_first_call():
     assert plot["status"] == "empty" and plot["first_call"]["strike"] == 504.0
 
 
-# --- #4: more than one contract (cash fits, with a cap; one put, N contracts) -----------
-def test_size_cash_fits_with_a_cap():
-    assert cf.size(70000, 220, 2) == {"contracts": 2, "fits": 3, "cap": 2, "limited_by": "cap"}
-    assert cf.size(50000, 220, 5) == {"contracts": 2, "fits": 2, "cap": 5, "limited_by": "cash"}
-    assert cf.size(10000, 220, 2)["contracts"] == 1           # short: shows as need_cash
-    assert cf.size(None, 220, 2)["contracts"] == 1
-    assert cf.max_contracts({"metadata": {}}) == cf.DEFAULT_MAX_CONTRACTS == 2
-    assert cf.max_contracts({"metadata": {cf.SETTINGS_KEY: {"max_contracts": 99}}}) == cf.MAX_CONTRACTS_LIMIT
+# --- #4: more than one contract (as many as cash secures, no cap; one put, N contracts) ---
+def test_size_is_what_cash_secures_with_no_cap():
+    assert cf.size(70000, 220) == {"contracts": 3, "fits": 3, "limited_by": "cash"}
+    assert cf.size(500000, 220)["contracts"] == 22
+    assert cf.size(10000, 220)["contracts"] == 1           # short: shows as need_cash
+    assert cf.size(None, 220) == {"contracts": 1, "fits": None, "limited_by": "unknown"}
 
 
-def test_suggest_sizes_to_cash_up_to_the_cap(tmp_path, monkeypatch):
+def test_suggest_sizes_to_all_the_cash(tmp_path, monkeypatch):
     import account_gate
     import config
     import fund_deck
@@ -338,24 +336,20 @@ def test_suggest_sizes_to_cash_up_to_the_cap(tmp_path, monkeypatch):
     monkeypatch.setattr(account_gate, "resolve_operating_cash", lambda st: {"amount": 90000.0, "source": "schwab"})
     st = {"metadata": {}, "executions": []}
     put = cf.suggest(st, today=TODAY, fetch_chain=lambda t: (SPOT, CHAIN))["put"]
-    assert put["contracts"] == 2 and put["sizing"]["limited_by"] == "cap" and put["sizing"]["fits"] == 4
-    assert put["cash_required"] == 44000.0 and put["premium_total"] == 246.0
-    st["metadata"][cf.SETTINGS_KEY] = {"max_contracts": 5}
-    put = cf.suggest(st, today=TODAY, fetch_chain=lambda t: (SPOT, CHAIN))["put"]
-    assert put["contracts"] == 4 and put["sizing"]["limited_by"] == "cash"
+    assert put["contracts"] == 4 and put["sizing"]["fits"] == 4 and put["sizing"]["limited_by"] == "cash"
+    assert put["cash_required"] == 88000.0 and put["premium_total"] == 492.0
+    # An old saved max is ignored.
+    st["metadata"]["csp_flywheel_settings"] = {"max_contracts": 1}
+    assert cf.suggest(st, today=TODAY, fetch_chain=lambda t: (SPOT, CHAIN))["put"]["contracts"] == 4
 
 
-def test_settings_api(tmp_path, monkeypatch):
+def test_settings_route_is_gone(tmp_path, monkeypatch):
     import app as app_module
     import config
-    import logging_handler as log
     monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
     monkeypatch.setattr(config, "STATE_PATH", str(tmp_path / "state.json"))
     c = app_module.app.test_client()
-    assert c.post("/api/index/csp/settings", json={}).status_code == 400
-    assert c.post("/api/index/csp/settings", json={"max_contracts": 0}).status_code == 400
-    assert c.post("/api/index/csp/settings", json={"max_contracts": 3}).get_json() == {"max_contracts": 3}
-    assert cf.max_contracts(log.load_state()) == 3
+    assert c.post("/api/index/csp/settings", json={"max_contracts": 3}).status_code in (404, 405)
 
 
 def test_open_put_carries_the_early_assignment_watch(tmp_path, monkeypatch):
@@ -437,15 +431,16 @@ def test_leftover_cash_spreads_puts_across_the_deck(tmp_path, monkeypatch):
         k = scale[t]
         return SPOT * k, [_c(round(220 * k, 1), WEEKLY, round(1.20 * k, 2), round(1.26 * k, 2), 0.47)]
     fetched = []
-    st = {"metadata": {cf.SETTINGS_KEY: {"max_contracts": 1}}, "executions": [
+    st = {"metadata": {}, "executions": [
         {"id": "p1", "action": "put_opened", "ticker": "DIA", "strike": 100, "expiration": WEEKLY,
          "contracts": 1, "premium_total": 40.0, "strategy": "csp_flywheel", "date": "2026-12-01T15:00:00Z"}]}
     out = cf.suggest(st, today=TODAY, fetch_chain=lambda t: (fetched.append(t), chains(t))[1])
     assert out["action"] == "sell_put" and out["put"]["ticker"] == "IWM" and out["put"]["cash_required"] == 22000.0
     more = out["more"]
-    # SPY doesn't fit the $28,000 left, DIA already has a put: XLF then XLV, one contract each (the cap).
-    assert [p["ticker"] for p in more] == ["XLF", "XLV"]
-    assert all(p["contracts"] == 1 and p["cash_ok"] for p in more)
+    # $40,000 free after DIA's set-aside; IWM takes $22,000. SPY doesn't fit the $18,000
+    # left, DIA already has a put: XLF takes 3 contracts ($15,000, no cap); XLV can't fit.
+    assert [(p["ticker"], p["contracts"]) for p in more] == [("XLF", 3)]
+    assert all(p["cash_ok"] for p in more)
     assert "SPY" not in fetched and "DIA" not in fetched         # no chain read for a fund that can't go
     # Not enough for the next block's put -> no spreading (the cash is saved for it).
     monkeypatch.setattr(account_gate, "resolve_operating_cash", lambda st: {"amount": 15000.0, "source": "schwab"})
@@ -483,3 +478,61 @@ def test_cash_picture_subtracts_the_collateral_once():
     # Short after the set-aside: never negative.
     assert cf.cash_picture(amount=40000.0, source="manual", reserve=0.0, aside=aside)["spendable"] == 0.0
     assert cf.cash_picture(amount=None, source="manual", reserve=0.0, aside=aside)["spendable"] is None
+
+
+# --- more than one put on the same fund, up to the max contracts --------------------------
+def test_open_put_leaves_room_to_add_another_on_the_same_fund(tmp_path, monkeypatch):
+    import account_gate
+    import config
+    import fund_deck
+    import index_metrics
+    import strategy_mode
+    monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(config, "STATE_PATH", str(tmp_path / "state.json"))
+    monkeypatch.setattr(config, "_demo_mode", False)
+    monkeypatch.setattr(index_metrics, "live", lambda st, deck=None: {
+        "next_block": {"target": "IWM", "stage": "chosen"},
+        "funds": {"IWM": {"price": 220.5, "cadence": "weekly"}}})
+    monkeypatch.setattr(account_gate, "resolve_operating_cash", lambda st: {"amount": 60000.0})
+    monkeypatch.setattr(strategy_mode, "position_management_reserve", lambda st: 0.0)
+    monkeypatch.setattr(cf, "ex_dividend", lambda t, today=None: {"ex_date": None, "days": None})
+    monkeypatch.setattr(cf, "dividend_amount", lambda t: None)
+    monkeypatch.setattr(fund_deck, "current_regime", lambda: "yellow")
+    opened = {"id": "p1", "action": "put_opened", "ticker": "IWM", "strike": 218, "expiration": "2026-12-11",
+              "contracts": 1, "premium_total": 150.0, "strategy": "csp_flywheel", "date": "2026-12-01T15:00:00Z"}
+    st = {"metadata": {}, "executions": [opened]}
+    out = cf.suggest(st, today=TODAY, fetch_chain=lambda t: (SPOT, CHAIN))
+    # Max 2 (default), 1 open, $38,200 free after its set-aside: one more IWM put.
+    assert out["action"] == "sell_put" and out["adding"] is True
+    assert out["open_contracts"] == 1 and out["put"]["sizing"]["held"] == 1
+    assert out["put"]["contracts"] == 1 and out["put"]["cash_ok"] is True
+    assert "early_assignment" in out and out["current_campaign"]["open_put"]["strike"] == 218
+    # Both legs open: both are set aside and both count toward the max.
+    second = dict(opened, id="p2", strike=220, expiration=WEEKLY, date="2026-12-02T15:00:00Z")
+    camps = cf.campaigns([opened, second], {"IWM"})
+    assert len(camps) == 1 and [p["strike"] for p in camps[0]["open_puts"]] == [218.0, 220.0]
+    assert cf.open_contracts(camps[0]) == 2
+    assert cf.set_aside(camps)["total"] == 43800.0
+    # No cap: two open and $16,200 still free is not enough for a third — wait.
+    st = {"metadata": {}, "executions": [opened, second]}
+    out = cf.suggest(st, today=TODAY, fetch_chain=lambda t: (SPOT, CHAIN))
+    assert out["action"] == "wait" and out["open_contracts"] == 2
+    # With the cash for more, a third (and more) is offered — no max.
+    monkeypatch.setattr(account_gate, "resolve_operating_cash", lambda st: {"amount": 150000.0})
+    out = cf.suggest(st, today=TODAY, fetch_chain=lambda t: (SPOT, CHAIN))
+    assert out["action"] == "sell_put" and out["adding"] and out["put"]["contracts"] == 4
+
+
+def test_leftover_cash_reaches_any_number_of_funds(monkeypatch):
+    """No 3-fund limit: every deck fund the leftover cash covers gets a put."""
+    import fund_deck
+    prices = {"A": 40.0, "B": 20.0, "C": 10.0, "D": 5.0}
+    monkeypatch.setattr(fund_deck, "fund_sets", lambda st=None: [{"funds": [{"ticker": t} for t in prices]}])
+
+    def chain(t):
+        k = prices[t]
+        return k, [_c(k, WEEKLY, round(k * 0.01, 2), round(k * 0.012, 2), 0.45)]
+    metrics = {"allocation": {"ranking": [{"ticker": t} for t in prices]},
+               "funds": {t: {"price": p, "cadence": "weekly"} for t, p in prices.items()}}
+    out = cf.more_puts({"metadata": {}}, metrics, [], [], "yellow", TODAY, 7500.0, fetch_chain=chain)
+    assert [(p["ticker"], p["contracts"]) for p in out] == [("A", 1), ("B", 1), ("C", 1), ("D", 1)]

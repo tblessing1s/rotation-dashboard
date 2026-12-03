@@ -367,7 +367,7 @@ def idle_cash_nudge(*, short_by: float | None, fund: str | None, camps: list[dic
                   gap of the last paycheck dates), when there are at least two."""
     if not short_by or short_by <= 0 or not fund:
         return None
-    if any(c.get("status") == "open" and c.get("open_put") for c in camps):
+    if any(_open_legs(c) for c in camps):
         idle_since = None
     else:
         ends = [p.get("closed") for c in camps for p in c.get("puts") or [] if p.get("closed")]
@@ -408,8 +408,17 @@ def idle_cash_nudge(*, short_by: float | None, fund: str | None, camps: list[dic
     return out
 
 
+def _open_legs(c: dict) -> list[dict]:
+    """Every open put of an open flywheel campaign (``csp_flywheel.open_legs``
+    without the import — this module stays pure). PURE."""
+    if c.get("status") != "open":
+        return []
+    legs = c.get("open_puts")
+    return list(legs) if legs is not None else ([c["open_put"]] if c.get("open_put") else [])
+
+
 def flywheel_stages(*, cash: float | None, reserve: float | None, spendable: float | None,
-                    fund: str | None, fund_price: float | None, max_contracts: int,
+                    fund: str | None, fund_price: float | None,
                     camps: list[dict], pending_assignments: list[dict], early_watch: dict,
                     working_entries: list[dict], funds: dict[str, dict], field: dict,
                     light: str | None, order: list[str] | None = None,
@@ -422,28 +431,30 @@ def flywheel_stages(*, cash: float | None, reserve: float | None, spendable: flo
       cash   — free cash above the call reserve and how many contracts of the next
                block's put it secures (at today's price; the Seed bed sizes the
                real strike), then what is left spread over the other deck funds
-               in ``order`` (one put each, capped, skipping funds with a put);
+               in ``order`` (one put each, no cap on contracts or funds, skipping funds with a put);
       puts   — open flywheel puts: contracts, cash they hold, premium at work;
       blocks — blocks owned, and blocks that could carry a call but don't;
       calls  — covered calls working, how many are due to roll / frosted /
                stormy, and this week's harvest."""
     LOTN = config.SHARES_PER_LOT
-    open_puts = [dict(c["open_put"], ticker=c["ticker"]) for c in camps
-                 if c.get("status") == "open" and c.get("open_put")]
+    open_puts = [dict(p, ticker=c["ticker"]) for c in camps for p in _open_legs(c)]
     put_on_fund = any(p["ticker"] == fund for p in open_puts)
+    # No cap on contracts: a fund with a put open takes more while free cash secures them.
+    held = sum(int(p.get("contracts") or 0) for p in open_puts if p["ticker"] == fund)
     per = round(fund_price * LOTN, 2) if fund_price else None
-    secured = min(int((spendable or 0) // per), max_contracts) if per else 0
+    secured = int((spendable or 0) // per) if per else 0
     cash_stage = {"amount": round(cash, 2) if cash is not None else None,
                   "reserve": round(reserve, 2) if reserve is not None else None,
                   "spendable": round(spendable, 2) if spendable is not None else None,
                   "fund": fund, "cash_per_contract": per, "contracts": secured,
                   "short_by": round(per - (spendable or 0), 2) if per and not secured else None,
+                  "held": held,
                   "set_aside": (cash_pic or {}).get("set_aside") or 0.0,
                   "set_aside_items": (cash_pic or {}).get("set_aside_items") or [],
                   "held_by_broker": bool((cash_pic or {}).get("held_by_broker")),
                   "action": None}
     # Cash left after the next block's put goes to the other deck funds.
-    left = (spendable or 0) - (0 if put_on_fund else secured * (per or 0))
+    left = (spendable or 0) - secured * (per or 0)
     busy = {p["ticker"] for p in open_puts} | {fund}
     spread = []
     if (put_on_fund or secured) and spendable is not None:
@@ -451,17 +462,21 @@ def flywheel_stages(*, cash: float | None, reserve: float | None, spendable: flo
             px = (funds.get(t) or {}).get("price")
             if t in busy or not px or left < px * LOTN:
                 continue
-            n = min(int(left // (px * LOTN)), max_contracts)
+            n = int(left // (px * LOTN))
             spread.append({"fund": t, "contracts": n, "cash_per_contract": round(px * LOTN, 2)})
             left -= n * px * LOTN
-            if len(spread) >= 3:
-                break
     cash_stage["spread"] = spread
     more = [f"{s['contracts']} {s['fund']}" for s in spread]
     if working_entries:
         cash_stage["note"] = "A put order is working at Schwab."
+    elif put_on_fund and secured:
+        cash_stage["note"] = f"You have {held} {fund} contract{'s' if held != 1 else ''} working."
+        cash_stage["action"] = {"label": f"Add {' + '.join([f'{secured} {fund}', *more])} put"
+                                         f"{'s' if secured > 1 or more else ''}",
+                                "target": "seedbed"}
     elif put_on_fund:
-        cash_stage["note"] = f"Your {fund} put is already working."
+        cash_stage["note"] = (f"Your {fund} put{'s are' if held != 1 else ' is'} working; "
+                              f"${cash_stage['short_by'] or 0:,.0f} more adds another contract.")
         if more:
             cash_stage["action"] = {"label": f"Sell {' + '.join(more)} put{'s' if len(more) > 1 or spread[0]['contracts'] > 1 else ''}",
                                     "target": "seedbed"}
@@ -652,7 +667,6 @@ def _stages(state, metrics, funds, field, light, cash, reserve, spendable, today
         return flywheel_stages(
             cash=cash, reserve=reserve, spendable=spendable, fund=fund,
             fund_price=(funds.get(fund) or {}).get("price") if fund else None,
-            max_contracts=csp_flywheel.max_contracts(state),
             camps=csp_flywheel.campaigns(log.derived_executions(state), tickers),
             pending_assignments=csp_outcomes.pending_assignments(state),
             early_watch=meta.get(csp_outcomes.WATCH_KEY) or {},

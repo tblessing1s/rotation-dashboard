@@ -260,3 +260,20 @@ def test_multi_contract_order_quantity_and_booking(live_book, monkeypatch):
     opened = [e for e in execs if e["action"] == "put_opened" and e["ticker"] == "QQQ"][-1]
     closed = next(e for e in execs if e["action"] == "put_closed" and e["ticker"] == "QQQ")
     assert opened["contracts"] == 3 and closed["contracts"] == 3 and opened["expiration"] == NEW_EXP
+
+
+def test_every_open_put_on_a_fund_is_watched(live_book, monkeypatch):
+    """Two IWM puts open (the operator added one under the max): each is its own leg."""
+    import executor
+    r = executor.execute({"action": "put_opened", "ticker": "IWM", "strike": 215, "expiration": OLD_EXP,
+                          "contracts": 1, "premium_per_share": 1.00, "strategy": "csp_flywheel",
+                          "stock_price": SPOT})
+    assert r["success"]
+    chain = CHAIN + [_c(215, OLD_EXP, 0.10, 0.15, 0.05)]      # ask 0.15 vs 1.00 -> 85% captured
+    monkeypatch.setattr(cf, "_fetch_chain", lambda t: (SPOT, chain))
+    ar.set_granted(True)
+    broker = FakeBroker()
+    out = ar.run(NOW, client=broker)
+    keys = {o["key"] for o in out}
+    assert keys == {f"IWM|220|{OLD_EXP}", f"IWM|215|{OLD_EXP}"}
+    assert len(broker.placed) == sum(o["result"] == "placed" for o in out) >= 1
