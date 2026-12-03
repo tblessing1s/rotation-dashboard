@@ -597,7 +597,7 @@ def _csp_cards(state, metrics, light, spendable, today) -> list[dict]:
                           "title": f"Schwab shows your {a['ticker']} {float(a.get('strike') or 0):g} put was assigned",
                           "body": "Confirm it and the 100 shares join your blocks — then plant their first call.",
                           "cta": {"type": "adopt_assignment", "transaction_id": a["transaction_id"],
-                                  "ticker": a["ticker"], "label": "Confirm the assignment"}})
+                                  "ticker": a["ticker"], "label": "Confirm & sell its first call"}})
     except Exception:  # noqa: BLE001
         pass
     assigned_now = {c["cta"]["ticker"] for c in cards}
@@ -665,6 +665,32 @@ def _stages(state, metrics, funds, field, light, cash, reserve, spendable, today
             today=today, cash_pic=cash_pic)
     except Exception as e:  # noqa: BLE001 — the game never fails on this panel
         return {"error": str(e)}
+
+
+def _expiry(state, funds, today) -> list[dict]:
+    """The expiry-day plan for each flywheel put in its last two days (display)."""
+    try:
+        import csp_flywheel
+        import flywheel_nudges
+        import fund_deck
+        tickers = {f["ticker"] for g in fund_deck.fund_sets(state) for f in g["funds"]}
+        camps = csp_flywheel.campaigns(log.derived_executions(state), tickers)
+        return flywheel_nudges.expiry_plan(
+            camps=camps, prices={t: f.get("price") for t, f in funds.items()},
+            blocks_owned={t: int(f.get("blocks_owned") or 0) for t, f in funds.items()}, today=today)
+    except Exception:  # noqa: BLE001 — the game never fails on this
+        return []
+
+
+def _expiry_cards(plans) -> list[dict]:
+    import flywheel_nudges
+    return flywheel_nudges.expiry_cards(plans)
+
+
+def _with_expiry(plans, fw):
+    if isinstance(fw, dict) and "stages" in fw:
+        fw["stages"]["puts"]["expiry"] = plans
+    return fw
 
 
 def _recap_card(state, today) -> list[dict]:
@@ -742,6 +768,7 @@ def view(state: dict | None = None, today: date | None = None) -> dict:
     except Exception as e:  # noqa: BLE001 — the collapsed secondary view is best-effort
         secondary = {"account_value": None, "error": str(e)}
     secondary["light"] = deck.get("regime")
+    expiry = _expiry(state, funds, today)
     return {
         "authority": "advisory",
         "strategy_mode": strategy_mode.get(state),
@@ -768,9 +795,9 @@ def view(state: dict | None = None, today: date | None = None) -> dict:
         "income": index_income.statement(state, tickers, today),
         "block_cards": block_cards(state, funds, legs_by_t),
         "field": field,
-        "flywheel": _stages(state, metrics, funds, field, deck.get("regime"), cash_amt,
+        "flywheel": _with_expiry(expiry, _stages(state, metrics, funds, field, deck.get("regime"), cash_amt,
                             float(reserve) if reserve is not None else None, spendable, today,
-                            cash_pic),
+                            cash_pic)),
         "board": board(state, funds=funds, next_block=metrics.get("next_block"),
                        blocks_needed=(owned + to_free) if to_free is not None else None,
                        gross_target=fr.get("gross_monthly_target"),
@@ -781,7 +808,7 @@ def view(state: dict | None = None, today: date | None = None) -> dict:
         # Schwab deposits waiting for a tap (paycheck / bonus / not a contribution).
         "deposits": _deposits(state),
         "csp": _csp_brief(state, metrics, deck.get("regime"), spendable, today),
-        "cards": _recap_card(state, today) + _first_call_cards(state, advice, today) + _csp_cards(
+        "cards": _recap_card(state, today) + _expiry_cards(expiry) + _first_call_cards(state, advice, today) + _csp_cards(
             state, metrics, deck.get("regime"), spendable, today) + decision_cards(metrics=metrics, advice=advice, swaps=deck.get("swaps") or {},
                                 achievements=ach, spendable=spendable,
                                 light_change=recent_light_change(today), today=today,

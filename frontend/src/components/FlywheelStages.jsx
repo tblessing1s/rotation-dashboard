@@ -231,6 +231,16 @@ export default function FlywheelStages({ f, stage, fund, scoreboard }) {
             </>
           ) : <div>none open</div>}
           {puts.working_orders > 0 && <div className="mt-1 text-sky-300">⏳ order working at Schwab</div>}
+          {(puts.expiry || []).map((x) => (
+            <div key={`x-${x.ticker}-${x.strike}`} className={`mt-1.5 rounded-lg border p-1.5 text-[11px] ${
+              x.likely === "assigned" ? "border-sky-500/50 bg-sky-950/30"
+                : x.likely === "close" ? "border-amber-500/50 bg-amber-950/30" : "border-emerald-500/40 bg-emerald-950/20"}`}>
+              <div className="font-semibold text-slate-100">
+                {x.likely === "assigned" ? "🧱" : x.likely === "close" ? "⚖️" : "💵"} {x.title.replace(`${x.ticker} ${x.strike} put: `, "")}
+              </div>
+              {x.lines.map((l) => <div key={l}>{l}</div>)}
+            </div>
+          ))}
         </StageCard>
         <StageCard id="stage-calls" icon="🌾" title="Covered calls" act={calls.action}>
           <Big>{calls.working} <span className="text-sm font-semibold text-slate-400">working</span></Big>

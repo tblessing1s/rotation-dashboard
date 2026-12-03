@@ -2061,3 +2061,19 @@ again (`held_by_broker`). The manual cash value always has it subtracted — bef
 this, an open put's collateral counted as free there. One helper (`cash_for`) feeds
 the Seed bed suggestion, the leftover-cash puts, auto-roll's extra-collateral check
 and the Farm Cash card, which shows Cash − 🔒 for N puts − Reserve = Free.
+
+**Cash-ready push, assignment → first call, expiry-day plan (2026-12-03, flywheel
+next round #1–#3).** `flywheel_nudges.py`, zero authority.
+* Cash ready: every 15 min, 8:00–20:00 ET weekdays, index mode, the scheduler checks
+  whether free cash (after the puts' set-aside and the call reserve) secures one
+  contract of the next block's put. The first time it does, one push ("Your cash now
+  secures 1 IWM put"); it re-arms only when the cash drops below a contract or a put
+  is sold/working, or the next block's fund changes (`metadata.flywheel_cash_ready`).
+* Assignment → first call: confirming a Schwab-reported assignment (Seed bed or 📬
+  card, "Confirm & sell its first call") opens the one-tap first-call ticket for that
+  fund right away; the operator still confirms the call.
+* Expiry-day plan: on a flywheel put's last two days (Thu + Fri for a weekly),
+  `expiry_plan` reads the price vs the strike — in the money: likely assigned (+N×100
+  shares, blocks after, adjusted basis, Monday's first calls); more than 1% above:
+  likely expires (premium kept, cash freed, next week's put); within 1%: too close to
+  call (both). A 📅 card per put and a badge on the Farm's Puts stage.

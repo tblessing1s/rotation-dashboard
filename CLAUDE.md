@@ -207,7 +207,7 @@ Match the surrounding style; don't introduce a linter unless asked.
   snapped to the live chain (read-only) — and the operator's confirm sends its
   payload through the ordinary `/api/execute` path (roll_short / sell_short; live
   re-pricing, every gate), whose `order_status` / `settle_pending_orders` books the
-  fill automatically. SATURDAY RECAP (`index_recap.py`, zero authority):
+  fill automatically. FLYWHEEL NUDGES (`flywheel_nudges.py`, zero authority): one push when free cash first secures a contract of the next block's put (re-arms when it drops below / a put is sold); an expiry-day plan per put on its last two days (likely assigned / expires / too close, 📅 card + Puts-stage badge); confirming an assignment opens its first-call ticket. SATURDAY RECAP (`index_recap.py`, zero authority):
   from 9:00 ET each Saturday, once per account per week, one push + a 📬 card
   (Sat–Mon) — the scoreboard cut at this Friday minus the one cut at last Friday
   (premium puts/calls, blocks gained, % paid per fund, free shares) plus Monday's

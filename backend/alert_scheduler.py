@@ -541,6 +541,7 @@ def _tick() -> None:
     _maybe_warm_scan(now)  # keep the full-universe scan cache warm between slots
     _maybe_dry_powder_scan(now)  # dry-powder CSP shadow sweep — logs only, never places an order
     _maybe_weekly_recap(now)  # Saturday: the flywheel's week, one push + a 📬 card
+    _maybe_cash_ready(now)    # one push when free cash first secures a put contract
     _maybe_csp_autoroll(now)  # index-mode put flywheel: roll at 80% captured (only when granted)
     _maybe_csp_outcomes(now)  # flywheel puts provably expired worthless -> recorded (Schwab evidence)
     # Mandatory date-specific put expiry check. Runs every tick (its own date gate
@@ -750,6 +751,36 @@ def _maybe_weekly_recap(now: datetime) -> None:
             logger.error("weekly recap failed for account %s: %s", _account_label(account_id), e)
 
     for_each_account("weekly recap", one)
+
+
+_last_cash_ready: datetime | None = None
+CASH_READY_EVERY_SECONDS = 15 * 60
+
+
+def _maybe_cash_ready(now: datetime) -> None:
+    """Every 15 min, 8:00–20:00 ET on weekdays (deposits land outside market hours
+    too): push once when free cash first secures a contract of the next block's
+    put (flywheel_nudges). Index mode only; notify only."""
+    global _last_cash_ready
+    if now.weekday() >= 5 or not 8 <= now.hour < 20:
+        return
+    if _last_cash_ready is not None and (now - _last_cash_ready).total_seconds() < CASH_READY_EVERY_SECONDS:
+        return
+    _last_cash_ready = now
+
+    def one(account_id):
+        try:
+            import flywheel_nudges
+            import logging_handler as log
+            import strategy_mode
+            if strategy_mode.is_index(log.load_state()):
+                r = flywheel_nudges.check_cash_ready(now.date())
+                if r:
+                    logger.info("cash ready (%s): %s", _account_label(account_id), r["message"])
+        except Exception as e:  # noqa: BLE001 — never kill the scheduler thread
+            logger.error("cash-ready check failed for account %s: %s", _account_label(account_id), e)
+
+    for_each_account("cash ready", one)
 
 
 _last_csp_autoroll: datetime | None = None
