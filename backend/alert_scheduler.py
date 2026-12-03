@@ -78,6 +78,34 @@ def recommendations_enabled() -> bool:
     return os.environ.get("CFM_RECOMMENDATIONS", "1").strip() not in ("0", "false", "no")
 
 
+def _book_is_index(account_id) -> bool:
+    """Is this account's book in INDEX_ACCUMULATION mode? A read failure counts
+    as single-stock (the side that keeps the universe work running)."""
+    try:
+        import accounts
+        import logging_handler as log
+        import strategy_mode
+        with accounts.use(account_id):
+            return strategy_mode.is_index(log.load_state())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def universe_work_needed() -> bool:
+    """The full-universe work — the daily scan sweep, the dry-powder put sweep, the
+    single-stock recommendation pass — serves single-stock books only. When every
+    scheduled book is in index mode (Travis, 2026-12-03: "just focus on the
+    indexes") it is skipped; index books keep their own data current (positions,
+    the Fund Deck's funds, SPY for the light). CFM_UNIVERSE_SCAN=1 forces it on,
+    =0 forces it off."""
+    forced = os.environ.get("CFM_UNIVERSE_SCAN", "").strip().lower()
+    if forced in ("1", "true", "yes"):
+        return True
+    if forced in ("0", "false", "no"):
+        return False
+    return not all(_book_is_index(a) for a in account_ids())
+
+
 def dry_powder_scan_enabled() -> bool:
     """Dry-powder CSP shadow sweep (csp_dry_powder.py) on by default;
     CFM_DRY_POWDER_SCAN=0 turns it off (tests, or a deployment that wants to
@@ -141,6 +169,9 @@ def _warm_scan() -> None:
     short-circuits to a cache read. Best-effort: logged, never fatal to the tick
     or the process."""
     if not warm_scan_enabled():
+        return
+    if not universe_work_needed():
+        logger.debug("every book is in index mode; skipping the full-universe scan sweep")
         return
     try:
         import scan_cache
@@ -208,7 +239,7 @@ def _dry_powder_scan() -> None:
     ever becomes the bottleneck, split candidate selection (market-wide, once)
     from sizing (per account) the way this module could but does not yet.
     Best-effort: logged, never fatal to the tick."""
-    if not dry_powder_scan_enabled():
+    if not dry_powder_scan_enabled() or not universe_work_needed():
         return
     try:
         import csp_dry_powder
@@ -220,6 +251,8 @@ def _dry_powder_scan() -> None:
         return
 
     def _sweep(account_id):
+        if _book_is_index(account_id):
+            return                  # single-stock sleeve: nothing to sweep for an index book
         try:
             result = csp_dry_powder.scan(tickers, state=log.load_state())
             also_resolved = csp_dry_powder.resolve_outcomes(state=log.load_state())
@@ -590,6 +623,8 @@ def _tick() -> None:
     # evidence, which is exactly the failure the scoreboard exists to catch.
     if recommendations_enabled():
         def _recommendation_pass(account_id):
+            if _book_is_index(account_id):
+                return   # the single-stock engine; index books run on index_roll_rules
             try:
                 import recommendation_runner
                 summary = recommendation_runner.run(trigger="scheduled")
