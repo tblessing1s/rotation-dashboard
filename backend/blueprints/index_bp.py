@@ -300,6 +300,25 @@ def api_index_csp_entry_cancel():
         return _err(e)
 
 
+@index_bp.route("/api/index/calls/ticket")
+def api_index_call_ticket():
+    """The Farm's one-tap call: ?ticker=&kind=roll|first[&strike=&expiration=] ->
+    the suggested roll / first call resolved on the live chain, with the order
+    payload the operator confirms (call_ticket.py). Read-only; placing it goes
+    through /api/execute like any call, and the fill is booked automatically."""
+    try:
+        import call_ticket
+        a = request.args
+        k = a.get("strike")
+        return jsonify(call_ticket.ticket(a.get("ticker") or "", a.get("kind") or "",
+                                          strike=float(k) if k else None,
+                                          expiration=a.get("expiration") or None))
+    except ValueError as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
 @index_bp.route("/api/index/sync")
 def api_index_sync():
     """What the book knows vs what Schwab reports (cash, index-fund shares, trades

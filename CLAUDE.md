@@ -196,7 +196,12 @@ Match the surrounding style; don't introduce a linter unless asked.
   reserve and the put contracts it secures, open puts, blocks + uncovered ones,
   calls working/due — stages with something to do are amber on the wheel and
   their ⚡ button only scrolls to the Seed bed or the Option Field), the Seed bed,
-  then the Option Field. The flywheel SCOREBOARD (`index_scoreboard.py`, Farm, zero
+  then the Option Field. ONE-TAP CALLS: tapping a 🌻 ready / ❄️ frost plot (roll) or
+  an empty plot (first call) opens `call_ticket.ticket` — the index rules' advice
+  snapped to the live chain (read-only) — and the operator's confirm sends its
+  payload through the ordinary `/api/execute` path (roll_short / sell_short; live
+  re-pricing, every gate), whose `order_status` / `settle_pending_orders` books the
+  fill automatically. The flywheel SCOREBOARD (`index_scoreboard.py`, Farm, zero
   authority) numbers each fund's shares in arrival order into 100-share blocks
   and attributes premium to them — an assigned campaign's net put premium to the
   shares it delivered, each realized call split across the blocks held that day —

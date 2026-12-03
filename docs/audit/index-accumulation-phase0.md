@@ -1991,3 +1991,16 @@ something to do (sell a put, confirm an assignment / early-assignment risk, firs
 calls, rolls) is amber with a ⚡ button and a dashed ring on the wheel; the button
 only scrolls to the section that does it. Advisory; nothing trades from it.
 
+**One-tap calls from the Farm (2026-12-03, flywheel next #1).** A 🌻 ready or ❄️ frost
+plot now opens a roll sheet, an empty plot a first-call sheet (`call_ticket.py`,
+GET /api/index/calls/ticket). The advice is model-priced, so the sheet resolves it on
+the live chain: a roll buys back the open call at its mid and sells the advice's
+choice at the listed expiration nearest its days-to-expiry (always later) and the
+listed strike nearest its strike (ties up); a first call takes the suggested strike
+snapped UP to a listed strike (it is floored at the adjusted basis), one contract per
+block the coverage rule wants covered. Hold / pause / escalate / resting say why and
+offer no order. On confirm the payload goes through /api/execute like any call
+(`client_order_ref`, live re-pricing at the mids, every gate), and the existing
+`order_status` / `settle_pending_orders` machinery books the fill — nothing to log by
+hand. Growing and stormy plots still open the full ticket.
+

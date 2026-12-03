@@ -4,6 +4,10 @@ import { Card, Loading, ErrorState, useApi, money, fmt } from "./ui.jsx";
 import { PlayerCard, Quests, Badges, Celebration, useUnlocks, BoardPath, OptionField } from "./GameBits.jsx";
 import ForecastScene from "./ForecastScene.jsx";
 import FlywheelStages from "./FlywheelStages.jsx";
+import CallTicket from "./CallTicket.jsx";
+
+// Field plots a tap rolls (or plants) right from the Farm.
+const ONE_TAP = new Set(["ready", "frost"]);
 import SchwabSync from "./SchwabSync.jsx";
 import DepositCards from "./DepositCards.jsx";
 import FundDeck from "./FundDeck.jsx";
@@ -413,6 +417,7 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate, onOpen
   const [news, clearNews] = useUnlocks(data?.progression, getActiveAccount());
   const [scene, setSceneState] = React.useState(readScene);
   const [inbox, setInbox] = React.useState(false);
+  const [callReq, setCallReq] = React.useState(null);
   const setScene = (id) => {
     setSceneState(id);
     try { localStorage.setItem(SCENE_KEY, id); } catch { /* ignore */ }
@@ -458,7 +463,12 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate, onOpen
           <CspPanel onOpenTicket={leave(onOpenTicket)} onChanged={reload} />
         </Panel>
         <Panel id="farm-field" title="🌾 The Option Field — blocks & covered calls">
-          <OptionField field={g.field} onRoll={leave(onAction)} onPlant={leave(onOpenTicket)} />
+          <OptionField field={g.field}
+                       onRoll={(action, ticker, p) => (ONE_TAP.has(p?.status)
+                         ? setCallReq({ kind: "roll", ticker, strike: p.strike, expiration: p.expiration })
+                         : leave(onAction)(action, ticker))}
+                       onPlant={(ticker) => setCallReq({ kind: "first", ticker })} />
+          <div className="mt-2 text-[11px] text-slate-500">Tap a 🌻 ready or ❄️ frost plot to roll it, or an empty plot to plant its first call — one tap, you confirm, and the fill logs itself.</div>
         </Panel>
       </div>
     ),
@@ -568,6 +578,15 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate, onOpen
           </div>
         )}
         {scenes[sc.id]}
+        {callReq && (
+          <CallTicket req={callReq} onClose={() => setCallReq(null)} onDone={reload}
+                      onFullTicket={() => {
+                        const r = callReq;
+                        setCallReq(null);
+                        if (r.kind === "roll") leave(onAction)("roll", r.ticker);
+                        else leave(onOpenTicket)(r.ticker);
+                      }} />
+        )}
       </main>
     </div>
   );
