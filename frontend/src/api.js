@@ -593,6 +593,12 @@ export const api = {
   setCspMaxContracts: (n) =>
     request("/api/index/csp/settings", { method: "POST", body: JSON.stringify({ max_contracts: n }) }),
   cspShadow: (ticker) => request(`/api/index/csp/shadow${ticker ? `?ticker=${encodeURIComponent(ticker)}` : ""}`),
+  callTicket: ({ ticker, kind, strike, expiration }) => {
+    const q = new URLSearchParams({ ticker, kind });
+    if (strike != null) q.set("strike", strike);
+    if (expiration) q.set("expiration", expiration);
+    return request(`/api/index/calls/ticket?${q}`);
+  },
   cspEntry: () => request("/api/index/csp/entry"),
   placeCspEntry: (t) => request("/api/index/csp/entry", { method: "POST", body: JSON.stringify(t) }),
   cancelCspEntry: (entryId) =>

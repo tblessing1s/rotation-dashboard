@@ -144,7 +144,9 @@ Match the surrounding style; don't introduce a linter unless asked.
   above the call reserve secures, capped by the operator's max
   (`csp_flywheel.max_contracts`, default 2, Seed bed stepper), all on ONE put
   that auto-roll moves together (the new strike's extra collateral must fit
-  n times) — on the put
+  n times); cash left after that put spreads to other deck funds, one put each in
+  allocation order (`csp_flywheel.more_puts`, the suggestion's `more`, ≤3 funds,
+  skipping funds with a put) — on the put
   LADDER by market light (green slightly ITM ≤3% above, |delta| ~0.60; yellow
   at/just below ~0.45; red below ~0.35; never deep ITM). The strike is DRIVEN
   by a recommended BUY price for the shares (`csp_flywheel.buy_price`: green ≈
@@ -195,8 +197,17 @@ Match the surrounding style; don't introduce a linter unless asked.
   "Your flywheel" (`game.flywheel_stages`, pure/advisory: cash free above the
   reserve and the put contracts it secures, open puts, blocks + uncovered ones,
   calls working/due — stages with something to do are amber on the wheel and
-  their ⚡ button only scrolls to the Seed bed or the Option Field), the Seed bed,
-  then the Option Field. The flywheel SCOREBOARD (`index_scoreboard.py`, Farm, zero
+  their ⚡ button only scrolls to the Seed bed or the Option Field; a Cash stage short of one contract carries `game.idle_cash_nudge`: days idle and the payday/ETA the inflow covers it), the Seed bed,
+  then the Option Field. ONE-TAP CALLS: tapping a 🌻 ready / ❄️ frost plot (roll) or
+  an empty plot (first call) opens `call_ticket.ticket` — the index rules' advice
+  snapped to the live chain (read-only) — and the operator's confirm sends its
+  payload through the ordinary `/api/execute` path (roll_short / sell_short; live
+  re-pricing, every gate), whose `order_status` / `settle_pending_orders` books the
+  fill automatically. SATURDAY RECAP (`index_recap.py`, zero authority):
+  from 9:00 ET each Saturday, once per account per week, one push + a 📬 card
+  (Sat–Mon) — the scoreboard cut at this Friday minus the one cut at last Friday
+  (premium puts/calls, blocks gained, % paid per fund, free shares) plus Monday's
+  move from the Cash stage; GET /api/index/recap. The flywheel SCOREBOARD (`index_scoreboard.py`, Farm, zero
   authority) numbers each fund's shares in arrival order into 100-share blocks
   and attributes premium to them — an assigned campaign's net put premium to the
   shares it delivered, each realized call split across the blocks held that day —
@@ -207,7 +218,8 @@ Match the surrounding style; don't introduce a linter unless asked.
   SPY via `regime_genius.compute_trace`, Black–Scholes prices (IV = realized ×
   1.15), slippage + commission per leg, daily closes; ranked by the result vs
   buying at the market (premium − what assignments paid above that day's
-  price). It never changes `CAPTURE_PCT` or `LADDER` — that is a reviewed change. The Fund Deck (`fund_deck.py`,
+  price); `real_prices` sets each real fill against the model and, with ≥3 fills,
+  re-runs the replay at the iv/realized ratio they imply ("calibrated"). It never changes `CAPTURE_PCT` or `LADDER` — that is a reviewed change. The Fund Deck (`fund_deck.py`,
   `swap_opportunities.py`) is read-only with zero authority, like the shadow
   metrics. Plan + decisions: `docs/audit/index-accumulation-phase0.md`.
 - **Optional deps:** `pywebpush` (web-push) and `boto3` (S3 backup) are lazily

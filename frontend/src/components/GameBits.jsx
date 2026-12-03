@@ -160,7 +160,7 @@ export function OptionField({ field, onRoll, onPlant }) {
         {field.plots.map((p) => {
           const k = PLOT[p.status] || PLOT.empty;
           const hasCall = p.strike != null;
-          const act = () => (hasCall ? onRoll?.("roll", p.ticker) : p.status === "empty" ? onPlant?.(p.ticker) : null);
+          const act = () => (hasCall ? onRoll?.("roll", p.ticker, p) : p.status === "empty" ? onPlant?.(p.ticker, p) : null);
           const tip = [k.label, ...(p.reasons || []), ...(p.flags || [])].join(" — ");
           return (
             <button key={`${p.ticker}-${p.block}`} type="button" onClick={act} title={tip}

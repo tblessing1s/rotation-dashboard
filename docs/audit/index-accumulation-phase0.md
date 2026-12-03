@@ -1991,3 +1991,62 @@ something to do (sell a put, confirm an assignment / early-assignment risk, firs
 calls, rolls) is amber with a ⚡ button and a dashed ring on the wheel; the button
 only scrolls to the section that does it. Advisory; nothing trades from it.
 
+**One-tap calls from the Farm (2026-12-03, flywheel next #1).** A 🌻 ready or ❄️ frost
+plot now opens a roll sheet, an empty plot a first-call sheet (`call_ticket.py`,
+GET /api/index/calls/ticket). The advice is model-priced, so the sheet resolves it on
+the live chain: a roll buys back the open call at its mid and sells the advice's
+choice at the listed expiration nearest its days-to-expiry (always later) and the
+listed strike nearest its strike (ties up); a first call takes the suggested strike
+snapped UP to a listed strike (it is floored at the adjusted basis), one contract per
+block the coverage rule wants covered. Hold / pause / escalate / resting say why and
+offer no order. On confirm the payload goes through /api/execute like any call
+(`client_order_ref`, live re-pricing at the mids, every gate), and the existing
+`order_status` / `settle_pending_orders` machinery books the fill — nothing to log by
+hand. Growing and stormy plots still open the full ticket.
+
+**Saturday recap (2026-12-03, flywheel next #2).** `index_recap.py`, display only.
+Saturday from 9:00 ET (scheduler, per account, index mode, once per week — the stored
+recap's week guards repeats) it pushes "Your week: $X premium, +N blocks" and keeps
+the recap in metadata for a 📬 card through Monday. The week is the scoreboard cut at
+the Friday that closed it minus the scoreboard cut at the Friday before (cut by the
+scoreboard's own dates — an assignment on its assignment date): premium (puts net,
+calls realized), blocks gained, % of each fund's held blocks paid by premium and the
+change in points, free shares, and Monday's move (the flywheel Cash stage: sell N
+puts, or how much more cash one contract needs). GET /api/index/recap (?fresh=1
+builds it now).
+
+
+**Puts on more than one fund (2026-12-03, flywheel next #3).** When the next block's
+put is placeable (or already open), the cash left above the reserve goes to the other
+deck funds: `csp_flywheel.more_puts` walks `fund_order` (next block's fund, then the
+allocation ranking, then the rest of the deck), skips a fund with an open flywheel put
+or an assignment waiting, skips a fund whose one contract (today's price × 100) no
+longer fits, and builds each fund its OWN put on its own chain (`build_put`: same
+ladder, buy price and limit as the next block's) sized to what is still free, capped
+by the operator's max. At most 3 extra funds; chains are read only for funds that
+fit. Nothing spreads while the next block's put is short of cash — that cash is saved
+for it. The suggestion carries them as `more`; the Seed bed shows a "Cash left over"
+card with a Place at Schwab button per fund, and `csp_entry.validate` accepts any of
+them (matched by ticker; still re-read and refused if moved). The flywheel Cash stage
+estimates the same spread at today's prices ("then 1 XLF, 1 XLV with what's left").
+
+**Real prices in the shadow check (2026-12-03, flywheel next #4).** Schwab serves no
+historical chains, so the replay prices puts with Black–Scholes at realized vol ×
+1.15. `csp_shadow.real_prices` checks that guess against the puts the flywheel really
+sold on the fund: each fill is priced by the same model on its open day (that day's
+close, the same vol) and set against the premium it got, and the vol the real
+premium implies (bisection) over realized gives that fill's iv/realized ratio. The
+Seed bed shows avg paid vs model, the median ratio and a per-fill table. With at
+least 3 fills (`MIN_REAL_FILLS`) the whole replay runs again at the median real ratio
+("calibrated", cached per fund/day/ratio) with its own verdict. Still zero authority:
+neither run changes `CAPTURE_PCT` or `LADDER`.
+
+**Idle-cash nudge (2026-12-03, flywheel next #5).** When the cash above the reserve
+can't secure one contract of the next block's put, the flywheel Cash stage carries
+`game.idle_cash_nudge` (pure, advisory): how many days the cash has sat with no put
+working (since the last flywheel put closed or was assigned), and when the money
+coming in covers the shortfall — weeks = shortfall ÷ the trailing weekly inflow
+(paychecks + call income + dividends; bonuses excluded, as everywhere), the Friday of
+that week, and the paydays before it at the paycheck cadence (median gap of the last
+paycheck dates). "Cash idle 20 days. 2 more paychecks → first IWM put ~Dec 18." It is
+shown on the Cash card and carried into the Saturday recap's Monday line.

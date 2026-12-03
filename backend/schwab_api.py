@@ -933,15 +933,31 @@ class SchwabClient:
             f"{ACCOUNTS_BASE}/accounts/{account_hash}/transactions", params=params or None)
         return out if isinstance(out, list) else []
 
-    def cancel_order(self, account_hash: str, order_id: str) -> dict:
-        """Cancel a working order. Schwab returns 200/201 or an empty 204."""
-        _limiter.before_order()
-        resp = requests.delete(
-            f"{ACCOUNTS_BASE}/accounts/{account_hash}/orders/{order_id}",
-            headers=self._auth_headers(), timeout=30,
-        )
-        if resp.status_code in (200, 201, 204):
-            return {"orderId": order_id, "canceled": True}
+    CANCEL_ATTEMPTS = 3
+
+    def cancel_order(self, account_hash: str, order_id: str, sleep=time.sleep) -> dict:
+        """Cancel a working order. Schwab returns 200/201 or an empty 204.
+
+        A cancel is idempotent (a second DELETE of a cancelled order is just
+        refused), so a 429 / 5xx is retried a couple of times: the 429 arms the
+        shared pause (Retry-After, else the default) and the next attempt sits it
+        out (bounded, ``before_order``)."""
+        for attempt in range(self.CANCEL_ATTEMPTS):
+            _limiter.before_order(sleep=sleep)
+            resp = requests.delete(
+                f"{ACCOUNTS_BASE}/accounts/{account_hash}/orders/{order_id}",
+                headers=self._auth_headers(), timeout=30,
+            )
+            if resp.status_code in (200, 201, 204):
+                return {"orderId": order_id, "canceled": True}
+            if resp.status_code == 429:
+                _limiter.note_rate_limited(getattr(resp, "headers", {}).get("Retry-After"))
+            if resp.status_code not in _RETRYABLE_STATUS or attempt == self.CANCEL_ATTEMPTS - 1:
+                break
+            if resp.status_code != 429:
+                sleep(1.0 * (attempt + 1))
+            logger.warning("schwab cancel order %s: HTTP %s; retrying (attempt %d/%d)",
+                           order_id, resp.status_code, attempt + 1, self.CANCEL_ATTEMPTS)
         hint = self._ACCT_HINT if resp.status_code in (401, 403) else ""
         raise SchwabError(f"schwab cancel order: HTTP {resp.status_code} {resp.text[:200]}{hint}")
 

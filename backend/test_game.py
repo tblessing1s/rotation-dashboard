@@ -209,7 +209,8 @@ def test_game_modules_are_never_imported_by_the_decision_path():
         # import statements (a strategy tag string like "csp_flywheel" is fine).
         import re
         for name in ("game", "index_achievements", "index_income", "index_sync", "index_forecast",
-                     "csp_flywheel", "csp_autoroll", "csp_outcomes", "index_scoreboard", "csp_shadow"):
+                     "csp_flywheel", "csp_autoroll", "csp_outcomes", "index_scoreboard", "csp_shadow",
+                     "index_recap", "call_ticket"):
             assert not re.search(rf"^\s*(import|from)\s+{name}\b", src, re.M), (mod, name)
             assert not re.search(rf"^\s*import\s+[\w ,]*\b{name}\b", src, re.M), (mod, name)
 
@@ -417,3 +418,42 @@ def test_flywheel_stages_open_put_short_cash_and_assignment():
     assert p["action"]["label"] == "Confirm IWM assignment"
     short = _stages(spendable=5000.0)["stages"]["cash"]
     assert short["contracts"] == 0 and short["short_by"] == 17000.0 and short["action"] is None
+
+
+def test_flywheel_cash_stage_spreads_leftover_cash_across_funds():
+    funds = {"IWM": {"blocks_owned": 3, "price": 220.0}, "SPY": {"price": 600.0},
+             "XLF": {"price": 50.0}, "DIA": {"price": 100.0}}
+    f = _stages(spendable=60000.0, max_contracts=1, funds=funds, order=["IWM", "SPY", "DIA", "XLF"])
+    c = f["stages"]["cash"]
+    # IWM takes $22,000; SPY needs $60,000; DIA then XLF, one each (cap 1).
+    assert [(s["fund"], s["contracts"]) for s in c["spread"]] == [("DIA", 1), ("XLF", 1)]
+    assert c["action"]["label"] == "Sell 1 IWM + 1 DIA + 1 XLF puts"
+    camp = {"ticker": "IWM", "status": "open",
+            "open_put": {"strike": 220.0, "expiration": "2026-12-11", "contracts": 1, "premium": 210.0}}
+    w = _stages(spendable=12000.0, camps=[camp], funds=funds, order=["IWM", "DIA", "XLF"])["stages"]["cash"]
+    assert "already working" in w["note"] and w["action"]["label"] == "Sell 1 DIA put"
+    assert _stages(spendable=5000.0, funds=funds, order=["XLF"])["stages"]["cash"]["spread"] == []
+
+
+def test_idle_cash_nudge_projects_the_next_put():
+    from datetime import date as d
+    camps = [{"ticker": "SPY", "status": "assigned", "puts": [{"closed": "2026-11-13"}]}]
+    pays = ["2026-11-06", "2026-11-20"]                       # every 14 days → next 12-04, 12-18
+    n = game.idle_cash_nudge(short_by=9000.0, fund="IWM", camps=camps, today=d(2026, 12, 3),
+                             inflow={"weekly": 3500.0, "paydays": pays})
+    assert (n["weeks"], n["eta"], n["paychecks"], n["idle_days"]) == (3, "2026-12-18", 2, 20)
+    assert n["first"] and n["label"] == "Cash idle 20 days. 2 more paychecks → first IWM put ~Dec 18."
+    # An open put anywhere means the cash isn't idle; no paydays → weeks of inflow.
+    busy = [{"ticker": "IWM", "status": "open", "open_put": {"strike": 1}, "puts": []}]
+    m = game.idle_cash_nudge(short_by=1000.0, fund="IWM", camps=busy, today=d(2026, 12, 3),
+                             inflow={"weekly": 600.0})
+    assert m["idle_days"] is None and m["label"] == "~2 weeks of inflow → next IWM put ~Dec 11."
+    none = game.idle_cash_nudge(short_by=1000.0, fund="IWM", camps=[], today=d(2026, 12, 3), inflow={})
+    assert none["eta"] is None and "No regular inflow" in none["label"]
+    assert game.idle_cash_nudge(short_by=0, fund="IWM", camps=[], today=d(2026, 12, 3), inflow={}) is None
+
+
+def test_short_cash_stage_carries_the_nudge():
+    from datetime import date as d
+    c = _stages(spendable=5000.0, inflow={"weekly": 4250.0}, today=d(2026, 12, 3))["stages"]["cash"]
+    assert c["nudge"]["weeks"] == 4 and c["note"].endswith("→ first IWM put ~Dec 25.")

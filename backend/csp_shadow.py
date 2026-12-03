@@ -21,6 +21,13 @@ The replay (pure; ``replay``):
 * at expiration a close below the strike is an assignment (100 shares at the
   strike); a new put is sold that day either way.
 
+Real prices (``real_prices``): each put the flywheel actually sold on this fund is
+priced by the same model on its open day (that day's close, the same vol) and
+set against the premium it really got; the volatility that the real premium
+implies, over realized, is the fund's REAL iv/realized ratio. With at least
+``MIN_REAL_FILLS`` fills the replay is run again at that ratio ("calibrated"), so
+the verdict can be read on real prices instead of the 1.15 guess.
+
 Variants: roll at 50 / 65 / 80 (live) / 90 % or hold to expiry on today's ladder;
 and the ladder (green 0.60 / yellow 0.45 / red 0.35, live) against a flat 0.30,
 0.45 and 0.50 at the 80% roll. Reported per contract.
@@ -46,7 +53,8 @@ LADDERS = {
     "flat_50": {"label": "Flat 0.50 (at the money)", "green": 0.50, "yellow": 0.50, "red": 0.50},
 }
 MAX_ITM_PCT = 3.0
-_cache: dict[tuple, dict] = {}
+MIN_REAL_FILLS = 3
+_cache: dict[tuple, tuple] = {}
 
 
 def _bs(S, K, T, sigma):
@@ -234,7 +242,8 @@ def check(ticker: str, df_fund=None, df_spy=None, today: date | None = None, cam
     today = today or datetime.now(timezone.utc).date()
     key = (ticker, today.isoformat())
     if df_fund is None and key in _cache:
-        return _with_real(_cache[key], campaigns)
+        cached, series = _cache[key]
+        return _with_real(cached, campaigns, series)
     import data_handler
     df_fund = df_fund if df_fund is not None else data_handler.get_daily(ticker)
     df_spy = df_spy if df_spy is not None else data_handler.get_daily(config.GENIUS_INDEX_SYMBOL)
@@ -244,7 +253,23 @@ def check(ticker: str, df_fund=None, df_spy=None, today: date | None = None, cam
     if df_fund is None or df_spy is None or len(df_fund) < WARMUP + 20:
         out["error"] = "Not enough price history to replay yet."
         return out
-    dates, closes, lights, vols = _series(df_fund, df_spy)
+    series = _series(df_fund, df_spy)
+    dates, closes, lights, vols = series
+    rows, ladders = _variants(dates, closes, lights, vols)
+    start = dates[WARMUP] if len(dates) > WARMUP else None
+    seen = [l for l in lights[WARMUP:] if l]
+    out.update({
+        "period": {"from": start.isoformat() if start else None, "to": dates[-1].isoformat(),
+                   "weeks": round((len(dates) - WARMUP) / 5.0, 1),
+                   "light_days": {c: seen.count(c) for c in ("green", "yellow", "red")}},
+        "thresholds": rows, "ladders": ladders,
+        "verdict": _verdict(rows, ladders),
+    })
+    _cache[key] = (out, series)
+    return _with_real(out, campaigns, series)
+
+
+def _variants(dates, closes, lights, vols) -> tuple[list[dict], list[dict]]:
     live = LADDERS["ladder"]
     rows = []
     for thr in THRESHOLDS:
@@ -256,22 +281,89 @@ def check(ticker: str, df_fund=None, df_spy=None, today: date | None = None, cam
         r = replay(dates, closes, lights, vols, LIVE_THRESHOLD, lad)
         ladders.append({"id": lid, "label": lad["label"], "live": lid == "ladder",
                         **{k: v for k, v in r.items() if k != "buys"}})
-    start = dates[WARMUP] if len(dates) > WARMUP else None
-    seen = [l for l in lights[WARMUP:] if l]
-    out.update({
-        "period": {"from": start.isoformat() if start else None, "to": dates[-1].isoformat(),
-                   "weeks": round((len(dates) - WARMUP) / 5.0, 1),
-                   "light_days": {c: seen.count(c) for c in ("green", "yellow", "red")}},
-        "thresholds": rows, "ladders": ladders,
-        "verdict": _verdict(rows, ladders),
-    })
-    _cache[key] = out
-    return _with_real(out, campaigns)
+    return rows, ladders
 
 
-def _with_real(out: dict, campaigns) -> dict:
+def implied_vol(price: float, S: float, K: float, T: float) -> float | None:
+    """The volatility at which the model put is worth ``price`` (bisection). PURE."""
+    if not price or price <= 0 or T <= 0 or S <= 0:
+        return None
+    lo, hi = 0.01, 3.0
+    if price < _bs(S, K, T, lo) or price > _bs(S, K, T, hi):
+        return None                               # below intrinsic-ish, or absurd
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        if _bs(S, K, T, mid) < price:
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2
+
+
+def real_prices(campaigns: list[dict], ticker: str, dates: list[date], closes: list[float],
+                vols: list[float | None]) -> dict:
+    """Each real flywheel put on ``ticker`` against the model's price on its open
+    day (that day's close and vol). PURE. Per share."""
+    fills = []
+    for c in campaigns or []:
+        if c.get("ticker") != ticker:
+            continue
+        for p in c.get("puts") or []:
+            try:
+                d = date.fromisoformat(str(p.get("opened"))[:10])
+                exp = date.fromisoformat(str(p.get("expiration"))[:10])
+            except ValueError:
+                continue
+            n = int(p.get("contracts") or 0)
+            if not n or not p.get("premium"):
+                continue
+            k = next((i for i in range(len(dates) - 1, -1, -1) if dates[i] <= d), None)
+            if k is None or vols[k] is None:
+                continue
+            S, K, T = closes[k], float(p["strike"]), max((exp - d).days, 1) / 365.0
+            actual = p["premium"] / (100 * n)
+            model = _bs(S, K, T, vols[k])
+            iv = implied_vol(actual, S, K, T)
+            rv = vols[k] / IV_RV_RATIO
+            fills.append({"opened": d.isoformat(), "strike": K, "expiration": exp.isoformat(), "contracts": n,
+                          "spot": round(S, 2), "actual": round(actual, 2), "model": round(model, 2),
+                          "diff": round(actual - model, 2),
+                          "iv_vs_realized": round(iv / rv, 2) if iv and rv else None,
+                          "outcome": p.get("outcome")})
+    if not fills:
+        return {"fills": [], "n": 0, "enough": False}
+    act = sum(f["actual"] for f in fills) / len(fills)
+    mod = sum(f["model"] for f in fills) / len(fills)
+    ratios = sorted(f["iv_vs_realized"] for f in fills if f["iv_vs_realized"])
+    med = (ratios[len(ratios) // 2] if len(ratios) % 2 else
+           (ratios[len(ratios) // 2 - 1] + ratios[len(ratios) // 2]) / 2) if ratios else None
+    return {"fills": fills, "n": len(fills), "avg_actual": round(act, 2), "avg_model": round(mod, 2),
+            # + : the model priced puts richer than the market paid (it flatters selling).
+            "model_vs_real_pct": round((mod - act) / act * 100, 1) if act else None,
+            "iv_vs_realized": round(med, 2) if med else None,
+            "enough": len(ratios) >= MIN_REAL_FILLS}
+
+
+def _with_real(out: dict, campaigns, series=None) -> dict:
     # The log changes during the day; the replay doesn't — attach it fresh.
-    return {**out, "real": real_results(campaigns)} if campaigns is not None else out
+    if campaigns is None:
+        return out
+    res = {**out, "real": real_results(campaigns)}
+    if series is None:
+        return res
+    dates, closes, lights, vols = series
+    rp = real_prices(campaigns, out["ticker"], dates, closes, vols)
+    res["real_prices"] = rp
+    if rp["enough"] and rp["iv_vs_realized"]:
+        ratio = rp["iv_vs_realized"]
+        ck = (out["ticker"], out["as_of"], ratio)
+        if ck not in _cache:
+            scaled = [v / IV_RV_RATIO * ratio if v else None for v in vols]
+            rows, ladders = _variants(dates, closes, lights, scaled)
+            _cache[ck] = ({"iv_vs_realized": ratio, "thresholds": rows, "ladders": ladders,
+                           "verdict": _verdict(rows, ladders)}, None)
+        res["calibrated"] = _cache[ck][0]
+    return res
 
 
 def _verdict(rows: list[dict], ladders: list[dict]) -> dict:

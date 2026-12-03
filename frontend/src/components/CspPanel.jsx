@@ -156,27 +156,30 @@ function Campaigns({ camps }) {
 // "Auto-roll at 80%": when on (and Autopilot + live trading are on), the app
 // places the roll itself — buy back + next week's put, one order, for a credit.
 // One-tap entry: place the suggested put at Schwab; the fill books itself.
-function PlacePut({ put, onDone, onWorking }) {
+function PlacePut({ put, onDone, onWorking, skip }) {
   const [s, setS] = React.useState(null);
   const [qty, setQty] = React.useState(put?.contracts || 1);
   const [busy, setBusy] = React.useState(false);
   const [err, setErr] = React.useState(null);
   const [done, setDone] = React.useState(null);
-  const working = s?.orders || [];
+  // One card per fund: a put card shows its fund's working order; the bare
+  // card (no put to sell) shows the rest, minus funds another card shows.
+  const mine = (o) => (put ? o.ticker === put.ticker : !(skip || []).includes(o.ticker));
+  const working = (s?.orders || []).filter(mine);
   const doneRef = React.useRef(onDone);
   doneRef.current = onDone;
   const prev = React.useRef(0);
   const onWorkingRef = React.useRef(onWorking);
   onWorkingRef.current = onWorking;
   const load = React.useCallback(() => api.cspEntry().then((n) => {
-    const filled = (n.events || []).find((e) => e.result === "filled");
+    const filled = (n.events || []).find((e) => e.result === "filled" && (!put || !e.ticker || e.ticker === put.ticker));
     if (filled) setDone(`Filled: ${filled.contracts} × $${Number(filled.premium_per_share).toFixed(2)} — booked in your log.`);
-    const count = (n.orders || []).length;
+    const count = (n.orders || []).filter((o) => (put ? o.ticker === put.ticker : !(skip || []).includes(o.ticker))).length;
     if (prev.current && !count) doneRef.current?.();
     prev.current = count;
     onWorkingRef.current?.(count);
     setS(n);
-  }).catch((e) => setErr(e.message)), []);
+  }).catch((e) => setErr(e.message)), [put?.ticker, (skip || []).join()]);
   React.useEffect(() => { load(); }, [load]);
   React.useEffect(() => {
     if (!working.length) return undefined;
@@ -193,7 +196,7 @@ function PlacePut({ put, onDone, onWorking }) {
     setBusy(true); setErr(null); setDone(null);
     try {
       const r = await api.placeCspEntry({ ticker: put.ticker, strike: put.strike, expiration: put.expiration, contracts: n });
-      prev.current = (r.orders || []).length;
+      prev.current = (r.orders || []).filter((o) => o.ticker === put.ticker).length;
       onWorkingRef.current?.(prev.current);
       setS(r);
     } catch (e) {
@@ -214,12 +217,13 @@ function PlacePut({ put, onDone, onWorking }) {
           <span className="text-sky-300">
             ⏳ Working at Schwab: sell {o.contracts} {o.ticker} {fmt(o.strike, 2)}P {o.expiration} at ${fmt(o.limit, 2)}
             {" "}(step {o.steps + 1} of {(s.max_steps || 3) + 1}){o.filled ? ` · ${o.filled} filled and booked` : ""}
-            {o.canceling ? " · cancelling…" : ""}
+            {o.canceling ? " · cancelling…" : o.user_cancel ? " · cancel queued" : ""}
           </span>
           {!o.user_cancel && (
             <button type="button" onClick={() => cancel(o.entry_id)} disabled={busy}
                     className="rounded-full border border-slate-600 px-2 py-0.5 text-slate-200 disabled:opacity-50">Cancel</button>
           )}
+          {o.cancel_error && <div className="w-full text-[11px] text-amber-300">⚠️ {o.cancel_error}</div>}
         </div>
       ))}
       {!working.length && put && (
@@ -345,6 +349,39 @@ function MaxContracts({ sizing, limit, onDone }) {
   );
 }
 
+// Cash left after the next block's put, spread across the deck: one put per fund,
+// in allocation order, each sized to what is still free (csp_flywheel.more_puts).
+function MorePuts({ puts, light, onDone }) {
+  const total = puts.reduce((a, p) => a + (p.cash_required || 0), 0);
+  return (
+    <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/10 p-3">
+      <div className="text-sm font-bold text-slate-200">{LIGHT_DOT[light] || "●"} Cash left over: more funds</div>
+      <div className="text-[12px] text-slate-400">
+        After the next block's put, your cash secures {puts.length === 1 ? "a put" : `${puts.length} more puts`} on
+        {" "}other deck funds ({money(total)}). Each is its own order; tap the ones you want.
+      </div>
+      {puts.map((p) => (
+        <div key={p.ticker} className="mt-2 rounded-lg border border-white/10 bg-slate-950/60 p-2">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div className="text-[15px] font-black text-slate-100">
+              Sell {p.contracts} <FundLink ticker={p.ticker} /> {fmt(p.strike, 2)} put{p.contracts > 1 ? "s" : ""} · {p.expiration}
+            </div>
+            <div className="text-sm font-bold text-emerald-300">{money(p.premium_total)}</div>
+          </div>
+          <div className="text-[11px] text-slate-400">
+            {usd2(p.premium_per_share)}/share · cash {money(p.cash_required)} · Δ {p.abs_delta == null ? "—" : Number(p.abs_delta).toFixed(2)}
+            {" "}· buys at {usd2(p.effective_cost)} ({p.effective_vs_spot_pct > 0 ? "+" : ""}{fmt(p.effective_vs_spot_pct, 1)}% vs {usd2(p.spot)})
+            {" "}· {fmt(p.weekly_yield_pct, 2)}%/wk
+          </div>
+          {(p.checks?.warnings || []).map((w) => <div key={w} className="mt-1 text-[11px] text-amber-300">⚠️ {w}</div>)}
+          {p.price?.model_warning && <div className="mt-1 text-[11px] text-amber-300">⚠️ {p.price.model_warning}</div>}
+          <PlacePut key={`m-${p.ticker}-${p.strike}-${p.expiration}-${p.contracts}`} put={p} onDone={onDone} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export default function CspPanel({ onOpenTicket, onChanged }) {
   const [cadence, setCadence] = React.useState("weekly");
   const [data, setData] = React.useState(null);
@@ -364,6 +401,7 @@ export default function CspPanel({ onOpenTicket, onChanged }) {
   const cur = data.current_campaign;
   const op = cur?.open_put;
   const ex = data.ex_dividend || {};
+  const more = data.more || [];
   return (
     <div className="space-y-3">
       <AutoRoll />
@@ -468,7 +506,7 @@ export default function CspPanel({ onOpenTicket, onChanged }) {
             {data.action === "sell_put" && !entryWorking && <LogPut key={`${put.strike}-${put.expiration}-${put.contracts}`} put={put} onDone={refresh} />}
           </div>
         )}
-        {!(data.action === "sell_put" && put) && <PlacePut key="working" put={null} onDone={refresh} onWorking={setEntryWorking} />}
+        {!(data.action === "sell_put" && put) && <PlacePut key="working" put={null} skip={more.map((m) => m.ticker)} onDone={refresh} onWorking={setEntryWorking} />}
         {data.chain_error && (data.action === "sell_put" || data.action === "need_cash") && (
           <div className="mt-2 text-[12px] text-slate-400">Couldn't read the put chain ({data.chain_error}).</div>
         )}
@@ -479,6 +517,7 @@ export default function CspPanel({ onOpenTicket, onChanged }) {
           </div>
         )}
       </div>
+      {more.length > 0 && <MorePuts puts={more} light={data.light} onDone={refresh} />}
       <div>
         <div className="mb-1 text-sm font-bold text-slate-200">Put campaigns</div>
         <Campaigns camps={data.campaigns} />

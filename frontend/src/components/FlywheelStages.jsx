@@ -181,7 +181,21 @@ export default function FlywheelStages({ f, stage, fund, scoreboard }) {
                 : <><FundLink ticker={cash.fund} /> needs {money(cash.cash_per_contract)} a contract</>}
             </div>
           )}
-          {cash.note && <div className="mt-1 text-slate-400">{cash.note}</div>}
+          {(cash.spread || []).length > 0 && (
+            <div className="mt-1">
+              then{" "}
+              {cash.spread.map((x, i) => (
+                <span key={x.fund}>{i ? ", " : ""}<b className="text-slate-100">{x.contracts}</b> <FundLink ticker={x.fund} /></span>
+              ))}
+              {" "}with what's left
+            </div>
+          )}
+          {cash.note && <div className="mt-1 text-slate-400">{cash.nudge ? cash.note.replace(cash.nudge.label, "").trim() : cash.note}</div>}
+          {cash.nudge && (
+            <div className="mt-1 rounded-lg border border-amber-500/40 bg-amber-950/30 px-2 py-1 text-amber-200">
+              ⏳ {cash.nudge.label}
+            </div>
+          )}
         </StageCard>
         <StageCard id="stage-puts" icon="🌱" title="Puts" act={puts.action}>
           <Big>{puts.contracts} <span className="text-sm font-semibold text-slate-400">contract{puts.contracts === 1 ? "" : "s"}</span></Big>

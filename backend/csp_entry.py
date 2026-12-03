@@ -101,10 +101,16 @@ def status(state: dict | None = None, now: datetime | None = None) -> dict:
 def validate(sug: dict, ticker: str, strike: float, expiration: str, contracts: int) -> dict:
     """Check the confirmed ticket against the CURRENT suggestion. PURE. Returns
     the suggested put; raises EntryRefused / SuggestionMoved."""
-    put = sug.get("put")
-    if sug.get("action") != "sell_put" or not put:
+    # The next block's put, then the puts on other deck funds the leftover cash secures.
+    puts = ([sug["put"]] if sug.get("action") == "sell_put" and sug.get("put") else []) + list(sug.get("more") or [])
+    if not puts:
         raise EntryRefused(sug.get("why") or sug.get("chain_error") or "There's no put to sell right now.")
-    if (put["ticker"] != str(ticker).upper() or abs(float(put["strike"]) - float(strike)) > 1e-6
+    t = str(ticker).upper()
+    put = next((p for p in puts if p["ticker"] == t), None)
+    if put is None:
+        raise SuggestionMoved(f"No {t} put is suggested right now (the cash goes to "
+                              f"{', '.join(p['ticker'] for p in puts)}) — review it and tap again.")
+    if (abs(float(put["strike"]) - float(strike)) > 1e-6
             or str(put["expiration"])[:10] != str(expiration)[:10]):
         raise SuggestionMoved(f"The suggestion moved to the {put['ticker']} {put['strike']:g} put "
                               f"({put['expiration']}) — review it and tap again.")
@@ -139,6 +145,8 @@ def place(ticker: str, strike: float, expiration: str, contracts: int, now: date
     t = str(ticker).upper()
     if any(r["ticker"] == t for r in _orders(state).values()):
         raise EntryRefused(f"A {t} put entry is already working — wait for it or cancel it.")
+    # The tapped fund's chain is read fresh; the others may come from the short cache.
+    fetch_chain = fetch_chain or (lambda x: cf._fetch_chain(x, fresh=str(x).upper() == t))
     sug = cf.suggest(state, today=now.date(), fetch_chain=fetch_chain)
     put = validate(sug, t, strike, expiration, contracts)
     n = int(contracts)
@@ -184,11 +192,29 @@ def cancel(entry_id: str, client=None) -> dict:
     if not rec:
         raise EntryRefused("That entry isn't working any more.")
     client = client or data_handler.broker_client()
+    # Remember the request FIRST: if Schwab refuses the DELETE (rate limit), the
+    # watcher keeps asking every pass — and never steps/re-places this entry.
+    rec = {**rec, "user_cancel": True}
+    _save(entry_id, rec)
     if rec.get("order_id"):
-        client.cancel_order(accounts.broker_hash(client), rec["order_id"])
-    rec = {**rec, "canceling": True, "user_cancel": True}
+        try:
+            client.cancel_order(accounts.broker_hash(client), rec["order_id"])
+        except Exception as e:  # noqa: BLE001
+            logger.warning("csp entry: cancel %s refused: %s", rec["order_id"], e)
+            rec = {**rec, "cancel_error": _friendly(e)}
+            _save(entry_id, rec)
+            return rec
+    rec = {**rec, "canceling": True, "cancel_error": None}
     _save(entry_id, rec)
     return rec
+
+
+def _friendly(e: Exception) -> str:
+    msg = str(e)
+    if "429" in msg or "Too many requests" in msg:
+        return ("Schwab is limiting requests right now (too many in the last minute). "
+                "The cancel is queued and retried automatically every minute until Schwab takes it.")
+    return f"Schwab didn't take the cancel yet ({msg[:120]}); it's retried automatically."
 
 
 # ---------------------------------------------------------------------------
@@ -284,7 +310,7 @@ def run(now: datetime | None = None, client=None) -> list[dict]:
             _notify(f"{rec['ticker']} put sold ✅",
                     f"Sold the {_desc(rec, total)} at ${avg:.2f} — ${avg * 100 * total:,.0f} premium. "
                     "It's booked in your log.", rec["ticker"])
-            done.append({"key": key, "result": "filled", "contracts": total, "premium_per_share": avg})
+            done.append({"key": key, "result": "filled", "ticker": rec["ticker"], "contracts": total, "premium_per_share": avg})
             continue
         if st in ("CANCELED", "REJECTED", "EXPIRED"):
             remaining = rec["ordered"] - rec["filled"]
@@ -324,6 +350,18 @@ def run(now: datetime | None = None, client=None) -> list[dict]:
             done.append({"key": key, "result": "rejected" if st == "REJECTED" else
                          "canceled" if rec.get("user_cancel") else "gave_up" if rec.get("canceling") else st.lower(),
                          "filled": rec["filled"]})
+            continue
+        # Still working, and the operator asked to cancel but Schwab refused it:
+        # ask again (never step or re-place a cancelled entry).
+        if rec.get("user_cancel") and not rec.get("canceling"):
+            try:
+                client.cancel_order(account_hash, rec["order_id"])
+                rec = {**rec, "canceling": True, "cancel_error": None}
+            except Exception as e:  # noqa: BLE001
+                logger.warning("csp entry: cancel %s refused again: %s", rec["order_id"], e)
+                rec = {**rec, "cancel_error": _friendly(e)}
+            _save(key, rec)
+            done.append({"key": key, "result": "working", "filled": rec["filled"]})
             continue
         # Still working: step the price (cancel first; the next poll re-places).
         placed = datetime.fromisoformat(rec["placed_at"])

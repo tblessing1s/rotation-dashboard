@@ -8,6 +8,7 @@ import { FundLink } from "./FundCard.jsx";
 // the flywheel or auto-roll does. Loaded only when opened.
 
 const pct = (v, d = 1) => (v == null ? "—" : `${fmt(v, d)}%`);
+const usd2 = (v) => (v == null ? "—" : `$${Number(v).toFixed(2)}`);
 
 function Variant({ r }) {
   return (
@@ -22,6 +23,65 @@ function Variant({ r }) {
         <span>{r.expired} expired</span>
         <span>{r.assigned} assigned{r.avg_vs_spot_pct != null ? `, ${fmt(Math.abs(r.avg_vs_spot_pct), 1)}% ${r.avg_vs_spot_pct <= 0 ? "under" : "over"} that day's price` : ""}</span>
       </div>
+    </div>
+  );
+}
+
+// The model against what your real puts were paid (csp_shadow.real_prices), and
+// — with enough fills — the replay again at the iv/realized ratio they imply.
+function RealPrices({ rp, cal, assumed }) {
+  const [table, setTable] = React.useState(false);
+  if (!rp || !rp.n) return null;
+  const mv = rp.model_vs_real_pct;
+  const cv = cal?.verdict || {};
+  const shown = cal ? [
+    ...cal.thresholds.filter((r) => r.live),
+    ...cal.thresholds.filter((r) => !r.live && r.id === cv.threshold_better),
+    ...cal.ladders.filter((r) => !r.live && r.id === cv.ladder_better),
+  ] : [];
+  return (
+    <div className="rounded-lg border border-sky-500/40 bg-sky-950/20 p-2 text-[12px] text-slate-200">
+      <div className="font-semibold text-slate-100">Real prices: your {rp.n} put{rp.n > 1 ? "s" : ""} vs the model</div>
+      <div className="mt-0.5">
+        Avg paid {usd2(rp.avg_actual)}/share vs model {usd2(rp.avg_model)}
+        {mv != null && <> — the model {mv < 0 ? "under" : "over"}-priced by {fmt(Math.abs(mv), 0)}%</>}.
+        {rp.iv_vs_realized != null && <> The market priced your puts at <b>{fmt(rp.iv_vs_realized, 2)}×</b> realized vol (the replay assumes {fmt(assumed, 2)}×).</>}
+      </div>
+      {cal ? (
+        <div className="mt-1.5 rounded-md border border-white/10 bg-slate-950/70 p-1.5">
+          <div className="text-[11px] uppercase tracking-wide text-slate-500">Replayed at your real {fmt(cal.iv_vs_realized, 2)}×</div>
+          <div>• {cv.threshold}</div>
+          <div>• {cv.ladder}</div>
+          <div className="mt-1 space-y-1">{shown.map((r) => <Variant key={`c-${r.id}`} r={r} />)}</div>
+        </div>
+      ) : (
+        <div className="mt-1 text-[11px] text-slate-400">
+          After 3 real fills the replay re-runs at the ratio your fills imply ({rp.n} so far).
+        </div>
+      )}
+      <button type="button" onClick={() => setTable(!table)} className="mt-1 text-[11px] text-sky-300 underline">
+        {table ? "Hide" : "Show"} each fill
+      </button>
+      {table && (
+        <table className="mt-1 w-full text-[11px]">
+          <thead className="text-slate-500">
+            <tr>
+              <th className="text-left font-normal">Opened</th><th className="text-right font-normal">Strike</th>
+              <th className="text-right font-normal">Paid</th><th className="text-right font-normal">Model</th>
+              <th className="text-right font-normal">IV/RV</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rp.fills.map((f) => (
+              <tr key={`${f.opened}-${f.strike}-${f.expiration}`} className="border-t border-slate-800">
+                <td>{f.opened}</td><td className="text-right">{fmt(f.strike, 2)}</td>
+                <td className="text-right">{usd2(f.actual)}</td><td className="text-right">{usd2(f.model)}</td>
+                <td className="text-right">{f.iv_vs_realized == null ? "—" : `${fmt(f.iv_vs_realized, 2)}×`}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </div>
   );
 }
@@ -73,6 +133,7 @@ export default function CspShadow({ fund }) {
                   {" "}{real.expired} expired, {real.assigned} assigned, {real.open} open.
                 </div>
               )}
+              <RealPrices rp={data.real_prices} cal={data.calibrated} assumed={data.assumptions.iv_vs_realized} />
               <div className="text-[11px] text-slate-500">
                 The big number is the result vs. buying at the market: premium, minus what assignments paid above
                 that day's price (an in-the-money put's extra premium comes back that way). Per contract, a year
