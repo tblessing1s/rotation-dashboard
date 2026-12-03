@@ -587,6 +587,8 @@ export const api = {
   // The book vs Schwab (cash, index-fund shares, trades to adopt) — read-only.
   indexSync: () => request("/api/index/sync"),
   // One tap: confirm an assignment Schwab reported (books put_assigned).
+  removeCspDuplicate: (orderId) =>
+    request("/api/index/csp/duplicates/remove", { method: "POST", body: JSON.stringify({ order_id: orderId }) }),
   adoptCspAssignment: (transactionId) =>
     request("/api/index/csp/assignment", { method: "POST", body: JSON.stringify({ transaction_id: transactionId }) }),
   // CSP auto-roll at 80% captured: its grant + live status (real orders when on).

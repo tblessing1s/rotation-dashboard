@@ -175,8 +175,10 @@ Match the surrounding style; don't introduce a linter unless asked.
   fund is already working; then SELL_TO_OPEN at the mid, one tick toward the
   floor every 2 min (3 steps), then cancel. Every fill (partial too) is booked
   automatically — `executor.book_flywheel_put_opened` (mode live, csp_flywheel,
-  broker_order_id; never twice per order id) — by the scheduler's minute tick
-  and the UI's poll. After an ASSIGNMENT the
+  broker_order_id; never twice per order id — the check and the booking run under
+  `csp_entry._BOOK_LOCK`, since the two pollers can land together) — by the scheduler's minute tick
+  and the UI's poll. A fill booked for more contracts than its order (from before the lock) shows in the
+  Seed bed (`csp_entry.duplicate_fills`, order size from the order journal) with one tap to void the extra. After an ASSIGNMENT the
   index roll rules' call strike floor uses the ADJUSTED basis (lot cost −
   assigned campaigns' put premium, `csp_flywheel.put_credit`), and every block
   without a call gets a first-call suggestion (`index_roll_rules.first_call`:
