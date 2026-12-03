@@ -431,7 +431,7 @@ def flywheel_stages(*, cash: float | None, reserve: float | None, spendable: flo
       cash   — free cash above the call reserve and how many contracts of the next
                block's put it secures (at today's price; the Seed bed sizes the
                real strike), then what is left spread over the other deck funds
-               in ``order`` (one put each, capped, skipping funds with a put);
+               in ``order`` (one put each, no cap on contracts or funds, skipping funds with a put);
       puts   — open flywheel puts: contracts, cash they hold, premium at work;
       blocks — blocks owned, and blocks that could carry a call but don't;
       calls  — covered calls working, how many are due to roll / frosted /
@@ -465,8 +465,6 @@ def flywheel_stages(*, cash: float | None, reserve: float | None, spendable: flo
             n = int(left // (px * LOTN))
             spread.append({"fund": t, "contracts": n, "cash_per_contract": round(px * LOTN, 2)})
             left -= n * px * LOTN
-            if len(spread) >= 3:
-                break
     cash_stage["spread"] = spread
     more = [f"{s['contracts']} {s['fund']}" for s in spread]
     if working_entries:

@@ -441,6 +441,12 @@ def test_flywheel_cash_stage_spreads_leftover_cash_across_funds():
     assert a["action"]["label"] == "Add 1 IWM + 1 DIA + 1 XLF puts"
     assert [(s["fund"], s["contracts"]) for s in a["spread"]] == [("DIA", 1), ("XLF", 1)]
     assert _stages(spendable=5000.0, funds=funds, order=["XLF"])["stages"]["cash"]["spread"] == []
+    # No limit on how many funds: $7,500 left after IWM reaches four more funds.
+    many = {"IWM": {"price": 220.0}, "A": {"price": 40.0}, "B": {"price": 20.0},
+            "C": {"price": 10.0}, "D": {"price": 5.0}}
+    m = _stages(spendable=22000.0 + 7500.0, funds=many, order=["IWM", "A", "B", "C", "D"])["stages"]["cash"]
+    assert [(x["fund"], x["contracts"]) for x in m["spread"]] == [("A", 1), ("B", 1), ("C", 1), ("D", 1)]
+    assert m["action"]["label"] == "Sell 1 IWM + 1 A + 1 B + 1 C + 1 D puts"
 
 
 def test_flywheel_stages_count_every_open_put_on_a_fund():

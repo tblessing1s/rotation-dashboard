@@ -658,9 +658,6 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
     return out
 
 
-MAX_MORE_FUNDS = 3
-
-
 def fund_order(metrics: dict, deck_tickers) -> list[str]:
     """The deck in the order cash should go: the next block's fund, then the
     allocation ranking, then any other deck fund (alphabetical). PURE."""
@@ -676,10 +673,10 @@ def fund_order(metrics: dict, deck_tickers) -> list[str]:
 def more_puts(state: dict, metrics: dict, camps: list[dict], pending: list[dict], light: str | None,
               today: date, free: float | None, skip=(), fetch_chain=None) -> list[dict]:
     """Puts on OTHER deck funds with the cash left after the next block's put. Each
-    fund gets its own put, sized to what is still free (capped by the operator's
-    max), in allocation order; a fund with an open flywheel put or an assignment
-    waiting is skipped. Stops when what's left can't secure one contract of the
-    next fund at today's price. Read-only, like ``suggest``."""
+    fund gets its own put, sized to what is still free (no cap on contracts or on
+    how many funds), in allocation order; a fund with an open flywheel put or an
+    assignment waiting is skipped, and so is one that what's left can't secure a
+    contract of at today's price. Read-only, like ``suggest``."""
     import fund_deck
     if free is None or free <= 0:
         return []
@@ -688,8 +685,6 @@ def more_puts(state: dict, metrics: dict, camps: list[dict], pending: list[dict]
     busy |= {str(a.get("ticker") or "").upper() for a in pending or []}
     out: list[dict] = []
     for t in fund_order(metrics, deck):
-        if len(out) >= MAX_MORE_FUNDS:
-            break
         if t in skip or t in busy:
             continue
         deed = (metrics.get("funds") or {}).get(t) or {}

@@ -2118,3 +2118,9 @@ free cash secures, a fund with a put open is offered another whenever free cash
 secures one, and the cash card / cash-ready push / leftover spread size the same way.
 A previously saved max is ignored. The leftover spread still lists at most 3 other
 funds, and the 18-block plan is a goal, not a limit.
+
+**No limit on funds either (2026-12-03).** Travis: "remove the 3 fund limit too."
+`MAX_MORE_FUNDS` is gone from `more_puts`, and the Cash card's spread no longer
+stops at three: leftover cash reaches every deck fund it secures a contract of, in
+allocation order. Each fund still gets one put (its contracts on one order); a
+fund with a put open is skipped in the spread (the next block's fund gets "Add").

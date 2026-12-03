@@ -521,3 +521,18 @@ def test_open_put_leaves_room_to_add_another_on_the_same_fund(tmp_path, monkeypa
     monkeypatch.setattr(account_gate, "resolve_operating_cash", lambda st: {"amount": 150000.0})
     out = cf.suggest(st, today=TODAY, fetch_chain=lambda t: (SPOT, CHAIN))
     assert out["action"] == "sell_put" and out["adding"] and out["put"]["contracts"] == 4
+
+
+def test_leftover_cash_reaches_any_number_of_funds(monkeypatch):
+    """No 3-fund limit: every deck fund the leftover cash covers gets a put."""
+    import fund_deck
+    prices = {"A": 40.0, "B": 20.0, "C": 10.0, "D": 5.0}
+    monkeypatch.setattr(fund_deck, "fund_sets", lambda st=None: [{"funds": [{"ticker": t} for t in prices]}])
+
+    def chain(t):
+        k = prices[t]
+        return k, [_c(k, WEEKLY, round(k * 0.01, 2), round(k * 0.012, 2), 0.45)]
+    metrics = {"allocation": {"ranking": [{"ticker": t} for t in prices]},
+               "funds": {t: {"price": p, "cadence": "weekly"} for t, p in prices.items()}}
+    out = cf.more_puts({"metadata": {}}, metrics, [], [], "yellow", TODAY, 7500.0, fetch_chain=chain)
+    assert [(p["ticker"], p["contracts"]) for p in out] == [("A", 1), ("B", 1), ("C", 1), ("D", 1)]

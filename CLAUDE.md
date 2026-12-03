@@ -152,7 +152,7 @@ Match the surrounding style; don't introduce a linter unless asked.
   and rolled on its own) — each put's contracts on ONE order
   that auto-roll moves together (the new strike's extra collateral must fit
   n times); cash left after that put spreads to other deck funds, one put each in
-  allocation order (`csp_flywheel.more_puts`, the suggestion's `more`, ≤3 funds,
+  allocation order (`csp_flywheel.more_puts`, the suggestion's `more`, as many funds as the cash covers,
   skipping funds with a put) — on the put
   LADDER by market light (green slightly ITM ≤3% above, |delta| ~0.60; yellow
   at/just below ~0.45; red below ~0.35; never deep ITM). The strike is DRIVEN
