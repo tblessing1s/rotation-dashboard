@@ -23,6 +23,7 @@ import DayTradePanel from "./components/DayTradePanel.jsx";
 import IndexShadow from "./components/IndexShadow.jsx";
 import IndexRollAdvice from "./components/IndexRollAdvice.jsx";
 import FreedomGame from "./components/FreedomGame.jsx";
+import AccountSwitcher from "./components/AccountSwitcher.jsx";
 
 // "Calibration" is a DIAGNOSTIC surface, deliberately its own tab and
 // deliberately off the daily monitoring path (Overview / Scan): the gate
@@ -44,6 +45,16 @@ const FREEDOM_SCENES = { "Fund Deck": "deck" };
 const isTarget = (t) => TABS.includes(t) || t in FREEDOM_SCENES;
 const TABS = ["Freedom", "Positions", "History", "Payouts", "P/L", "Overview", "Recommendations", "Scan", "Day Trade", "Calibration", "Settings"];
 const SINGLE_STOCK_TABS = new Set(["Recommendations", "Scan", "Day Trade", "Calibration"]);
+// An INDEX book is run from Freedom: the only other screen is Settings (with the
+// trade log inside it). Positions and the order ticket still open when Freedom
+// sends you there (a roll that isn't one tap, the full ticket), with a way back.
+// The old dashboard tabs map onto Freedom: the money views are the Bank, the trade
+// history is Settings' Trade log. Single-stock books keep the full dashboard.
+const LEAN_TABS = new Set(["Settings", "Positions"]);
+const LEAN_REDIRECT = { Payouts: "bank", "P/L": "bank", Overview: "bank" };
+const openSettingsSection = (id) => {
+  try { localStorage.setItem(`cfm.settings.${id}`, "1"); } catch { /* ignore */ }
+};
 // Two app views over the same data: "freedom" (the game, its own screen with no
 // dashboard navigation) and "dashboard" (the tabs). Which one is open is a
 // per-device convenience; Freedom is the default.
@@ -127,20 +138,31 @@ export default function App() {
 
   // The book's strategy mode decides which tabs show (fetched per account, and
   // updated live when Settings flips it).
+  // An index book opens on Freedom unless a deep link (a tapped push) already
+  // sent this load somewhere.
+  const deepLinked = React.useRef(false);
+  const landed = React.useRef(false);
   React.useEffect(() => {
     if (!authed) return;
     let live = true;
     api.strategyMode()
-      .then((m) => { if (live) setIndexMode(m.mode === "INDEX_ACCUMULATION"); })
+      .then((m) => {
+        if (!live) return;
+        const index = m.mode === "INDEX_ACCUMULATION";
+        setIndexMode(index);
+        if (index && !deepLinked.current && !landed.current) { setTab("Settings"); setView("freedom"); }
+        landed.current = true;
+      })
       .catch(() => {});
     const onMode = (e) => setIndexMode(e.detail?.mode === "INDEX_ACCUMULATION");
     window.addEventListener("cfm-strategy-mode", onMode);
     return () => { live = false; window.removeEventListener("cfm-strategy-mode", onMode); };
-  }, [authed, accountNonce]);
+  }, [authed, accountNonce, setView]);
 
-  // A hidden single-stock tab (e.g. an old ?tab=Scan push link) lands on Freedom.
+  // A tab an index book doesn't show (e.g. an old ?tab=Scan push link, or a
+  // dashboard tab left open from before) lands on Freedom.
   React.useEffect(() => {
-    if (indexMode && SINGLE_STOCK_TABS.has(tab)) { setTab("Positions"); setView("freedom"); }
+    if (indexMode && !LEAN_TABS.has(tab)) { setTab("Settings"); setView("freedom"); }
   }, [indexMode, tab, setView]);
 
   React.useEffect(() => {
@@ -154,17 +176,22 @@ export default function App() {
 
   const goToTab = React.useCallback((t) => {
     setExecute(null); // leaving the order flow — a tab tap always lands on the tab
-    if (t === "Freedom" || FREEDOM_SCENES[t]) {
-      if (FREEDOM_SCENES[t]) {
-        try { localStorage.setItem("cfm-game-scene", FREEDOM_SCENES[t]); } catch { /* ignore */ }
-        window.dispatchEvent(new CustomEvent("cfm-game-scene", { detail: { scene: FREEDOM_SCENES[t] } }));
+    if (indexMode && t === "History") {
+      openSettingsSection("tradelog");
+      t = "Settings";
+    }
+    const scene = FREEDOM_SCENES[t] || (indexMode ? LEAN_REDIRECT[t] : undefined);
+    if (t === "Freedom" || scene || (indexMode && !LEAN_TABS.has(t))) {
+      if (scene) {
+        try { localStorage.setItem("cfm-game-scene", scene); } catch { /* ignore */ }
+        window.dispatchEvent(new CustomEvent("cfm-game-scene", { detail: { scene } }));
       }
       setView("freedom");
       return;
     }
     setView("dashboard");
     setTab(t);
-  }, [setView]);
+  }, [setView, indexMode]);
 
   // Route an alert action (from a tapped push or an in-app "Act" click) to the
   // Positions tab with a prefilled intent. Each call gets a fresh id so the same
@@ -173,6 +200,7 @@ export default function App() {
   // the resulting execution carries source_rec_id (trust-layer matching).
   const goToAction = React.useCallback((action, ticker, reason, recId) => {
     if (!action || !ticker) return;
+    deepLinked.current = true;
     // "enter" is the one action with no position to land on — it opens the
     // entry-gate + order-ticket flow directly, carrying the rec id with it.
     setView("dashboard");
@@ -202,6 +230,7 @@ export default function App() {
     // land on that tab, then strip the query so a refresh doesn't re-force it.
     const target = params.get("tab");
     if (target && isTarget(target)) {
+      deepLinked.current = true;
       goToTab(target);
       // A scan-transition push targets /?tab=Scan — the Scan tab itself, since
       // the per-name universe row it used to open no longer exists in the UI.
@@ -347,9 +376,77 @@ export default function App() {
             onOpenTicket={openTicket}
             onAction={goToAction}
             onNavigate={goToTab}
-            onOpenDashboard={() => goToTab(tab)}
+            lean={indexMode}
+            onOpenDashboard={() => goToTab(indexMode ? "Settings" : tab)}
+            accountSwitcher={
+              <AccountSwitcher accounts={accountRegistry?.accounts} activeId={accountId} busy={accountBusy}
+                               onSelect={switchAccount} always compact
+                               onManage={() => { openSettingsSection("accounts"); goToTab("Settings"); }} />
+            }
           />
         </ErrorBoundary>
+      </div>
+    );
+  }
+
+  const alertsModal = alertsOpen && (
+    <Modal onClose={() => setAlertsOpen(false)} maxWidth="max-w-3xl">
+      <div className="max-h-[85vh] overflow-y-auto rounded-xl">
+        <AlertsPanel onChanged={pollAlerts} onNavigate={() => setAlertsOpen(false)} />
+      </div>
+    </Modal>
+  );
+
+  // An index book: Settings (or the screen Freedom sent you to) under a slim
+  // header whose main button goes back to Freedom.
+  if (indexMode) {
+    const title = execute ? "Order ticket" : tab === "Positions" ? "Positions" : "Settings";
+    return (
+      <div className="min-h-full bg-slate-950 text-slate-100">
+        <nav className="sticky top-0 z-20 border-b border-slate-800 bg-slate-950/90 backdrop-blur"
+             style={{ paddingTop: "env(safe-area-inset-top)" }}>
+          <div className="mx-auto flex max-w-5xl items-center gap-2 px-3 py-2.5">
+            <button type="button" onClick={() => goToTab("Freedom")}
+                    className="flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-500/15 px-3 py-1.5 text-sm font-bold text-emerald-200 hover:bg-emerald-500/25">
+              ← 🗺️ Freedom
+            </button>
+            <span className="min-w-0 truncate text-sm font-semibold text-slate-300">{title}</span>
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+              <AccountSwitcher accounts={accountRegistry?.accounts} activeId={accountId} busy={accountBusy}
+                               onSelect={switchAccount}
+                               onManage={() => { openSettingsSection("accounts"); setTab("Settings"); setExecute(null); setAccountNonce((n) => n + 1); }} />
+              <button type="button" onClick={() => setAlertsOpen(true)}
+                      title={alertCount ? `${alertCount} new alert${alertCount === 1 ? "" : "s"}` : "Alerts — nothing new"}
+                      className={`rounded-full border px-2.5 py-1.5 text-xs font-semibold ${alertCount ? "border-rose-500/50 bg-rose-500/10 text-rose-300" : "border-slate-700 bg-slate-800/60 text-slate-400"}`}>
+                🔔{alertCount ? ` ${alertCount}` : ""}
+              </button>
+            </div>
+          </div>
+        </nav>
+        {alertsModal}
+        <main className="mx-auto max-w-5xl px-3 py-4 sm:px-4 sm:py-6">
+          <SchwabStatus demo={demo} />
+          <ErrorBoundary key={execute ? `execute:${execute.id}` : `lean:${tab}:${accountNonce}`}
+                         label={execute ? "The order ticket" : title}>
+            {execute ? (
+              <ExecuteTab key={execute.id} initialTicker={execute.ticker} sourceRecId={execute.recId}
+                          onBack={() => { setExecute(null); setView("freedom"); }}
+                          onExecuted={() => setExecNonce((n) => n + 1)} />
+            ) : tab === "Positions" ? (
+              <PositionTracker key={`${accountNonce}:${execNonce}`} intent={positionIntent}
+                               onIntentHandled={() => setPositionIntent(null)}
+                               onOpenTicket={openTicket} />
+            ) : (
+              <SettingsTab key={`settings:${accountNonce}`} lean demo={demo} modeBusy={modeBusy}
+                           onToggleDemo={toggleDemo}
+                           posture={posture} postureBusy={postureBusy}
+                           onTogglePosture={togglePosture}
+                           accountRegistry={accountRegistry} accountId={accountId}
+                           onSelectAccount={switchAccount}
+                           onAccountsChanged={loadAccounts} onLogout={logout} />
+            )}
+          </ErrorBoundary>
+        </main>
       </div>
     );
   }

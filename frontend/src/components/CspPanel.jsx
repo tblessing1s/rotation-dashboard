@@ -253,7 +253,7 @@ function PlacePut({ put, onDone, onWorking, skip }) {
   );
 }
 
-function AutoRoll() {
+export function AutoRoll() {
   const [s, setS] = React.useState(null);
   const [busy, setBusy] = React.useState(false);
   const [err, setErr] = React.useState(null);

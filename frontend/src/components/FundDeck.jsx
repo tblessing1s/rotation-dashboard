@@ -471,6 +471,20 @@ function SwapLine({ swaps }) {
   );
 }
 
+// The Freedom goals form (target, tax rate, paychecks…) — also on the Settings
+// screen, where it loads the settings alone instead of the whole deck.
+export function FreedomGoals() {
+  const [settings, setSettings] = React.useState(null);
+  const [err, setErr] = React.useState(null);
+  const load = React.useCallback(() => {
+    api.fundDeckSettings().then((d) => setSettings(d.settings)).catch((e) => setErr(e.message));
+  }, []);
+  React.useEffect(load, [load]);
+  if (err) return <div className="text-sm text-rose-300">{err}</div>;
+  if (!settings) return <div className="text-sm text-slate-500">Loading…</div>;
+  return <SettingsPanel key={JSON.stringify(settings)} settings={settings} onSaved={load} />;
+}
+
 function SettingsPanel({ settings, onSaved }) {
   const [vals, setVals] = React.useState(() =>
     Object.fromEntries(settings.map((s) => [s.key, s.value ?? ""])));
