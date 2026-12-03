@@ -405,6 +405,83 @@ def ex_dividend(ticker: str, today: date | None = None) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Early-assignment watch (#6) — display/notify only, never a trade
+# ---------------------------------------------------------------------------
+EARLY_HIGH_MIN = 0.05      # $/share of time value at or under which exercise is likely
+EARLY_WATCH_MIN = 0.15
+
+
+def early_assignment(*, strike: float, expiration: str, spot: float | None, mid: float | None,
+                     today: date, ex_date: str | None = None, dividend: float | None = None) -> dict:
+    """How likely the open put is to be exercised BEFORE expiration. PURE.
+
+    A put's holder gains by exercising early when it is in the money and its
+    remaining time value is worth less than the interest they'd earn on the strike
+    cash received now (carry = strike × r × days left / 365). An upcoming ex-dividend
+    date before expiration HOLDS them off: the dividend drops the price on the
+    ex-date, which the put gains, so they wait until after it. Early assignment is
+    not a loss for the flywheel — the block arrives sooner and all premium is kept —
+    so this only warns (have the cash; confirm it; plant the first call)."""
+    out = {"level": "none", "strike": strike, "expiration": expiration, "spot": spot, "mid": mid,
+           "ex_date": ex_date, "dividend": dividend}
+    if not spot or not strike:
+        return {**out, "level": "unknown", "why": "No price for the fund right now."}
+    try:
+        exp = date.fromisoformat(str(expiration)[:10])
+    except ValueError:
+        return {**out, "level": "unknown", "why": "Unreadable expiration."}
+    days = (exp - today).days
+    intrinsic = max(float(strike) - float(spot), 0.0)
+    out.update(days_left=days, intrinsic=round(intrinsic, 2))
+    if intrinsic <= 0 or days <= 0:
+        return {**out, "why": "Out of the money — no reason to exercise early."
+                if intrinsic <= 0 else "Expires today."}
+    if mid is None:
+        return {**out, "level": "unknown", "why": "No quote on the put right now."}
+    extrinsic = max(float(mid) - intrinsic, 0.0)
+    carry = float(strike) * config.RISK_FREE_RATE * days / 365.0
+    out.update(extrinsic=round(extrinsic, 2), carry=round(carry, 2))
+    ex_ahead = bool(ex_date) and today.isoformat() < str(ex_date) <= exp.isoformat()
+    if ex_ahead:
+        return {**out, "level": "low",
+                "why": (f"In the money by ${intrinsic:.2f}, but the ex-dividend date {ex_date} comes first — "
+                        "put holders usually wait until after it (the dividend drop helps their put). "
+                        "Watch from the day after.")}
+    if extrinsic <= max(carry, EARLY_HIGH_MIN):
+        level = "high"
+    elif extrinsic <= max(2 * carry, EARLY_WATCH_MIN):
+        level = "watch"
+    else:
+        level = "low"
+    why = {"high": (f"In the money by ${intrinsic:.2f} with only ${extrinsic:.2f} of time value left "
+                    f"(the holder earns about ${carry:.2f} of interest by exercising now) — the shares may "
+                    f"arrive before {exp.isoformat()}."),
+           "watch": (f"In the money by ${intrinsic:.2f}; ${extrinsic:.2f} of time value left — getting close "
+                     "to where exercising early pays the holder."),
+           "low": f"In the money by ${intrinsic:.2f}, but ${extrinsic:.2f} of time value keeps it alive."}[level]
+    return {**out, "level": level, "why": why,
+            "what_to_do": ("Nothing to trade: the cash is already set aside and you keep all the premium. "
+                           "If Schwab assigns it, confirm the assignment and plant the first call.")
+            if level in ("high", "watch") else None}
+
+
+def quote_for(contracts: list[dict], strike: float, expiration: str) -> float | None:
+    """The mid of one put in a parsed chain."""
+    c = next((x for x in contracts if str(x.get("expiration"))[:10] == str(expiration)[:10]
+              and abs(float(x.get("strike") or 0) - float(strike)) < 1e-6), None)
+    return _mid(c) if c else None
+
+
+def dividend_amount(ticker: str) -> float | None:
+    try:
+        import dividends
+        a = (dividends.cached_dividend(ticker) or {}).get("amount")
+        return float(a) if a else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+# ---------------------------------------------------------------------------
 # Campaigns (pure over the derived execution log)
 # ---------------------------------------------------------------------------
 def campaigns(executions: list[dict], tickers: set[str] | None = None) -> list[dict]:
@@ -557,6 +634,16 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
     action, why = decide_action(light, open_put, est_cash_ok)
     out.update(action=action, why=why, current_campaign=current)
     if action == "wait":
+        if open_put:
+            try:
+                spot, chain = (fetch_chain or _fetch_chain)(fund)
+                mid = quote_for(chain, open_put["strike"], open_put["expiration"])
+            except Exception:  # noqa: BLE001 — the watch is best-effort
+                spot, mid = price, None
+            out["early_assignment"] = early_assignment(
+                strike=open_put["strike"], expiration=open_put["expiration"], spot=spot or price, mid=mid,
+                today=today, ex_date=(out.get("ex_dividend") or {}).get("ex_date"),
+                dividend=dividend_amount(fund))
         return out
     # Sell a put (or need cash): read the chain for the concrete contract.
     try:

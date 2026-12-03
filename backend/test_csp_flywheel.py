@@ -356,3 +356,26 @@ def test_settings_api(tmp_path, monkeypatch):
     assert c.post("/api/index/csp/settings", json={"max_contracts": 0}).status_code == 400
     assert c.post("/api/index/csp/settings", json={"max_contracts": 3}).get_json() == {"max_contracts": 3}
     assert cf.max_contracts(log.load_state()) == 3
+
+
+def test_open_put_carries_the_early_assignment_watch(tmp_path, monkeypatch):
+    import account_gate
+    import config
+    import fund_deck
+    import index_metrics
+    import strategy_mode
+    monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(config, "STATE_PATH", str(tmp_path / "state.json"))
+    monkeypatch.setattr(index_metrics, "live", lambda st, deck=None: {
+        "next_block": {"target": "IWM"}, "funds": {"IWM": {"price": 215.0, "cadence": "weekly"}}})
+    monkeypatch.setattr(account_gate, "resolve_operating_cash", lambda st: {"amount": 30000.0})
+    monkeypatch.setattr(strategy_mode, "position_management_reserve", lambda st: 0.0)
+    monkeypatch.setattr(cf, "ex_dividend", lambda t, today=None: {"ex_date": None, "days": None})
+    monkeypatch.setattr(cf, "dividend_amount", lambda t: None)
+    monkeypatch.setattr(fund_deck, "current_regime", lambda: "green")
+    st = {"metadata": {}, "executions": [
+        {"id": "p1", "action": "put_opened", "ticker": "IWM", "strike": 220, "expiration": WEEKLY,
+         "contracts": 1, "premium_total": 400.0, "strategy": "csp_flywheel", "date": "2026-12-01T15:00:00Z"}]}
+    chain = [_c(220, WEEKLY, 5.00, 5.04, 0.95)]
+    out = cf.suggest(st, today=TODAY, fetch_chain=lambda t: (215.0, chain))
+    assert out["action"] == "wait" and out["early_assignment"]["level"] == "high"

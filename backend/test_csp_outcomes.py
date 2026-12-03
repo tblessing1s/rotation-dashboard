@@ -166,3 +166,63 @@ def test_inbox_offers_one_tap_confirm_for_a_reported_assignment(book):
                                "label": "Confirm the assignment"}
     # The "how did it end?" card is not ALSO shown for the same fund.
     assert not any("how did it end" in c["title"] for c in cards)
+
+
+# --- #6: early-assignment watch (warn, never trade) ------------------------------------
+D = date(2026, 12, 3)
+
+
+def _ea(**kw):
+    args = dict(strike=500.0, expiration="2026-12-11", spot=490.0, mid=10.02, today=D)
+    args.update(kw)
+    return cf.early_assignment(**args)
+
+
+def test_early_assignment_levels():
+    assert _ea(spot=505.0)["level"] == "none"                      # out of the money
+    hi = _ea()                                                     # $10 ITM, $0.02 time value
+    assert hi["level"] == "high" and hi["extrinsic"] == 0.02 and "what_to_do" in hi
+    assert "before 2026-12-11" in hi["why"]
+    assert hi["carry"] == 0.44                                     # 500 × 4% × 8/365
+    assert _ea(mid=10.40)["level"] == "high"                       # time value under the carry
+    assert _ea(mid=10.60)["level"] == "watch"                      # under twice the carry
+    assert _ea(mid=11.00)["level"] == "low"
+    # An ex-date before expiration holds the holder off until after it.
+    held = _ea(ex_date="2026-12-08")
+    assert held["level"] == "low" and "ex-dividend" in held["why"]
+    assert _ea(ex_date="2026-12-02")["level"] == "high"            # already passed
+    assert _ea(mid=None)["level"] == "unknown"
+
+
+def test_early_watch_pushes_once_and_feeds_the_inbox(book, monkeypatch):
+    import game
+    import logging_handler as log
+    sent = []
+    monkeypatch.setattr(co, "_notify", lambda st, title, body, t: sent.append(title))
+    monkeypatch.setattr(cf, "ex_dividend", lambda t, today=None: {"ex_date": None})
+    monkeypatch.setattr(cf, "dividend_amount", lambda t: None)
+    chain = [{"strike": 500.0, "expiration": "2026-11-27", "bid": 9.98, "ask": 10.04}]
+    today = date(2026, 11, 23)
+    out = co.early_watch(today, fetch_chain=lambda t: (490.0, chain))
+    assert out == [{"key": "IWM|500|2026-11-27", "level": "high"}]
+    assert sent == ["IWM 500 put may be assigned early"]
+    co.early_watch(today, fetch_chain=lambda t: (490.0, chain))
+    assert len(sent) == 1                                          # once per put
+    cards = co.watch_cards(log.load_state())
+    assert cards[0]["urgent"] and cards[0]["cta"]["scene"] == "farm"
+    metrics = {"next_block": {"target": "IWM"}, "blocks_owned_total": 0, "funds": {"IWM": {"price": 490.0}}}
+    titles = [c["title"] for c in game._csp_cards(log.load_state(), metrics, "red", 60000.0, today)]
+    assert "IWM 500 put may be assigned early" in titles
+    # Out of the money again: the card goes away.
+    co.early_watch(today, fetch_chain=lambda t: (510.0, chain))
+    assert co.watch_cards(log.load_state()) == []
+
+
+def test_early_watch_never_places(book, monkeypatch):
+    import executor
+    monkeypatch.setattr(co, "_notify", lambda *a: None)
+    monkeypatch.setattr(cf, "ex_dividend", lambda t, today=None: {"ex_date": None})
+    monkeypatch.setattr(executor, "_place_live", lambda *a, **k: pytest.fail("the watch placed an order"))
+    monkeypatch.setattr(executor, "execute", lambda *a, **k: pytest.fail("the watch booked something"))
+    chain = [{"strike": 500.0, "expiration": "2026-11-27", "bid": 9.98, "ask": 10.04}]
+    co.early_watch(date(2026, 11, 23), fetch_chain=lambda t: (490.0, chain))

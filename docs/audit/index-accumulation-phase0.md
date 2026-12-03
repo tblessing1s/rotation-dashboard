@@ -1900,3 +1900,18 @@ would always favour deeper strikes). Also shows the real puts' outcomes from the
 log. Display only: CAPTURE_PCT and LADDER are untouched (a test pins them equal to
 the shadow's "live" row); graduating a different rule is a reviewed change.
 Caveats shown in the panel: small sample, model prices, daily vs per-minute checks.
+
+**Flywheel early-assignment watch (2026-12-03).** `csp_flywheel.early_assignment`
+(pure) + `csp_outcomes.early_watch` (scheduler, with the outcomes tick, weekdays
+09:30–16:15 ET, per account). A put holder gains by exercising early when the put
+is in the money and its remaining time value is worth less than the interest on
+the strike cash received now: carry = strike × RISK_FREE_RATE × days left / 365.
+Levels: time value ≤ max(carry, $0.05) → HIGH; ≤ max(2 × carry, $0.15) → WATCH;
+else low. An ex-dividend date between today and expiration holds it LOW — the
+dividend drop on the ex-date helps the holder's put, so they wait until after it
+(this is the "puts are assigned after the ex-date" note, made concrete). Shown on
+the open put in the Seed bed (live quote), as a 📬 card (urgent when high) from
+the last scheduled read (`metadata.csp_early_watch`), and pushed ONCE per put when
+it turns high. Warn only: early assignment still delivers the block with every
+dollar of premium kept, and the no-defensive-put-roll rule stands — the message
+is "the cash is set aside; confirm the assignment; plant the first call".

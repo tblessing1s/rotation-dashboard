@@ -157,6 +157,73 @@ def auto_expire(today: date | None = None) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
+# Early-assignment watch (#6): warn, never trade
+# ---------------------------------------------------------------------------
+WATCH_KEY = "csp_early_watch"
+
+
+def early_watch(today: date | None = None, fetch_chain=None) -> list[dict]:
+    """Check every open flywheel put (active account) for early-assignment risk;
+    keep the latest read in metadata for the inbox and push ONCE per put when it
+    turns high. Index mode only. Places nothing."""
+    import strategy_mode
+    import fund_deck
+    state = log.load_state()
+    if not strategy_mode.is_index(state):
+        return []
+    today = today or datetime.now(ET).date()
+    tickers = {f["ticker"] for g in fund_deck.fund_sets(state) for f in g["funds"]}
+    prev = dict((state.get("metadata") or {}).get(WATCH_KEY) or {})
+    seen: dict[str, dict] = {}
+    out = []
+    for c in cf.campaigns(log.derived_executions(state), tickers):
+        put = c.get("open_put")
+        if c["status"] != "open" or not put or str(put["expiration"])[:10] < today.isoformat():
+            continue
+        t = c["ticker"]
+        key = f"{t}|{put['strike']:g}|{str(put['expiration'])[:10]}"
+        try:
+            spot, chain = (fetch_chain or cf._fetch_chain)(t)
+            mid = cf.quote_for(chain, put["strike"], put["expiration"])
+        except Exception as e:  # noqa: BLE001
+            logger.warning("early watch: %s chain unavailable: %s", t, e)
+            if key in prev:
+                seen[key] = prev[key]
+            continue
+        r = cf.early_assignment(strike=put["strike"], expiration=put["expiration"], spot=spot, mid=mid,
+                                today=today, ex_date=cf.ex_dividend(t, today).get("ex_date"),
+                                dividend=cf.dividend_amount(t))
+        notified = bool((prev.get(key) or {}).get("notified"))
+        if r["level"] == "high" and not notified:
+            n = int(put.get("contracts") or 1)
+            _notify(state, f"{t} {put['strike']:g} put may be assigned early",
+                    f"{r['why']} {r['what_to_do']}"
+                    + (f" ({n} contracts = {n * config.SHARES_PER_LOT} shares.)" if n > 1 else ""), t)
+            notified = True
+        seen[key] = {**r, "ticker": t, "contracts": put.get("contracts") or 1,
+                     "checked": today.isoformat(), "notified": notified}
+        out.append({"key": key, "level": r["level"]})
+    log.mutate_state(lambda st: st.setdefault("metadata", {}).__setitem__(WATCH_KEY, seen))
+    return out
+
+
+def watch_cards(state: dict) -> list[dict]:
+    """Inbox cards for puts the watch rates high / watch (read from metadata)."""
+    cards = []
+    for key, r in sorted(((state.get("metadata") or {}).get(WATCH_KEY) or {}).items()):
+        if r.get("level") not in ("high", "watch"):
+            continue
+        t = r.get("ticker") or key.split("|")[0]
+        high = r["level"] == "high"
+        cards.append({"id": f"csp-early-{key}", "kind": "csp", "urgent": high,
+                      "title": (f"{t} {float(r['strike']):g} put may be assigned early" if high else
+                                f"Watch: {t} {float(r['strike']):g} put is near early assignment"),
+                      "body": f"{r.get('why', '')} {r.get('what_to_do') or ''}".strip(),
+                      "cta": {"type": "scene", "scene": "farm", "label": "See the put", "ticker": t}})
+    return cards
+
+
+# ---------------------------------------------------------------------------
 # Assigned: one tap
 # ---------------------------------------------------------------------------
 def pending_assignments(state: dict | None = None) -> list[dict]:

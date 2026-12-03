@@ -224,6 +224,30 @@ function AutoRoll() {
   );
 }
 
+// Early-assignment watch on the open put (warn only — nothing trades).
+const EARLY_TONE = {
+  high: { box: "border-amber-400/70 bg-amber-950/40", tag: "⚠️ May be assigned early" },
+  watch: { box: "border-amber-700/60 bg-amber-950/20", tag: "👀 Watch: near early assignment" },
+  low: { box: "border-white/10 bg-slate-950/50", tag: "Early assignment: unlikely" },
+};
+function EarlyWatch({ r }) {
+  if (!r || r.level === "none" || r.level === "unknown") return null;
+  const t = EARLY_TONE[r.level] || EARLY_TONE.low;
+  return (
+    <div className={`mt-2 rounded-lg border p-2 text-[12px] text-slate-200 ${t.box}`}>
+      <div className="font-semibold">{t.tag}</div>
+      <div className="text-slate-300">{r.why}</div>
+      {r.what_to_do && <div className="mt-0.5 text-slate-400">{r.what_to_do}</div>}
+      {r.extrinsic != null && (
+        <div className="mt-0.5 text-[11px] text-slate-500">
+          time value {usd2(r.extrinsic)} vs interest on the strike {usd2(r.carry)} · {r.days_left} day{r.days_left === 1 ? "" : "s"} left
+          {r.ex_date ? ` · ex-dividend ${r.ex_date}` : ""}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // The cap on contracts per put; the suggestion sizes to what free cash secures, up to it.
 function MaxContracts({ sizing, limit, onDone }) {
   const [busy, setBusy] = React.useState(false);
@@ -307,6 +331,7 @@ export default function CspPanel({ onOpenTicket, onChanged }) {
             Expired worthless? It records itself once Schwab confirms the put is gone after expiry.
           </div>
         )}
+        {op && <EarlyWatch r={data.early_assignment} />}
         {(data.action === "sell_put" || data.action === "need_cash") && put && (
           <div className="mt-2">
             <div className="text-lg font-black text-slate-100">

@@ -415,6 +415,10 @@ def _csp_cards(state, metrics, light, spendable, today) -> list[dict]:
     except Exception:  # noqa: BLE001
         pass
     assigned_now = {c["cta"]["ticker"] for c in cards}
+    try:
+        cards += [c for c in csp_outcomes.watch_cards(state) if c["cta"]["ticker"] not in assigned_now]
+    except Exception:  # noqa: BLE001
+        pass
     cur = next((c for c in brief["campaigns"] if c["ticker"] == fund and c["status"] == "open"), None)
     op = (cur or {}).get("open_put")
     if op:

@@ -720,6 +720,10 @@ def _maybe_csp_outcomes(now: datetime) -> None:
             import csp_outcomes
             for r in csp_outcomes.auto_expire(now.date()):
                 logger.info("csp outcomes (%s): %s", _account_label(account_id), r)
+            # Early-assignment watch: weekdays in market hours (it reads the chain).
+            if now.weekday() < 5 and "09:30" <= now.strftime("%H:%M") <= "16:15":
+                for r in csp_outcomes.early_watch(now.date()):
+                    logger.info("csp early watch (%s): %s", _account_label(account_id), r)
         except Exception as e:  # noqa: BLE001 — never kill the scheduler thread
             logger.error("csp outcomes failed for account %s: %s", _account_label(account_id), e)
 

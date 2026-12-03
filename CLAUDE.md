@@ -167,7 +167,12 @@ Match the surrounding style; don't introduce a linter unless asked.
   `executor.book_flywheel_put_expired`; an assignment Schwab reports is one tap
   (`adopt_assignment`) — never auto-booked. Ingestion now persists
   `assignment_proposals` / `unrecognized_put_activity` (the PUT_ASSIGNED alert
-  reads them). The flywheel SCOREBOARD (`index_scoreboard.py`, Farm, zero
+  reads them). An EARLY-ASSIGNMENT WATCH (`csp_flywheel.early_assignment`,
+  pure; `csp_outcomes.early_watch` every 30 min in market hours) rates each open
+  put: ITM with time value ≤ the interest on the strike (strike × r × days/365)
+  = high, ≤ 2× = watch; an ex-dividend date before expiry holds it low (holders
+  wait until after it). Seed bed banner, 📬 card, one push per put when high —
+  warn only, never a trade or a defensive roll. The flywheel SCOREBOARD (`index_scoreboard.py`, Farm, zero
   authority) numbers each fund's shares in arrival order into 100-share blocks
   and attributes premium to them — an assigned campaign's net put premium to the
   shares it delivered, each realized call split across the blocks held that day —
