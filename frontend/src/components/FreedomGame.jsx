@@ -16,6 +16,7 @@ import IndexShadow from "./IndexShadow.jsx";
 import { FundCardProvider, FundLink } from "./FundCard.jsx";
 import CspPanel from "./CspPanel.jsx";
 import CallAutoRoll from "./CallAutoRoll.jsx";
+import PremiumChart from "./PremiumChart.jsx";
 import Scoreboard from "./Scoreboard.jsx";
 
 // The Cashflow game (index accumulation, Step 7). Blocks are how you get out of
@@ -459,7 +460,10 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate, onOpen
       <div className="space-y-3">
         <SceneTitle icon="🌾" title="The Farm"
                     sub="Where you act: the scoreboard, what's at each stage of the flywheel, then the puts and the calls." />
-        <Panel title="🏁 Flywheel scoreboard"><Scoreboard s={g.scoreboard} /></Panel>
+        <Panel title="🏁 Flywheel scoreboard">
+          <Scoreboard s={g.scoreboard} />
+          {g.scoreboard?.weekly && <div className="mt-2"><PremiumChart weeks={g.scoreboard.weekly} /></div>}
+        </Panel>
         <Panel title="🛞 Your flywheel"
                right={g.flywheel?.actions ? <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[11px] font-bold text-slate-950">{g.flywheel.actions} to do</span> : null}>
           <FlywheelStages f={g.flywheel} stage={g.csp?.stage} fund={g.csp?.fund} scoreboard={g.scoreboard} />

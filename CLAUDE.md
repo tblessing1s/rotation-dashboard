@@ -216,7 +216,7 @@ Match the surrounding style; don't introduce a linter unless asked.
   and attributes premium to them — an assigned campaign's net put premium to the
   shares it delivered, each realized call split across the blocks held that day —
   for % of each block paid by premium, weeks per block and "free shares"
-  (all premium ÷ today's price). The SHADOW CHECK (`csp_shadow.py`, Seed bed, zero
+  (all premium ÷ today's price), plus `weekly` — 16 weeks of puts/calls premium, a 4-week average and blocks completed, drawn by `PremiumChart.jsx` under it. The SHADOW CHECK (`csp_shadow.py`, Seed bed, zero
   authority) replays the 80% roll point (vs 50/65/90/hold) and the light ladder
   (vs flat 0.30/0.45/0.50) over the fund's last year: lights recomputed from
   SPY via `regime_genius.compute_trace`, Black–Scholes prices (IV = realized ×

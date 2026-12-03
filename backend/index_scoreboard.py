@@ -210,6 +210,48 @@ def scoreboard(state: dict, tickers, prices: dict[str, float] | None = None,
             "weeks_per_block_recent": round(sum(recent) / len(recent), 1) if recent else None,
             "assigned_blocks": sum(1 for b in blocks if b["how"] == "assigned"),
         },
+        "weekly": weekly(camps, [(d, a) for f in funds.values() for d, a in f["calls"]],
+                         [_day(b["complete"]) for b in blocks], today),
         "note": "Premium = flywheel put premium (net) + realized covered calls (net of intrinsic "
                 "covered). Dividends are shown beside it, not counted as premium.",
     }
+
+
+WEEKS_SHOWN = 16
+
+
+def weekly(camps: list[dict], calls: list[tuple], block_days: list, today: date,
+           n: int = WEEKS_SHOWN) -> list[dict]:
+    """Premium per week (Monday-keyed), the same lines as the totals: each flywheel
+    put's premium − commission on the day it opened, its buy-back debit on the day
+    it closed; each realized covered call on its day. Plus the blocks completed
+    that week and a trailing 4-week average of the total. PURE."""
+    from datetime import timedelta
+    monday = lambda d: d - timedelta(days=d.weekday())  # noqa: E731
+    this = monday(today)
+    weeks = [this - timedelta(weeks=k) for k in range(n - 1, -1, -1)]
+    row = {w: {"puts": 0.0, "calls": 0.0, "blocks": 0} for w in weeks}
+    for c in camps:
+        for p in c.get("puts") or []:
+            d = _day(p.get("opened"))
+            if d and monday(d) in row:
+                row[monday(d)]["puts"] += float(p.get("premium") or 0) - float(p.get("commission") or 0)
+            d2 = _day(p.get("closed"))
+            if d2 and p.get("debit") and monday(d2) in row:
+                row[monday(d2)]["puts"] -= float(p["debit"])
+    for d, amt in calls:
+        if d and monday(d) in row:
+            row[monday(d)]["calls"] += float(amt)
+    for d in block_days:
+        if d and monday(d) in row:
+            row[monday(d)]["blocks"] += 1
+    out, totals = [], []
+    for w in weeks:
+        r = row[w]
+        tot = r["puts"] + r["calls"]
+        totals.append(tot)
+        last4 = totals[-4:]
+        out.append({"week": w.isoformat(), "puts": round(r["puts"], 2), "calls": round(r["calls"], 2),
+                    "total": round(tot, 2), "blocks": r["blocks"],
+                    "avg4": round(sum(last4) / len(last4), 2), "current": w == this})
+    return out

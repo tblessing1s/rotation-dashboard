@@ -2091,3 +2091,12 @@ credit→debit flip. One attempt per call per 30 min; never while the fund has a
 order working; the stale-order sweep cancels an unfilled one and
 `settle_pending_orders` books a fill. Each placement is pushed; the last ten
 attempts show under the switch.
+
+**Weekly premium chart (2026-12-03, flywheel next round #5).** `index_scoreboard.weekly`
+(zero authority, display only) buckets the last 16 weeks Monday-keyed: puts net of
+commission on the day opened (a buy-back debit on the day closed), calls as realized
+`close_short` amounts; `avg4` is the trailing 4-week mean, `blocks` the blocks
+completed that week. `PremiumChart.jsx` under the Farm scoreboard: stacked bars (puts
+#338ced, calls #e76624 — validated on the dark surface), a dashed 4-week average, 🧱
+over weeks a block completed (not a second line — that would need a second axis), a
+tap tooltip and a table view.
