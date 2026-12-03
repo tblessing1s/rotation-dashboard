@@ -128,10 +128,16 @@ Match the surrounding style; don't introduce a linter unless asked.
   (the default), and the **Dashboard** tabs; anything Freedom opens (a ticket,
   Positions, Settings) switches to the Dashboard. The Fund Deck lives inside
   Freedom (its 🃏 Deck scene; `?tab=Fund Deck` links open it), and any fund
-  ticker in Freedom is a `FundLink` that opens that fund's card (`FundCard.jsx`). Index tabs come first, and in index mode the
-  single-stock tabs (Recommendations, Scan, Day Trade, Calibration) are hidden
-  (`SINGLE_STOCK_TABS` in `App.jsx`; display only — the mode is the operator's
-  Settings switch). Schwab cash deposits on the transactions feed
+  ticker in Freedom is a `FundLink` that opens that fund's card (`FundCard.jsx`). An INDEX book is run from Freedom alone: its HUD
+  carries the account switcher (`AccountSwitcher always compact`, with "Add another
+  account") and a ⚙️ Settings button, and the non-Freedom view is a slim
+  Settings-only shell (`indexMode` branch in `App.jsx`, `LEAN_TABS`): Settings
+  (`SettingsTab lean` adds Automation — the Autopilot master switch + put/call
+  auto-roll —, Freedom goals and the Trade log), plus Positions / the order ticket
+  only when Freedom sends you there. Old dashboard tabs map onto Freedom
+  (`LEAN_REDIRECT`: Payouts, P/L, Overview → the Bank; History → Settings' Trade
+  log). Single-stock books keep the full dashboard (display only — the mode is the
+  operator's Settings switch). Schwab cash deposits on the transactions feed
   (`transaction_ingest.DEPOSIT_TYPES`) are only ever OFFERED as contributions in
   the Freedom inbox (`index_deposits.py`) — booked on the operator's tap, never
   automatically. The CSP flywheel (`csp_flywheel.py`, Freedom's Farm "Seed bed")

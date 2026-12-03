@@ -333,7 +333,7 @@ function readScene() {
 }
 
 // The heads-up display: who you are, how far along, and the inbox of decisions.
-function Hud({ g, onInbox, onOpenDashboard }) {
+function Hud({ g, onInbox, onOpenDashboard, lean, accountSwitcher }) {
   const p = g.progression || {};
   const flame = g.achievements?.streaks?.credit_roll_weeks || 0;
   const todo = g.cards.length + (g.deposits?.length || 0);
@@ -362,13 +362,15 @@ function Hud({ g, onInbox, onOpenDashboard }) {
             </span>
           )}
         </button>
-        <button type="button" onClick={onOpenDashboard} aria-label="Open the dashboard" title="Dashboard"
+        <button type="button" onClick={onOpenDashboard} aria-label={lean ? "Open settings" : "Open the dashboard"}
+                title={lean ? "Settings" : "Dashboard"}
                 className="flex h-11 shrink-0 flex-col items-center justify-center rounded-xl bg-slate-800 px-2 text-slate-200">
-          <span className="text-lg leading-none">📊</span>
-          <span className="text-[9px] font-semibold text-slate-400">Dashboard</span>
+          <span className="text-lg leading-none">{lean ? "⚙️" : "📊"}</span>
+          <span className="text-[9px] font-semibold text-slate-400">{lean ? "Settings" : "Dashboard"}</span>
         </button>
       </div>
-      <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
+      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+        {accountSwitcher}
         <span className="shrink-0 rounded-full bg-emerald-500/15 px-2 py-0.5 font-semibold text-emerald-200">💰 {money(g.freedom?.passive)}/mo</span>
         <span className="shrink-0 rounded-full bg-sky-500/15 px-2 py-0.5 text-sky-200">▦ {g.freedom?.blocks_owned ?? 0} of {g.freedom?.blocks_needed ?? "?"} blocks</span>
         <span className="shrink-0 rounded-full bg-white/5 px-2 py-0.5 text-slate-200">◎ {fmt(g.freedom?.gauge_pct, 0)}% free</span>
@@ -419,7 +421,8 @@ function TurnSheet({ open, onClose, children, count }) {
   );
 }
 
-export default function FreedomGame({ onOpenTicket, onAction, onNavigate, onOpenDashboard, banner }) {
+export default function FreedomGame({ onOpenTicket, onAction, onNavigate, onOpenDashboard, banner,
+                                     lean = false, accountSwitcher = null }) {
   const { data, error, loading, reload } = useApi(() => api.indexGame(), []);
   const [news, clearNews] = useUnlocks(data?.progression, getActiveAccount());
   const [scene, setSceneState] = React.useState(readScene);
@@ -563,7 +566,8 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate, onOpen
     <div className={`flex min-h-screen flex-col bg-gradient-to-b ${sc.bg}`}>
       <header className="sticky top-0 z-40 border-b border-white/10 bg-slate-950/90 backdrop-blur">
         <div className="mx-auto max-w-5xl">
-          <Hud g={g} onInbox={() => setInbox(true)} onOpenDashboard={onOpenDashboard} />
+          <Hud g={g} onInbox={() => setInbox(true)} onOpenDashboard={onOpenDashboard}
+               lean={lean} accountSwitcher={accountSwitcher} />
           <nav aria-label="Freedom" className="px-2 pb-1.5">
             <div className="flex justify-between gap-1">
               {SCENES.map((x) => (

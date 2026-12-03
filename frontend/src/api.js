@@ -641,6 +641,7 @@ export const api = {
   strategyMode: () => request("/api/strategy-mode"),
   setStrategyMode: (mode) =>
     request("/api/strategy-mode", { method: "POST", body: JSON.stringify({ mode }) }),
+  fundDeckSettings: () => request("/api/fund-deck/settings"),
   saveFundDeckSettings: (values) =>
     request("/api/fund-deck/settings", { method: "POST", body: JSON.stringify({ values }) }),
   saveFundDeckFunds: (sets) =>

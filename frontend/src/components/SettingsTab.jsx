@@ -5,6 +5,10 @@ import LiveTradingSwitch from "./LiveTradingSwitch.jsx";
 import { AlertSettings } from "./AlertsPanel.jsx";
 import DataHealth from "./DataHealth.jsx";
 import AccountsPanel from "./AccountsPanel.jsx";
+import HistoryTab from "./HistoryTab.jsx";
+import CallAutoRoll from "./CallAutoRoll.jsx";
+import { AutoRoll as PutAutoRoll } from "./CspPanel.jsx";
+import { FreedomGoals } from "./FundDeck.jsx";
 
 // Settings, in the order they matter on a trading day: the two switches that
 // change what the app DOES (posture, live trading) are always in view; the
@@ -113,9 +117,42 @@ function StrategyModeRow() {
   );
 }
 
+// The Autopilot master switch, for index-mode books (whose Recommendations tab,
+// where the full autopilot pop-up lives, is hidden). It only turns every
+// unattended action on or off; each auto-roll still needs its own switch below.
+function AutopilotRow() {
+  const [s, setS] = React.useState(null);
+  const [busy, setBusy] = React.useState(false);
+  const [err, setErr] = React.useState(null);
+  React.useEffect(() => { api.getAutopilot().then(setS).catch((e) => setErr(e.message)); }, []);
+  const on = s ? s.enabled !== false : false;
+  const toggle = async () => {
+    if (!on && !window.confirm("Turn Autopilot on? Only the auto-rolls you switch on below will act on their own (and only with Live trading on).")) return;
+    setBusy(true); setErr(null);
+    try {
+      setS(await api.setAutopilot(!on));
+      window.dispatchEvent(new Event("cfm:autopilot-changed"));
+    } catch (e) { setErr(e.message); } finally { setBusy(false); }
+  };
+  return (
+    <div>
+      <ToggleRow
+        title="Autopilot"
+        desc="The master switch for anything the app does on its own. Off = nothing acts unattended, whatever is switched on below."
+        on={on} busy={busy || !s} onToggle={toggle}
+        onLabel="On" offLabel={s ? "Off" : "Autopilot…"}
+        onTone="border-emerald-500/50 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
+        offTone="border-slate-700 bg-slate-800/60 text-slate-300 hover:bg-slate-800"
+        trackOn="bg-emerald-500/70"
+      />
+      {err && <div className="pb-2 text-xs text-rose-300">{err}</div>}
+    </div>
+  );
+}
+
 export default function SettingsTab({ demo, modeBusy, onToggleDemo, posture, postureBusy,
                                      onTogglePosture, accountRegistry, accountId,
-                                     onSelectAccount, onAccountsChanged, onLogout }) {
+                                     onSelectAccount, onAccountsChanged, onLogout, lean = false }) {
   const [summary, setSummary] = React.useState(null);
   React.useEffect(() => {
     api.accountsSummary(true).then(setSummary).catch(() => setSummary(null));
@@ -160,6 +197,20 @@ export default function SettingsTab({ demo, modeBusy, onToggleDemo, posture, pos
       </Card>
       <LiveTradingSwitch />
 
+      {lean && (
+        <Section id="automation" title="Automation" summary="autopilot · put & call auto-roll" defaultOpen>
+          <div className="divide-y divide-slate-800"><AutopilotRow key={accountId} /></div>
+          <PutAutoRoll key={`put-${accountId}`} />
+          <CallAutoRoll key={`call-${accountId}`} />
+        </Section>
+      )}
+
+      {lean && (
+        <Section id="goals" title="Freedom goals" summary="target · tax rate · paychecks · bonuses">
+          <FreedomGoals key={accountId} />
+        </Section>
+      )}
+
       <Section id="accounts" title="Accounts & Schwab connection" summary={accountSummary}
                defaultOpen={accounts.length > 1}>
         <AccountsPanel registry={accountRegistry} summary={summary} activeId={accountId}
@@ -170,6 +221,12 @@ export default function SettingsTab({ demo, modeBusy, onToggleDemo, posture, pos
                summary="push · email · which alerts fire">
         <AlertSettings />
       </Section>
+
+      {lean && (
+        <Section id="tradelog" title="Trade log" summary="every logged fill · corrections · restore a removed entry">
+          <HistoryTab key={accountId} />
+        </Section>
+      )}
 
       <Section id="diagnostics" title="Diagnostics"
                summary="data sources · universe">
