@@ -2040,3 +2040,13 @@ Seed bed shows avg paid vs model, the median ratio and a per-fill table. With at
 least 3 fills (`MIN_REAL_FILLS`) the whole replay runs again at the median real ratio
 ("calibrated", cached per fund/day/ratio) with its own verdict. Still zero authority:
 neither run changes `CAPTURE_PCT` or `LADDER`.
+
+**Idle-cash nudge (2026-12-03, flywheel next #5).** When the cash above the reserve
+can't secure one contract of the next block's put, the flywheel Cash stage carries
+`game.idle_cash_nudge` (pure, advisory): how many days the cash has sat with no put
+working (since the last flywheel put closed or was assigned), and when the money
+coming in covers the shortfall — weeks = shortfall ÷ the trailing weekly inflow
+(paychecks + call income + dividends; bonuses excluded, as everywhere), the Friday of
+that week, and the paydays before it at the paycheck cadence (median gap of the last
+paycheck dates). "Cash idle 20 days. 2 more paychecks → first IWM put ~Dec 18." It is
+shown on the Cash card and carried into the Saturday recap's Monday line.

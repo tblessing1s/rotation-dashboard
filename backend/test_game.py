@@ -433,3 +433,27 @@ def test_flywheel_cash_stage_spreads_leftover_cash_across_funds():
     w = _stages(spendable=12000.0, camps=[camp], funds=funds, order=["IWM", "DIA", "XLF"])["stages"]["cash"]
     assert "already working" in w["note"] and w["action"]["label"] == "Sell 1 DIA put"
     assert _stages(spendable=5000.0, funds=funds, order=["XLF"])["stages"]["cash"]["spread"] == []
+
+
+def test_idle_cash_nudge_projects_the_next_put():
+    from datetime import date as d
+    camps = [{"ticker": "SPY", "status": "assigned", "puts": [{"closed": "2026-11-13"}]}]
+    pays = ["2026-11-06", "2026-11-20"]                       # every 14 days → next 12-04, 12-18
+    n = game.idle_cash_nudge(short_by=9000.0, fund="IWM", camps=camps, today=d(2026, 12, 3),
+                             inflow={"weekly": 3500.0, "paydays": pays})
+    assert (n["weeks"], n["eta"], n["paychecks"], n["idle_days"]) == (3, "2026-12-18", 2, 20)
+    assert n["first"] and n["label"] == "Cash idle 20 days. 2 more paychecks → first IWM put ~Dec 18."
+    # An open put anywhere means the cash isn't idle; no paydays → weeks of inflow.
+    busy = [{"ticker": "IWM", "status": "open", "open_put": {"strike": 1}, "puts": []}]
+    m = game.idle_cash_nudge(short_by=1000.0, fund="IWM", camps=busy, today=d(2026, 12, 3),
+                             inflow={"weekly": 600.0})
+    assert m["idle_days"] is None and m["label"] == "~2 weeks of inflow → next IWM put ~Dec 11."
+    none = game.idle_cash_nudge(short_by=1000.0, fund="IWM", camps=[], today=d(2026, 12, 3), inflow={})
+    assert none["eta"] is None and "No regular inflow" in none["label"]
+    assert game.idle_cash_nudge(short_by=0, fund="IWM", camps=[], today=d(2026, 12, 3), inflow={}) is None
+
+
+def test_short_cash_stage_carries_the_nudge():
+    from datetime import date as d
+    c = _stages(spendable=5000.0, inflow={"weekly": 4250.0}, today=d(2026, 12, 3))["stages"]["cash"]
+    assert c["nudge"]["weeks"] == 4 and c["note"].endswith("→ first IWM put ~Dec 25.")

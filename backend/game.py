@@ -349,11 +349,71 @@ def recent_light_change(today: date) -> dict | None:
     return None
 
 
+def _next_friday(d: date) -> date:
+    return d + timedelta(days=(4 - d.weekday()) % 7)
+
+
+def idle_cash_nudge(*, short_by: float | None, fund: str | None, camps: list[dict], inflow: dict,
+                    today: date) -> dict | None:
+    """When the cash can't secure one contract of the next block's put yet: how long
+    it has sat with no put working, and when the money coming in should cover it.
+    PURE, advisory.
+
+      idle_days — days since the last flywheel put closed or was assigned with no
+                  put open since (None when a put is open or none was ever sold);
+      weeks/eta — short_by ÷ the weekly inflow (paychecks + call income +
+                  dividends, the trailing average), the Friday of that week;
+      paychecks — paydays between now and then at the paycheck cadence (median
+                  gap of the last paycheck dates), when there are at least two."""
+    if not short_by or short_by <= 0 or not fund:
+        return None
+    if any(c.get("status") == "open" and c.get("open_put") for c in camps):
+        idle_since = None
+    else:
+        ends = [p.get("closed") for c in camps for p in c.get("puts") or [] if p.get("closed")]
+        idle_since = max(ends) if ends else None
+    idle_days = (today - date.fromisoformat(idle_since[:10])).days if idle_since else None
+    weekly = float(inflow.get("weekly") or 0)
+    first = not any(c.get("ticker") == fund for c in camps)
+    out = {"short_by": round(short_by, 2), "idle_since": idle_since, "idle_days": idle_days,
+           "weekly_inflow": round(weekly, 2), "first": first, "weeks": None, "eta": None, "paychecks": None}
+    if weekly > 0:
+        weeks = math.ceil(short_by / weekly)
+        eta = _next_friday(today + timedelta(days=7 * (weeks - 1)))
+        out.update(weeks=weeks, eta=eta.isoformat())
+        pays = sorted({d for d in inflow.get("paydays") or [] if d})
+        if len(pays) >= 2:
+            ds = [date.fromisoformat(d[:10]) for d in pays[-6:]]
+            gap = sorted((b - a).days for a, b in zip(ds, ds[1:]))[(len(ds) - 2) // 2]
+            if gap >= 5:
+                nxt, n = ds[-1], 0
+                while True:
+                    nxt += timedelta(days=gap)
+                    if nxt > eta:
+                        break
+                    if nxt > today:
+                        n += 1
+                out["paychecks"] = n
+    what = f"{'first' if first else 'next'} {fund} put"
+    if out["eta"]:
+        when = date.fromisoformat(out["eta"]).strftime("%b %-d")
+        lead = (f"{out['paychecks']} more paycheck{'s' if out['paychecks'] != 1 else ''}"
+                if out["paychecks"] else f"~{out['weeks']} week{'s' if out['weeks'] != 1 else ''} of inflow")
+        label = f"{lead} → {what} ~{when}."
+    else:
+        label = f"No regular inflow yet to project the {what}."
+    if idle_days and idle_days >= 7:
+        label = f"Cash idle {idle_days} days. " + label
+    out["label"] = label
+    return out
+
+
 def flywheel_stages(*, cash: float | None, reserve: float | None, spendable: float | None,
                     fund: str | None, fund_price: float | None, max_contracts: int,
                     camps: list[dict], pending_assignments: list[dict], early_watch: dict,
                     working_entries: list[dict], funds: dict[str, dict], field: dict,
-                    light: str | None, order: list[str] | None = None) -> dict:
+                    light: str | None, order: list[str] | None = None,
+                    inflow: dict | None = None, today: date | None = None) -> dict:
     """What sits at each stage of the flywheel right now, and where the operator
     can act. PURE, advisory: every "action" only points at the Farm section that
     does it (the Seed bed or the Option Field); nothing here trades.
@@ -407,6 +467,11 @@ def flywheel_stages(*, cash: float | None, reserve: float | None, spendable: flo
                                 "target": "seedbed"}
     elif per and spendable is not None:
         cash_stage["note"] = f"${cash_stage['short_by']:,.0f} more frees up one {fund} contract."
+        nudge = idle_cash_nudge(short_by=cash_stage["short_by"], fund=fund, camps=camps,
+                                inflow=inflow or {}, today=today or date.today())
+        if nudge:
+            cash_stage["nudge"] = nudge
+            cash_stage["note"] += " " + nudge["label"]
 
     puts_stage = {"open": [{k: p.get(k) for k in ("ticker", "strike", "expiration", "contracts", "premium")}
                            for p in open_puts],
@@ -570,8 +635,9 @@ def _deposits(state: dict) -> list[dict]:
         return []
 
 
-def _stages(state, metrics, funds, field, light, cash, reserve, spendable) -> dict | None:
+def _stages(state, metrics, funds, field, light, cash, reserve, spendable, today=None) -> dict | None:
     try:
+        import index_ledger
         import csp_flywheel
         import csp_outcomes
         import fund_deck
@@ -587,7 +653,11 @@ def _stages(state, metrics, funds, field, light, cash, reserve, spendable) -> di
             early_watch=meta.get(csp_outcomes.WATCH_KEY) or {},
             working_entries=list((meta.get("csp_entry_orders") or {}).values()),
             funds=funds, field=field, light=light,
-            order=csp_flywheel.fund_order(metrics, tickers))
+            order=csp_flywheel.fund_order(metrics, tickers),
+            inflow={"weekly": (metrics.get("weekly_inflow") or {}).get("average"),
+                    "paydays": [r["date"] for r in index_ledger.ledger(state)["contributions"]["records"]
+                                if r.get("kind") == "paycheck"]},
+            today=today)
     except Exception as e:  # noqa: BLE001 — the game never fails on this panel
         return {"error": str(e)}
 
@@ -693,7 +763,7 @@ def view(state: dict | None = None, today: date | None = None) -> dict:
         "block_cards": block_cards(state, funds, legs_by_t),
         "field": field,
         "flywheel": _stages(state, metrics, funds, field, deck.get("regime"), cash_amt,
-                            float(reserve) if reserve is not None else None, spendable),
+                            float(reserve) if reserve is not None else None, spendable, today),
         "board": board(state, funds=funds, next_block=metrics.get("next_block"),
                        blocks_needed=(owned + to_free) if to_free is not None else None,
                        gross_target=fr.get("gross_monthly_target"),

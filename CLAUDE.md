@@ -197,7 +197,7 @@ Match the surrounding style; don't introduce a linter unless asked.
   "Your flywheel" (`game.flywheel_stages`, pure/advisory: cash free above the
   reserve and the put contracts it secures, open puts, blocks + uncovered ones,
   calls working/due — stages with something to do are amber on the wheel and
-  their ⚡ button only scrolls to the Seed bed or the Option Field), the Seed bed,
+  their ⚡ button only scrolls to the Seed bed or the Option Field; a Cash stage short of one contract carries `game.idle_cash_nudge`: days idle and the payday/ETA the inflow covers it), the Seed bed,
   then the Option Field. ONE-TAP CALLS: tapping a 🌻 ready / ❄️ frost plot (roll) or
   an empty plot (first call) opens `call_ticket.ticket` — the index rules' advice
   snapped to the live chain (read-only) — and the operator's confirm sends its
@@ -218,7 +218,8 @@ Match the surrounding style; don't introduce a linter unless asked.
   SPY via `regime_genius.compute_trace`, Black–Scholes prices (IV = realized ×
   1.15), slippage + commission per leg, daily closes; ranked by the result vs
   buying at the market (premium − what assignments paid above that day's
-  price). It never changes `CAPTURE_PCT` or `LADDER` — that is a reviewed change. The Fund Deck (`fund_deck.py`,
+  price); `real_prices` sets each real fill against the model and, with ≥3 fills,
+  re-runs the replay at the iv/realized ratio they imply ("calibrated"). It never changes `CAPTURE_PCT` or `LADDER` — that is a reviewed change. The Fund Deck (`fund_deck.py`,
   `swap_opportunities.py`) is read-only with zero authority, like the shadow
   metrics. Plan + decisions: `docs/audit/index-accumulation-phase0.md`.
 - **Optional deps:** `pywebpush` (web-push) and `boto3` (S3 backup) are lazily
