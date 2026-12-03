@@ -187,6 +187,23 @@ def dividends(symbol: str, timeout: int = 20) -> list[dict]:
     return out
 
 
+def splits(symbol: str, timeout: int = 20) -> list[dict]:
+    """Historical stock splits (function=SPLITS): [{effective_date, factor}], where
+    ``factor`` is new shares per old share (a 3-for-1 split is 3.0). DIVIDENDS
+    reports each payment as it was paid — NOT split-adjusted — so these are needed
+    to put old payments on today's share count. LIVE_VERIFY: field names
+    (``effective_date``, ``split_factor``) follow the documented payload; a missing
+    or renamed field yields no rows."""
+    data = _get({"function": "SPLITS", "symbol": symbol.upper()}, timeout)
+    out = []
+    for row in data.get("data") or []:
+        f = _num(row.get("split_factor"))
+        d = str(row.get("effective_date") or "")[:10]
+        if f and f > 0 and abs(f - 1.0) > 1e-9 and len(d) == 10 and d[4] == "-":
+            out.append({"effective_date": d, "factor": f})
+    return out
+
+
 def global_quote(symbol: str, timeout: int = 20) -> dict:
     """Latest price/volume snapshot for one symbol."""
     data = _get({"function": "GLOBAL_QUOTE", "symbol": symbol}, timeout)

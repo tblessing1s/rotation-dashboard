@@ -2173,3 +2173,13 @@ the design rule still holds: income and building earn points; trade count never 
 - Board: an owned space whose block was completed by an assignment wears a 🌱
   (`via_put`), and the token's space shows 🌱 with the put contracts working on the
   target fund. The player card gets a 🌱 chip (put income · assigned · streak).
+
+**Dividends adjusted for splits (2026-12-03).** Travis flagged that SCHD's card showed
+$17/mo per block (5.8%/yr), which looked high. Alpha Vantage's DIVIDENDS returns each
+payment per share *as paid*, so SCHD's payments before its 3-for-1 split (October
+2024) were per old share. That made the 3-year average $2.05/yr against a real ~$1.05.
+`dividend_history` now also fetches SPLITS (`alpha_vantage.splits`) and divides every
+payment before a split by its factor (`split_adjust`) before averaging. The
+ex-dividend guard's history estimate is adjusted the same way. A cached history from
+before this change is treated as stale and refetched on the next warm-up. If the
+SPLITS call fails, the dividends are kept and the split call is retried.
