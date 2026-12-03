@@ -452,6 +452,10 @@ def flywheel_stages(*, cash: float | None, reserve: float | None, spendable: flo
                   "set_aside": (cash_pic or {}).get("set_aside") or 0.0,
                   "set_aside_items": (cash_pic or {}).get("set_aside_items") or [],
                   "held_by_broker": bool((cash_pic or {}).get("held_by_broker")),
+                  "source": (cash_pic or {}).get("source"), "error": (cash_pic or {}).get("error"),
+                  "account": (cash_pic or {}).get("account"),
+                  "pending_deposits": (cash_pic or {}).get("pending_deposits"),
+                  "unsettled": (cash_pic or {}).get("unsettled"),
                   "action": None}
     # Cash left after the next block's put goes to the other deck funds.
     left = (spendable or 0) - secured * (per or 0)

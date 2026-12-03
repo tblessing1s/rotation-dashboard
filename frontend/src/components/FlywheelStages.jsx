@@ -193,6 +193,15 @@ export default function FlywheelStages({ f, stage, fund, scoreboard }) {
                   {" "}— the cash to buy the shares if assigned{cash.held_by_broker ? "; Schwab already holds it" : ""}.
                 </div>
               )}
+              {cash.source === "schwab"
+                ? <div className="text-slate-500">Schwab's cash available to trade{cash.account ? ` · account ${cash.account}` : ""}</div>
+                : <div className="text-amber-300">⚠️ Couldn't read Schwab{cash.error ? ` (${cash.error})` : ""} — showing the last cash it reported.</div>}
+              {cash.pending_deposits > 0 && (
+                <div className="text-sky-300">⏳ {money(cash.pending_deposits)} deposit pending at Schwab — usable here once Schwab releases it for trading.</div>
+              )}
+              {cash.unsettled > 0 && (
+                <div className="text-slate-400">⏳ {money(cash.unsettled)} unsettled — counts once it settles.</div>
+              )}
             </div>
           )}
           {cash.cash_per_contract != null && (

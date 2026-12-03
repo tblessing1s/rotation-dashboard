@@ -795,9 +795,16 @@ class SchwabClient:
             return {}
         node = select_account_node(nodes, account_number if account_number is not None
                                    else bound_account_number())
-        bal = ((node or {}).get("securitiesAccount") or {}).get("currentBalances") or {}
+        sa = (node or {}).get("securitiesAccount") or {}
+        bal = sa.get("currentBalances") or {}
         out = {}
-        for k in ("cashBalance", "cashAvailableForTrading", "availableFunds"):
+        num = str(sa.get("accountNumber") or "")
+        if num:
+            out["account"] = f"…{num[-4:]}"
+        # pendingDeposits / unsettledCash: money Schwab shows but doesn't let you
+        # trade yet (a transfer that hasn't cleared, a sale that hasn't settled).
+        for k in ("cashBalance", "cashAvailableForTrading", "availableFunds", "pendingDeposits",
+                  "unsettledCash", "totalCash"):
             try:
                 if bal.get(k) is not None:
                     out[k] = float(bal[k])

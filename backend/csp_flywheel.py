@@ -794,7 +794,7 @@ def set_aside(camps: list[dict], working: list[dict] | None = None) -> dict:
 
 
 def cash_picture(*, amount: float | None, source: str | None, reserve: float, aside: dict,
-                 fields: dict | None = None) -> dict:
+                 fields: dict | None = None, error: str | None = None) -> dict:
     """Cash for the flywheel, with the puts' collateral SET ASIDE. PURE.
 
     ``amount`` is the operating cash (Schwab's cash available for trading, else
@@ -802,12 +802,17 @@ def cash_picture(*, amount: float | None, source: str | None, reserve: float, as
     then cashBalance − cashAvailableForTrading covers the collateral and nothing
     is subtracted twice; otherwise (the manual value, or Schwab not holding it)
     the collateral comes off here. free = cash − set aside − call reserve."""
+    f = fields or {}
     out = {"amount": amount, "source": source, "reserve": round(reserve, 2),
            "set_aside": aside["total"], "set_aside_items": aside["items"], "held_by_broker": False,
-           "total": amount, "spendable": None}
+           "total": amount, "spendable": None,
+           # Why new money may not show yet: Schwab couldn't be read (the last cash it
+           # reported is used), or Schwab hasn't released a deposit / sale for trading.
+           "error": error if source != "schwab" else None, "account": f.get("account"),
+           "pending_deposits": round(f["pendingDeposits"], 2) if (f.get("pendingDeposits") or 0) > 0 else None,
+           "unsettled": round(f["unsettledCash"], 2) if (f.get("unsettledCash") or 0) > 0 else None}
     if amount is None:
         return out
-    f = fields or {}
     bal, avail = f.get("cashBalance"), f.get("cashAvailableForTrading")
     held = (source == "schwab" and aside["total"] > 0 and bal is not None and avail is not None
             and bal - avail >= aside["total"] * 0.99)
@@ -843,7 +848,7 @@ def cash_for(state: dict, camps: list[dict] | None = None) -> dict:
             fields = {}
     amt = float(cash["amount"]) if cash.get("amount") is not None else None
     return cash_picture(amount=amt, source=cash.get("source"), reserve=reserve,
-                        aside=set_aside(camps, working), fields=fields)
+                        aside=set_aside(camps, working), fields=fields, error=cash.get("error"))
 
 
 def _fetch_chain(ticker: str, fresh: bool = False):

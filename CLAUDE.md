@@ -145,7 +145,7 @@ Match the surrounding style; don't introduce a linter unless asked.
   `csp_flywheel.cash_for` / `cash_picture` set aside strike × 100 × contracts for
   every open flywheel put and working one-tap entry, unless Schwab's
   cashBalance − cashAvailableForTrading shows it already holds that cash back —
-  never subtracted twice; the Farm Cash card shows the breakdown) — NO cap on
+  never subtracted twice; the Farm Cash card shows the breakdown, the Schwab account it read, and why new money may not count yet: a pending deposit / unsettled cash from `cash_fields`, or a failed Schwab read falling back to the last saved cash) — NO cap on
   contracts or blocks (the old max-contracts setting is gone; a saved value is
   ignored): a fund with a put open is offered another put ("Add") whenever free cash
   secures one (`open_legs` / `open_contracts`; every open leg is set aside, watched
