@@ -210,3 +210,50 @@ def test_validate_accepts_a_put_on_another_fund():
     # The next block's put already working: the leftover cash's puts still go.
     wait = {"action": "wait", "why": "open until", "more": [xlf]}
     assert ce.validate(wait, "XLF", 50, EXP, 1)["strike"] == 50.0
+
+
+def test_schwab_cancel_retries_a_rate_limited_delete(monkeypatch):
+    import schwab_api as sa
+
+    class R:
+        def __init__(self, code):
+            self.status_code, self.text, self.headers = code, '{"errors":[{"status":429}]}', {"Retry-After": "1"}
+    codes = [429, 429, 204]
+    monkeypatch.setattr(sa.requests, "delete", lambda *a, **k: R(codes.pop(0)))
+    c = sa.SchwabClient()
+    c._auth_headers = lambda extra=None: {}
+    sa.reset_rate_limiter()
+    slept = []
+    assert c.cancel_order("H", "OID1", sleep=slept.append) == {"orderId": "OID1", "canceled": True}
+    assert slept and not codes                          # it sat out Schwab's pause, then retried
+    codes[:] = [429, 429, 429]
+    with pytest.raises(sa.SchwabError, match="429"):
+        c.cancel_order("H", "OID1", sleep=slept.append)
+    codes[:] = [400]                                    # not retryable: once
+    with pytest.raises(sa.SchwabError, match="400"):
+        c.cancel_order("H", "OID1", sleep=slept.append)
+    sa.reset_rate_limiter()
+
+
+def test_refused_cancel_is_queued_and_retried_by_the_watcher(live_book, monkeypatch):
+    b = FakeBroker()
+    key = "cspe-x"
+    rec = {"entry_id": key, "ticker": "IWM", "strike": 220.0, "expiration": EXP, "symbol": "S", "ordered": 1,
+           "contracts": 1, "filled": 0, "booked": [], "price": {"target": 2.1, "floor": 2.0, "tick": 0.01},
+           "limit": 2.1, "steps": 0, "placed_at": NOW.isoformat(), "order_id": "OID1", "canceling": False}
+    b.status["OID1"] = {"status": "WORKING", "quantity": 1, "filledQuantity": 0}
+    ce._save(key, rec)
+    real_cancel = b.cancel_order
+    b.cancel_order = lambda h, oid: (_ for _ in ()).throw(RuntimeError("schwab cancel order: HTTP 429 Too many requests"))
+    out = ce.cancel(key, client=b)
+    assert out["user_cancel"] and not out["canceling"] and "limiting requests" in out["cancel_error"]
+    # Still refused on the next pass: no step, no re-place, still queued.
+    ce.run(now=NOW.replace(minute=10), client=b)
+    r = ce.status()["orders"][0]
+    assert r["user_cancel"] and not r["canceling"] and r["steps"] == 0 and not b.placed
+    # Schwab takes it: cancelling, then CANCELED clears it without re-placing.
+    b.cancel_order = real_cancel
+    ce.run(now=NOW.replace(minute=11), client=b)
+    assert ce.status()["orders"][0]["canceling"] and b.cancelled == ["OID1"]
+    ce.run(now=NOW.replace(minute=12), client=b)
+    assert ce.status()["orders"] == [] and not b.placed

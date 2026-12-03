@@ -145,6 +145,8 @@ def place(ticker: str, strike: float, expiration: str, contracts: int, now: date
     t = str(ticker).upper()
     if any(r["ticker"] == t for r in _orders(state).values()):
         raise EntryRefused(f"A {t} put entry is already working — wait for it or cancel it.")
+    # The tapped fund's chain is read fresh; the others may come from the short cache.
+    fetch_chain = fetch_chain or (lambda x: cf._fetch_chain(x, fresh=str(x).upper() == t))
     sug = cf.suggest(state, today=now.date(), fetch_chain=fetch_chain)
     put = validate(sug, t, strike, expiration, contracts)
     n = int(contracts)
@@ -190,11 +192,29 @@ def cancel(entry_id: str, client=None) -> dict:
     if not rec:
         raise EntryRefused("That entry isn't working any more.")
     client = client or data_handler.broker_client()
+    # Remember the request FIRST: if Schwab refuses the DELETE (rate limit), the
+    # watcher keeps asking every pass — and never steps/re-places this entry.
+    rec = {**rec, "user_cancel": True}
+    _save(entry_id, rec)
     if rec.get("order_id"):
-        client.cancel_order(accounts.broker_hash(client), rec["order_id"])
-    rec = {**rec, "canceling": True, "user_cancel": True}
+        try:
+            client.cancel_order(accounts.broker_hash(client), rec["order_id"])
+        except Exception as e:  # noqa: BLE001
+            logger.warning("csp entry: cancel %s refused: %s", rec["order_id"], e)
+            rec = {**rec, "cancel_error": _friendly(e)}
+            _save(entry_id, rec)
+            return rec
+    rec = {**rec, "canceling": True, "cancel_error": None}
     _save(entry_id, rec)
     return rec
+
+
+def _friendly(e: Exception) -> str:
+    msg = str(e)
+    if "429" in msg or "Too many requests" in msg:
+        return ("Schwab is limiting requests right now (too many in the last minute). "
+                "The cancel is queued and retried automatically every minute until Schwab takes it.")
+    return f"Schwab didn't take the cancel yet ({msg[:120]}); it's retried automatically."
 
 
 # ---------------------------------------------------------------------------
@@ -330,6 +350,18 @@ def run(now: datetime | None = None, client=None) -> list[dict]:
             done.append({"key": key, "result": "rejected" if st == "REJECTED" else
                          "canceled" if rec.get("user_cancel") else "gave_up" if rec.get("canceling") else st.lower(),
                          "filled": rec["filled"]})
+            continue
+        # Still working, and the operator asked to cancel but Schwab refused it:
+        # ask again (never step or re-place a cancelled entry).
+        if rec.get("user_cancel") and not rec.get("canceling"):
+            try:
+                client.cancel_order(account_hash, rec["order_id"])
+                rec = {**rec, "canceling": True, "cancel_error": None}
+            except Exception as e:  # noqa: BLE001
+                logger.warning("csp entry: cancel %s refused again: %s", rec["order_id"], e)
+                rec = {**rec, "cancel_error": _friendly(e)}
+            _save(key, rec)
+            done.append({"key": key, "result": "working", "filled": rec["filled"]})
             continue
         # Still working: step the price (cancel first; the next poll re-places).
         placed = datetime.fromisoformat(rec["placed_at"])

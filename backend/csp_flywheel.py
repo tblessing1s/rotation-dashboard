@@ -783,14 +783,28 @@ def build_put(fund: str, spot: float | None, contracts: list[dict], cadence: str
     return put, bp, None
 
 
-def _fetch_chain(ticker: str):
+CHAIN_TTL_SECONDS = 30
+_chain_cache: dict[str, tuple[float, tuple]] = {}
+
+
+def _fetch_chain(ticker: str, fresh: bool = False):
+    """The fund's put chain, cached ``CHAIN_TTL_SECONDS`` per ticker (Schwab's
+    request budget is shared by the whole app; a Seed bed load reads up to four
+    chains). ``fresh`` bypasses the cache — a placement re-reads its own put."""
+    import time
     import data_handler
     import schwab_api
+    t = ticker.upper()
+    hit = _chain_cache.get(t)
+    if not fresh and hit and time.monotonic() - hit[0] < CHAIN_TTL_SECONDS:
+        return hit[1]
     today = datetime.now()
     payload = data_handler.client().get_option_chain(
-        ticker, strike_count=40, from_date=today.strftime("%Y-%m-%d"),
+        t, strike_count=40, from_date=today.strftime("%Y-%m-%d"),
         to_date=(today + timedelta(days=MONTHLY_DTE[1] + 2)).strftime("%Y-%m-%d"))
-    return schwab_api.parse_put_chain(payload)
+    out = schwab_api.parse_put_chain(payload)
+    _chain_cache[t] = (time.monotonic(), out)
+    return out
 
 
 def flywheel_stage(camps: list[dict], fund: str | None, blocks_owned: int) -> str:

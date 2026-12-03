@@ -217,12 +217,13 @@ function PlacePut({ put, onDone, onWorking, skip }) {
           <span className="text-sky-300">
             ⏳ Working at Schwab: sell {o.contracts} {o.ticker} {fmt(o.strike, 2)}P {o.expiration} at ${fmt(o.limit, 2)}
             {" "}(step {o.steps + 1} of {(s.max_steps || 3) + 1}){o.filled ? ` · ${o.filled} filled and booked` : ""}
-            {o.canceling ? " · cancelling…" : ""}
+            {o.canceling ? " · cancelling…" : o.user_cancel ? " · cancel queued" : ""}
           </span>
           {!o.user_cancel && (
             <button type="button" onClick={() => cancel(o.entry_id)} disabled={busy}
                     className="rounded-full border border-slate-600 px-2 py-0.5 text-slate-200 disabled:opacity-50">Cancel</button>
           )}
+          {o.cancel_error && <div className="w-full text-[11px] text-amber-300">⚠️ {o.cancel_error}</div>}
         </div>
       ))}
       {!working.length && put && (
