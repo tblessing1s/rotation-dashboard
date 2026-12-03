@@ -78,7 +78,8 @@ ALERT_TYPES = {
     # Index accumulation (Step 8) — index mode only (index_alerts.py). Every one is
     # a notification: none places, queues or authorizes anything.
     "INDEX_ROLL_DUE": ("MEDIUM", "TRAVIS_EXTENSION: the index roll rules say a call is due -> roll it (or let it go) within the budget; the existing roll flow does the trade"),
-    "INDEX_EXDIV_RISK": ("HIGH", "PROPOSED_DEFAULT: within 3 trading days of an ex-dividend date a call's remaining time value is below the dividend -> early-assignment risk, roll it"),
+    "INDEX_EXDIV_RISK": ("HIGH", "PROPOSED_DEFAULT: within 3 trading days of an ex-dividend date a call's time value expected on the eve is below the dividend -> early-assignment risk, roll it"),
+    "INDEX_EXDIV_WATCH": ("MEDIUM", "TRAVIS_EXTENSION: within 7 trading days of an ex-dividend date an in-the-money call's time value expected on the eve is below the dividend -> plan the roll before the eve"),
     "INDEX_STRIKE_FLOOR": ("LOW", "PROPOSED_DEFAULT: the cost-basis strike floor stopped a roll-down -> rolled out in time (or paused) instead; logged for review"),
     "INDEX_ROLL_ESCALATION": ("HIGH", "TRAVIS_EXTENSION: no roll fits the budget (credit, then the reserve) -> your call; the fallback is the cheapest roll that avoids assignment"),
     "INDEX_BLOCK_COMPLETE": ("LOW", "TRAVIS_EXTENSION: a 100-share block was completed -> it can carry a call now"),
@@ -120,6 +121,7 @@ _ROLL_ACTIONS = {
     "EARNINGS_WINDOW": "earnings",
     "INDEX_ROLL_DUE": "index-rules",
     "INDEX_EXDIV_RISK": "ex-dividend",
+    "INDEX_EXDIV_WATCH": "ex-dividend",
     "INDEX_STRIKE_FLOOR": "strike-floor",
     "INDEX_ROLL_ESCALATION": "your-call",
 }

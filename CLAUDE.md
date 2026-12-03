@@ -136,7 +136,8 @@ Match the surrounding style; don't introduce a linter unless asked.
   the Freedom inbox (`index_deposits.py`) — booked on the operator's tap, never
   automatically. The CSP flywheel (`csp_flywheel.py`, Freedom's Farm "Seed bed")
   is index mode's put strategy — separate from the CSP-entry route and the
-  dry-powder sleeve: ENTRIES are suggestions only — on the ENTRY WEEK
+  dry-powder sleeve: ENTRIES are suggestions — placed only on the operator's
+  confirmed tap ("Place at Schwab", `csp_entry.py`, below) — on the ENTRY WEEK
   (`market_calendar.entry_weekly_expiration`: Mon–Wed this week's weekly,
   Thursday or later next week's; also the first-call suggestion and, in index
   mode, the call ticket's default week; rolls are not entries) — sized to as many contracts as free cash
@@ -153,12 +154,20 @@ Match the surrounding style; don't introduce a linter unless asked.
   `strategy: "csp_flywheel"`) and shows an adjusted basis (strike − premiums) as
   a display figure only — the log keeps assigned shares at the strike. EXITS
   are automated by `csp_autoroll.py` — the one place this strategy places REAL
-  orders: at 80% captured (vs the ask) it rolls to next week's put in one
+  orders UNATTENDED: at 80% captured (vs the ask) it rolls to next week's put in one
   two-leg order, always for a ≥$0.05 credit (never a debit/defensive roll), or
   closes only when the new strike won't fit free cash. Gated by its own grant
   (`csp_autoroll_enabled`, default off) + the Autopilot master switch + live
   trading + index mode + 9:45–15:45 ET; fills book via
-  `executor.book_flywheel_profit_take` (mode live). After an ASSIGNMENT the
+  `executor.book_flywheel_profit_take` (mode live). ONE-TAP ENTRY
+  (`csp_entry.py`, POST /api/index/csp/entry): the confirmed tap re-reads the
+  suggestion and refuses if it moved (409), the cash no longer secures it, the
+  quote is stale, it's outside 9:45–15:45 ET, not live/index, or an entry for the
+  fund is already working; then SELL_TO_OPEN at the mid, one tick toward the
+  floor every 2 min (3 steps), then cancel. Every fill (partial too) is booked
+  automatically — `executor.book_flywheel_put_opened` (mode live, csp_flywheel,
+  broker_order_id; never twice per order id) — by the scheduler's minute tick
+  and the UI's poll. After an ASSIGNMENT the
   index roll rules' call strike floor uses the ADJUSTED basis (lot cost −
   assigned campaigns' put premium, `csp_flywheel.put_credit`), and every block
   without a call gets a first-call suggestion (`index_roll_rules.first_call`:
@@ -175,7 +184,19 @@ Match the surrounding style; don't introduce a linter unless asked.
   put: ITM with time value ≤ the interest on the strike (strike × r × days/365)
   = high, ≤ 2× = watch; an ex-dividend date before expiry holds it low (holders
   wait until after it). Seed bed banner, 📬 card, one push per put when high —
-  warn only, never a trade or a defensive roll. The flywheel SCOREBOARD (`index_scoreboard.py`, Farm, zero
+  warn only, never a trade or a defensive roll. CALLS get the mirror-image
+  guard in `index_roll_rules` (`exdiv_risk`): an ITM call whose time value
+  expected on the ex-date's EVE (`extrinsic_at`, decayed from today's) is below
+  the dividend is "watch" ≤ 7 trading days out (INDEX_EXDIV_WATCH, card, ❄️ on
+  the plot) and due ≤ 3 (INDEX_EXDIV_RISK); the suggested roll must still beat
+  the dividend on the eve (`best_roll(ex_guard=…)`); a first call spanning an
+  ex-date warns; ETF ex-dates come from `dividend_for` (provider, else estimated
+  from payout history). The Farm is the ACTION page, in this order: scoreboard,
+  "Your flywheel" (`game.flywheel_stages`, pure/advisory: cash free above the
+  reserve and the put contracts it secures, open puts, blocks + uncovered ones,
+  calls working/due — stages with something to do are amber on the wheel and
+  their ⚡ button only scrolls to the Seed bed or the Option Field), the Seed bed,
+  then the Option Field. The flywheel SCOREBOARD (`index_scoreboard.py`, Farm, zero
   authority) numbers each fund's shares in arrival order into 100-share blocks
   and attributes premium to them — an assigned campaign's net put premium to the
   shares it delivered, each realized call split across the blocks held that day —

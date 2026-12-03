@@ -255,6 +255,51 @@ def api_index_csp_autoroll():
         return _err(e)
 
 
+@index_bp.route("/api/index/csp/entry", methods=["GET", "POST"])
+def api_index_csp_entry():
+    """One-tap flywheel put entry (csp_entry.py). GET: whether a tap can place now,
+    and the working entries (each GET also checks them at Schwab and books any
+    fill). POST {ticker, strike, expiration, contracts}: the operator's confirmed
+    tap — re-validated against the current suggestion, then placed at Schwab."""
+    try:
+        import csp_entry
+        if request.method == "POST":
+            body = request.get_json(silent=True) or {}
+            for k in ("ticker", "strike", "expiration", "contracts"):
+                if body.get(k) in (None, ""):
+                    raise ValueError(f"missing {k}")
+            try:
+                rec = csp_entry.place(body["ticker"], float(body["strike"]), str(body["expiration"]),
+                                      int(body["contracts"]))
+            except csp_entry.SuggestionMoved as e:
+                return _err(e, 409)
+            return jsonify({"placed": rec, **csp_entry.status()})
+        events = []
+        try:
+            events = csp_entry.run()
+        except Exception as e:  # noqa: BLE001 — a status read never fails on a poll error
+            events = [{"result": "error", "why": str(e)}]
+        return jsonify({**csp_entry.status(), "events": events})
+    except ValueError as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+@index_bp.route("/api/index/csp/entry/cancel", methods=["POST"])
+def api_index_csp_entry_cancel():
+    """Cancel a working one-tap entry ({entry_id}); a part that filled first is still booked."""
+    try:
+        import csp_entry
+        body = request.get_json(silent=True) or {}
+        csp_entry.cancel(str(body.get("entry_id") or ""))
+        return jsonify(csp_entry.status())
+    except ValueError as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
 @index_bp.route("/api/index/sync")
 def api_index_sync():
     """What the book knows vs what Schwab reports (cash, index-fund shares, trades

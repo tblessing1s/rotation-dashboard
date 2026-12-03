@@ -45,7 +45,7 @@ function BlockRow({ b }) {
   return (
     <div className={`py-2 text-[12px] ${b.held ? "text-slate-300" : "text-slate-500"}`}>
       <div className="flex items-baseline justify-between gap-2">
-        <span className="font-semibold text-slate-100"><FundLink ticker={b.ticker} /> #{b.n}</span>
+        <span className="font-semibold text-slate-100">Block #{b.n}</span>
         <span className="text-sm font-black text-slate-100">{b.paid_pct == null ? "—" : `${fmt(b.paid_pct, 1)}%`}<span className="text-[10px] font-normal text-slate-500"> paid by premium</span></span>
       </div>
       <div className="my-1"><PaidBar b={b} /></div>
@@ -61,13 +61,96 @@ function BlockRow({ b }) {
   );
 }
 
+// Every block of one fund, summed: held blocks, what they cost, the premium that
+// has paid for them, and the next block in progress.
+export function fundTotals(ticker, blocks, fund) {
+  const mine = blocks.filter((b) => b.ticker === ticker);
+  const held = mine.filter((b) => b.held);
+  const sum = (k) => held.reduce((a, b) => a + (b[k] || 0), 0);
+  const cost = sum("cost");
+  const premium = sum("premium");
+  return {
+    ticker, blocks: mine, held: held.length, sold: mine.length - held.length, cost, premium,
+    put_premium: sum("put_premium"), call_premium: sum("call_premium"),
+    paid_pct: cost ? (premium / cost) * 100 : null,
+    assigned: held.filter((b) => b.how === "assigned").length,
+    next: fund?.next_block, free_shares: fund?.free_shares,
+  };
+}
+
+function FundRow({ f, onOpen }) {
+  const bar = { cost: f.cost, put_premium: f.put_premium, call_premium: f.call_premium };
+  return (
+    <button type="button" onClick={onOpen}
+            className="w-full rounded-lg border border-slate-800 bg-slate-950 p-2 text-left hover:border-slate-600">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-sm font-bold text-slate-100">
+          {f.ticker} <span className="font-normal text-slate-400">· {f.held} block{f.held === 1 ? "" : "s"}</span>
+        </span>
+        <span className="text-sm font-black text-slate-100">
+          {f.paid_pct == null ? "—" : `${fmt(f.paid_pct, 1)}%`}
+          <span className="text-[10px] font-normal text-slate-500"> paid by premium</span>
+        </span>
+      </div>
+      <div className="my-1"><PaidBar b={bar} /></div>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 text-[12px] text-slate-400">
+        <span>{money(f.premium)} of {money(f.cost)}</span>
+        <span>{f.assigned ? `🌱 ${f.assigned} from puts` : "🛒 bought"}{f.sold ? ` · ${f.sold} sold` : ""}</span>
+        <span className="text-sky-300">Breakdown ›</span>
+      </div>
+    </button>
+  );
+}
+
+export function FundSheet({ f, onClose }) {
+  React.useEffect(() => {
+    const onKey = (e) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  const rows = [...f.blocks].reverse();
+  return (
+    <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/60 sm:items-center" onClick={onClose}>
+      <div role="dialog" aria-modal="true" aria-label={`${f.ticker} blocks`} onClick={(e) => e.stopPropagation()}
+           className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-white/10 bg-slate-900 p-4 shadow-2xl sm:rounded-3xl">
+        <div className="mx-auto mb-3 h-1.5 w-12 rounded-full bg-slate-700 sm:hidden" />
+        <div className="mb-3 flex items-center justify-between">
+          <div className="text-lg font-black text-slate-100">{f.ticker} · {f.held} block{f.held === 1 ? "" : "s"}</div>
+          <button type="button" onClick={onClose} className="rounded-full bg-slate-800 px-3 py-1 text-sm text-slate-300">Close</button>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <Tile label="Cost" value={money(f.cost)} sub={`${f.held * 100} shares held`} />
+          <Tile label="Paid by premium" value={f.paid_pct == null ? "—" : `${fmt(f.paid_pct, 1)}%`}
+                sub={`${money(f.premium)} so far`} />
+          <Tile label="Put premium" value={money(f.put_premium)} sub={`${f.assigned} block${f.assigned === 1 ? "" : "s"} from puts`} />
+          <Tile label="Call premium" value={money(f.call_premium)}
+                sub={f.free_shares != null ? `${fmt(f.free_shares, 1)} free shares (all premium)` : null} />
+        </div>
+        {f.next && (
+          <div className="mt-2 rounded-lg border border-emerald-900/60 bg-emerald-950/30 p-2 text-[12px] text-slate-300">
+            Next block: {f.next.shares} of 100 shares
+            {f.next.head_start > 0 && <> · head start {money(f.next.head_start)} from {f.next.puts_so_far} put{f.next.puts_so_far === 1 ? "" : "s"}</>}
+          </div>
+        )}
+        <div className="mt-3 flex items-center justify-between">
+          <div className="text-[11px] uppercase tracking-wide text-slate-500">Each block</div><Key />
+        </div>
+        <div className="divide-y divide-slate-800">{rows.map((b) => <BlockRow key={b.n} b={b} />)}</div>
+      </div>
+    </div>
+  );
+}
+
 export default function Scoreboard({ s }) {
-  const [all, setAll] = React.useState(false);
+  const [sheet, setSheet] = React.useState(null);
   if (!s) return null;
   if (s.error) return <div className="text-sm text-slate-500">Scoreboard unavailable: {s.error}</div>;
   const t = s.totals || {};
-  const blocks = [...(s.blocks || [])].reverse();
-  const shown = all ? blocks : blocks.slice(0, 4);
+  const blocks = s.blocks || [];
+  const fundInfo = Object.fromEntries((s.funds || []).map((f) => [f.ticker, f]));
+  const byFund = [...new Set(blocks.map((b) => b.ticker))]
+    .map((t) => fundTotals(t, blocks, fundInfo[t]))
+    .sort((a, b) => b.held - a.held || a.ticker.localeCompare(b.ticker));
   const pace = t.weeks_per_block_recent ?? t.weeks_per_block;
   return (
     <div className="space-y-3">
@@ -88,18 +171,21 @@ export default function Scoreboard({ s }) {
           {f.free_shares != null && <> · premium so far = {fmt(f.free_shares, 1)} free shares</>}
         </div>
       ))}
-      {blocks.length ? (
+      {byFund.length ? (
         <div>
-          <div className="flex items-center justify-between"><div className="text-[11px] uppercase tracking-wide text-slate-500">Each block</div><Key /></div>
-          <div className="divide-y divide-slate-800">{shown.map((b) => <BlockRow key={`${b.ticker}-${b.n}`} b={b} />)}</div>
-          {blocks.length > 4 && (
-            <button type="button" onClick={() => setAll(!all)} className="mt-1 text-xs text-sky-300 underline">
-              {all ? "Show fewer" : `Show all ${blocks.length} blocks`}
-            </button>
-          )}
+          <div className="mb-1 flex items-center justify-between">
+            <div className="text-[11px] uppercase tracking-wide text-slate-500">Blocks by fund · tap for each block</div>
+            <Key />
+          </div>
+          <div className="space-y-1.5">
+            {byFund.map((f) => <FundRow key={f.ticker} f={f} onOpen={() => setSheet(f.ticker)} />)}
+          </div>
         </div>
       ) : (
         <div className="text-sm text-slate-500">Blocks show up here once you complete one.</div>
+      )}
+      {sheet && byFund.find((f) => f.ticker === sheet) && (
+        <FundSheet f={byFund.find((f) => f.ticker === sheet)} onClose={() => setSheet(null)} />
       )}
       <div className="text-[11px] text-slate-500">
         Premium = flywheel put premium (net of fees and buy-backs) + realized covered calls, each call split

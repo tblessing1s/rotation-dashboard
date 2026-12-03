@@ -689,6 +689,7 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
         "effective_vs_spot_pct": round((strike - prem - float(spot)) / float(spot) * 100, 2),
         "price": entry_price(pick, float(spot), dte, fund),
         "ticker": fund, "strike": strike, "expiration": exp[:10], "dte": dte, "contracts": n,
+        "symbol": pick.get("symbol"),
         "sizing": sz, "cash_per_contract": round(strike * LOT, 2),
         "premium_per_share": round(prem, 2), "premium_total": round(prem * LOT * n, 2),
         "abs_delta": pick.get("abs_delta"), "in_delta_band": pick.get("in_delta_band"),

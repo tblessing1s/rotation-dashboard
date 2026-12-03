@@ -5,36 +5,12 @@ import { money, fmt } from "./ui.jsx";
 import { FundLink } from "./FundCard.jsx";
 
 // 🌱 The put flywheel on the Farm: get paid while waiting to buy a block.
-// SUGGESTIONS ONLY — nothing here places an order. The operator places the put at
-// Schwab, then logs it (and later how it ended) with one tap; those taps book the
-// existing put events, the same ones a Schwab adoption would.
-const STAGES = [
-  { id: "cash", icon: "💵", label: "Cash" },
-  { id: "put", icon: "🌱", label: "Sell a put" },
-  { id: "shares", icon: "▦", label: "Assigned: a block" },
-  { id: "calls", icon: "🌾", label: "Covered calls" },
-];
+// Suggestions, plus ONE order the operator can place: "Place at Schwab" sells the
+// suggested put after a confirm (csp_entry.py), and the app books it the moment
+// Schwab reports the fill. Or place it at Schwab yourself and log it here; either
+// way the same put events are booked, the ones a Schwab adoption would.
 const usd2 = (x) => (x == null ? "—" : `$${Number(x).toFixed(2)}`);
 const LIGHT_DOT = { green: "🟢", yellow: "🟡", red: "🔴" };
-
-function Wheel({ stage }) {
-  return (
-    <div className="grid grid-cols-4 gap-1 text-center" aria-label="The flywheel">
-      {STAGES.map((s, i) => (
-        <div key={s.id} className="relative">
-          <div className={`rounded-xl border px-1 py-2 ${s.id === stage
-            ? "border-emerald-400/70 bg-emerald-900/30 text-slate-100"
-            : "border-white/10 bg-slate-950/60 text-slate-400"}`}>
-            <div className="text-lg leading-none">{s.icon}</div>
-            <div className="mt-1 text-[10px] font-semibold leading-tight">{s.label}</div>
-          </div>
-          {i < STAGES.length - 1 && <span className="absolute -right-1.5 top-1/2 -translate-y-1/2 text-[10px] text-slate-500">›</span>}
-        </div>
-      ))}
-      <div className="col-span-4 text-[10px] text-slate-500">…and the call premium goes back to cash ↺</div>
-    </div>
-  );
-}
 
 function Row({ label, value, sub, warn }) {
   return (
@@ -67,7 +43,7 @@ function LogPut({ put, onDone }) {
   };
   return (
     <div className="mt-2 rounded-xl border border-white/10 bg-slate-950/70 p-2 text-xs text-slate-300">
-      <div className="mb-1 text-slate-400">Placed it at Schwab? Log what you got:</div>
+      <div className="mb-1 text-slate-400">Placed it at Schwab yourself? Log what you got:</div>
       <div className="flex flex-wrap items-end gap-2">
         <label>Contracts<br /><input className="w-16 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-sm text-slate-100" inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value)} /></label>
         <label>Premium / share<br /><input className={box} inputMode="decimal" value={premium} onChange={(e) => setPremium(e.target.value)} /></label>
@@ -179,6 +155,100 @@ function Campaigns({ camps }) {
 
 // "Auto-roll at 80%": when on (and Autopilot + live trading are on), the app
 // places the roll itself — buy back + next week's put, one order, for a credit.
+// One-tap entry: place the suggested put at Schwab; the fill books itself.
+function PlacePut({ put, onDone, onWorking }) {
+  const [s, setS] = React.useState(null);
+  const [qty, setQty] = React.useState(put?.contracts || 1);
+  const [busy, setBusy] = React.useState(false);
+  const [err, setErr] = React.useState(null);
+  const [done, setDone] = React.useState(null);
+  const working = s?.orders || [];
+  const doneRef = React.useRef(onDone);
+  doneRef.current = onDone;
+  const prev = React.useRef(0);
+  const onWorkingRef = React.useRef(onWorking);
+  onWorkingRef.current = onWorking;
+  const load = React.useCallback(() => api.cspEntry().then((n) => {
+    const filled = (n.events || []).find((e) => e.result === "filled");
+    if (filled) setDone(`Filled: ${filled.contracts} × $${Number(filled.premium_per_share).toFixed(2)} — booked in your log.`);
+    const count = (n.orders || []).length;
+    if (prev.current && !count) doneRef.current?.();
+    prev.current = count;
+    onWorkingRef.current?.(count);
+    setS(n);
+  }).catch((e) => setErr(e.message)), []);
+  React.useEffect(() => { load(); }, [load]);
+  React.useEffect(() => {
+    if (!working.length) return undefined;
+    const id = setInterval(load, 15000);
+    return () => clearInterval(id);
+  }, [working.length, load]);
+  const place = async () => {
+    const n = Math.max(1, Math.min(put.contracts || 1, qty));
+    if (!window.confirm(
+      `Place a REAL order at Schwab?\n\nSell to open ${n} ${put.ticker} ${put.strike} put${n > 1 ? "s" : ""} `
+      + `expiring ${put.expiration}, limit $${Number(put.price.target).toFixed(2)} (the mid). If it doesn't fill, `
+      + `the app lowers it one tick every 2 minutes (3 times at most), never below $${Number(put.price.floor).toFixed(2)}, then cancels.\n\n`
+      + `Cash secured: $${(put.strike * 100 * n).toLocaleString()}. When it fills, it's logged for you.`)) return;
+    setBusy(true); setErr(null); setDone(null);
+    try {
+      const r = await api.placeCspEntry({ ticker: put.ticker, strike: put.strike, expiration: put.expiration, contracts: n });
+      prev.current = (r.orders || []).length;
+      onWorkingRef.current?.(prev.current);
+      setS(r);
+    } catch (e) {
+      setErr(e.message);
+      if (/moved/.test(e.message)) onDone();
+    } finally { setBusy(false); }
+  };
+  const cancel = async (id) => {
+    setBusy(true); setErr(null);
+    try { setS(await api.cancelCspEntry(id)); await load(); } catch (e) { setErr(e.message); } finally { setBusy(false); }
+  };
+  if (!s) return null;
+  if (!working.length && !put) return done ? <div className="mt-2 text-xs text-emerald-300">✅ {done}</div> : null;
+  return (
+    <div className="mt-2 rounded-xl border border-emerald-500/50 bg-emerald-950/30 p-2 text-xs text-slate-300">
+      {working.map((o) => (
+        <div key={o.entry_id} className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-sky-300">
+            ⏳ Working at Schwab: sell {o.contracts} {o.ticker} {fmt(o.strike, 2)}P {o.expiration} at ${fmt(o.limit, 2)}
+            {" "}(step {o.steps + 1} of {(s.max_steps || 3) + 1}){o.filled ? ` · ${o.filled} filled and booked` : ""}
+            {o.canceling ? " · cancelling…" : ""}
+          </span>
+          {!o.user_cancel && (
+            <button type="button" onClick={() => cancel(o.entry_id)} disabled={busy}
+                    className="rounded-full border border-slate-600 px-2 py-0.5 text-slate-200 disabled:opacity-50">Cancel</button>
+          )}
+        </div>
+      ))}
+      {!working.length && put && (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            {(put.contracts || 1) > 1 && (
+              <span className="flex items-center gap-1">
+                <button type="button" aria-label="Fewer contracts" onClick={() => setQty(Math.max(1, qty - 1))}
+                        className="h-7 w-7 rounded-full border border-slate-600 text-slate-200">−</button>
+                <span className="w-6 text-center text-sm font-bold text-slate-100">{qty}</span>
+                <button type="button" aria-label="More contracts" onClick={() => setQty(Math.min(put.contracts, qty + 1))}
+                        className="h-7 w-7 rounded-full border border-slate-600 text-slate-200">+</button>
+              </span>
+            )}
+            <button type="button" onClick={place} disabled={busy || !s.ready || put.price?.target == null}
+                    className="rounded-full bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50">
+              {busy ? "Placing…" : `Place at Schwab · ${usd2(put.price?.target)}`}
+            </button>
+          </div>
+          {!s.ready && <div className="mt-1 text-[11px] text-amber-300">Can't place from here right now: {s.blockers.join(" · ")}.</div>}
+          {s.ready && <div className="mt-1 text-[11px] text-slate-400">You confirm first. It's logged automatically when it fills.</div>}
+        </>
+      )}
+      {done && <div className="mt-1 text-emerald-300">✅ {done}</div>}
+      {err && <div className="mt-1 text-rose-300">{err}</div>}
+    </div>
+  );
+}
+
 function AutoRoll() {
   const [s, setS] = React.useState(null);
   const [busy, setBusy] = React.useState(false);
@@ -280,6 +350,7 @@ export default function CspPanel({ onOpenTicket, onChanged }) {
   const [data, setData] = React.useState(null);
   const [err, setErr] = React.useState(null);
   const [nonce, setNonce] = React.useState(0);
+  const [entryWorking, setEntryWorking] = React.useState(0);
   React.useEffect(() => {
     let live = true;
     setErr(null);
@@ -293,10 +364,8 @@ export default function CspPanel({ onOpenTicket, onChanged }) {
   const cur = data.current_campaign;
   const op = cur?.open_put;
   const ex = data.ex_dividend || {};
-  const stage = op ? "put" : (data.campaigns || []).some((c) => c.status === "assigned") ? "calls" : "cash";
   return (
     <div className="space-y-3">
-      <Wheel stage={stage} />
       <AutoRoll />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="text-sm text-slate-200">
@@ -395,9 +464,11 @@ export default function CspPanel({ onOpenTicket, onChanged }) {
                  sub={put.checks.spread == null ? null : `spread ${usd2(put.checks.spread)}`} />
             <Row label="Open interest" value={put.checks.open_interest ?? "—"} warn={(put.checks.open_interest ?? 0) < 100} />
             {put.checks.warnings.map((w) => <div key={w} className="mt-1 text-[12px] text-amber-300">⚠️ {w}</div>)}
-            {data.action === "sell_put" && <LogPut key={`${put.strike}-${put.expiration}-${put.contracts}`} put={put} onDone={refresh} />}
+            {data.action === "sell_put" && <PlacePut key={`p-${put.strike}-${put.expiration}-${put.contracts}`} put={put} onDone={refresh} onWorking={setEntryWorking} />}
+            {data.action === "sell_put" && !entryWorking && <LogPut key={`${put.strike}-${put.expiration}-${put.contracts}`} put={put} onDone={refresh} />}
           </div>
         )}
+        {!(data.action === "sell_put" && put) && <PlacePut key="working" put={null} onDone={refresh} onWorking={setEntryWorking} />}
         {data.chain_error && (data.action === "sell_put" || data.action === "need_cash") && (
           <div className="mt-2 text-[12px] text-slate-400">Couldn't read the put chain ({data.chain_error}).</div>
         )}
@@ -414,7 +485,8 @@ export default function CspPanel({ onOpenTicket, onChanged }) {
         {data.fund && <CspShadow key={data.fund} fund={data.fund} />}
       </div>
       <div className="text-[10px] text-slate-500">
-        Suggestions only — nothing is ever placed from here. Place the put at Schwab, then log it.
+        Nothing is placed without your tap. "Place at Schwab" sells the suggested put after you confirm and
+        logs it when it fills; or place it at Schwab yourself and log it.
       </div>
     </div>
   );

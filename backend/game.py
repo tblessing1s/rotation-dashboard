@@ -100,6 +100,18 @@ def decision_cards(*, metrics: dict, advice: dict, swaps: dict, achievements: di
                       "body": "A cheaper block than usual. Buying is still your call.",
                       "cta": {"type": "ticket", "ticker": d["ticker"], "label": "Open ticket"}})
     for a in advice.get("legs", []):
+        w = a.get("ex_dividend_watch")
+        if w and not a.get("due"):
+            # Heads-up a week out: an in-the-money call over an ex-date (not due yet).
+            cards.append({"id": f"exdiv-watch-{a['ticker']}-{a['strike']}-{a['expiration']}", "kind": "roll",
+                          "title": f"{a['ticker']} {a['strike']} call: ex-dividend {w['ex_date']} ahead",
+                          "body": (f"In the money by ${w['intrinsic']:.2f}. About ${w['extrinsic_at_eve']:.2f} of time "
+                                   f"value is expected on {w['eve']} vs a ${w['dividend']:.2f} dividend"
+                                   + (" (estimated from its history)" if w.get("source") == "estimated" else "")
+                                   + " — its holder could call the shares away that day. Plan to roll it "
+                                   f"before {w['eve']}; the roll advice turns due 3 trading days out."),
+                          "urgent": False,
+                          "cta": {"type": "roll", "ticker": a["ticker"], "label": "Manage on Positions"}})
         if not a.get("due"):
             continue
         what = {"roll": "Roll it", "pause": "Let it go — don't re-write",
@@ -191,6 +203,7 @@ def option_field(*, funds: dict[str, dict], legs_by_ticker: dict[str, list], adv
                 "crop_value": crop_value,
                 "grown": round(crop_value * max(0.0, min(100.0, captured or 0.0)) / 100, 2),
                 "advice": a.get("action"), "reasons": a.get("due_reasons") or [],
+                "exdiv_ahead": (a.get("ex_dividend_watch") or {}).get("ex_date"),
                 "flags": a.get("flags") or [],
             })
             plots.append(plot)
@@ -336,6 +349,85 @@ def recent_light_change(today: date) -> dict | None:
     return None
 
 
+def flywheel_stages(*, cash: float | None, reserve: float | None, spendable: float | None,
+                    fund: str | None, fund_price: float | None, max_contracts: int,
+                    camps: list[dict], pending_assignments: list[dict], early_watch: dict,
+                    working_entries: list[dict], funds: dict[str, dict], field: dict,
+                    light: str | None) -> dict:
+    """What sits at each stage of the flywheel right now, and where the operator
+    can act. PURE, advisory: every "action" only points at the Farm section that
+    does it (the Seed bed or the Option Field); nothing here trades.
+
+      cash   — free cash above the call reserve and how many contracts of the next
+               block's put it secures (at today's price; the Seed bed sizes the
+               real strike);
+      puts   — open flywheel puts: contracts, cash they hold, premium at work;
+      blocks — blocks owned, and blocks that could carry a call but don't;
+      calls  — covered calls working, how many are due to roll / frosted /
+               stormy, and this week's harvest."""
+    LOTN = config.SHARES_PER_LOT
+    open_puts = [dict(c["open_put"], ticker=c["ticker"]) for c in camps
+                 if c.get("status") == "open" and c.get("open_put")]
+    put_on_fund = any(p["ticker"] == fund for p in open_puts)
+    per = round(fund_price * LOTN, 2) if fund_price else None
+    secured = min(int((spendable or 0) // per), max_contracts) if per else 0
+    cash_stage = {"amount": round(cash, 2) if cash is not None else None,
+                  "reserve": round(reserve, 2) if reserve is not None else None,
+                  "spendable": round(spendable, 2) if spendable is not None else None,
+                  "fund": fund, "cash_per_contract": per, "contracts": secured,
+                  "short_by": round(per - (spendable or 0), 2) if per and not secured else None,
+                  "action": None}
+    if working_entries:
+        cash_stage["note"] = "A put order is working at Schwab."
+    elif put_on_fund:
+        cash_stage["note"] = f"Your {fund} put is already working."
+    elif secured and fund:
+        cash_stage["action"] = {"label": f"Sell {secured} {fund} put{'s' if secured > 1 else ''}",
+                                "target": "seedbed"}
+    elif per and spendable is not None:
+        cash_stage["note"] = f"${cash_stage['short_by']:,.0f} more frees up one {fund} contract."
+
+    puts_stage = {"open": [{k: p.get(k) for k in ("ticker", "strike", "expiration", "contracts", "premium")}
+                           for p in open_puts],
+                  "contracts": sum(int(p.get("contracts") or 0) for p in open_puts),
+                  "collateral": round(sum(float(p["strike"]) * LOTN * int(p.get("contracts") or 0)
+                                          for p in open_puts), 2),
+                  "premium": round(sum(float(p.get("premium") or 0) for p in open_puts), 2),
+                  "working_orders": len(working_entries), "action": None}
+    early = [r for r in (early_watch or {}).values() if r.get("level") == "high"]
+    if pending_assignments:
+        a = pending_assignments[0]
+        puts_stage["action"] = {"label": f"Confirm {a.get('ticker')} assignment", "target": "seedbed"}
+    elif early:
+        puts_stage["action"] = {"label": f"{early[0].get('ticker')} put may be assigned early",
+                                "target": "seedbed", "tone": "warn"}
+
+    plots = field.get("plots") or []
+    owned = {t: int(f.get("blocks_owned") or 0) for t, f in funds.items() if f.get("blocks_owned")}
+    empty = [p for p in plots if p.get("status") == "empty"]
+    blocks_stage = {"owned": sum(owned.values()), "by_fund": owned,
+                    "uncovered": len(empty), "resting": sum(1 for p in plots if p.get("status") == "resting"),
+                    "action": None}
+    if empty:
+        blocks_stage["action"] = {"label": f"Sell {len(empty)} first call{'s' if len(empty) > 1 else ''}",
+                                  "target": "field"}
+
+    calls = [p for p in plots if p.get("strike") is not None]
+    need = {k: sum(1 for p in calls if p.get("status") == k) for k in ("ready", "frost", "storm")}
+    caps = [p["captured_pct"] for p in calls if p.get("captured_pct") is not None]
+    calls_stage = {"working": len(calls), "ready": need["ready"], "frost": need["frost"],
+                   "storm": need["storm"],
+                   "avg_captured_pct": round(sum(caps) / len(caps), 1) if caps else None,
+                   "harvest_this_week": field.get("harvest_this_week"), "action": None}
+    todo = need["ready"] + need["frost"] + need["storm"]
+    if todo:
+        calls_stage["action"] = {"label": f"Roll {todo} call{'s' if todo > 1 else ''}", "target": "field",
+                                 "tone": "warn" if need["frost"] else None}
+    stages = {"cash": cash_stage, "puts": puts_stage, "blocks": blocks_stage, "calls": calls_stage}
+    return {"authority": "advisory", "light": light, "stages": stages,
+            "actions": sum(1 for v in stages.values() if v.get("action"))}
+
+
 def _csp_brief(state, metrics, light, spendable, today) -> dict:
     """The put flywheel at a glance for the Farm (no option-chain call here — the
     Farm's put panel fetches the live suggestion itself)."""
@@ -392,7 +484,11 @@ def _first_call_cards(state, advice, today) -> list[dict]:
                      f"(strike − ${pc['credit']:,.0f} of put premium). Sell "
                      f"{'the' if n == 1 else f'{n} ×'} {fc['strike']:g} call "
                      f"expiring {fc['expiration']} — about ${fc['premium_per_share']:.2f}/share "
-                     f"(${fc['premium_total'] * n:,.0f}) by the model{floor_note}."),
+                     f"(${fc['premium_total'] * n:,.0f}) by the model{floor_note}."
+                     + (f" ⚠️ Ex-dividend {fc['ex_dividend_risk']['ex_date']} falls inside this call and it "
+                        f"would be in the money with little time value left — it could be called away on "
+                        f"{fc['ex_dividend_risk']['eve']}. Pick a strike above the price or the week after "
+                        "the ex-date." if fc.get("ex_dividend_risk") else "")),
             "cta": {"type": "ticket", "ticker": t, "label": f"Open the {t} ticket"}})
     return cards
 
@@ -453,6 +549,27 @@ def _deposits(state: dict) -> list[dict]:
         return []
 
 
+def _stages(state, metrics, funds, field, light, cash, reserve, spendable) -> dict | None:
+    try:
+        import csp_flywheel
+        import csp_outcomes
+        import fund_deck
+        tickers = {f["ticker"] for g in fund_deck.fund_sets(state) for f in g["funds"]}
+        fund = (metrics.get("next_block") or {}).get("target")
+        meta = state.get("metadata") or {}
+        return flywheel_stages(
+            cash=cash, reserve=reserve, spendable=spendable, fund=fund,
+            fund_price=(funds.get(fund) or {}).get("price") if fund else None,
+            max_contracts=csp_flywheel.max_contracts(state),
+            camps=csp_flywheel.campaigns(log.derived_executions(state), tickers),
+            pending_assignments=csp_outcomes.pending_assignments(state),
+            early_watch=meta.get(csp_outcomes.WATCH_KEY) or {},
+            working_entries=list((meta.get("csp_entry_orders") or {}).values()),
+            funds=funds, field=field, light=light)
+    except Exception as e:  # noqa: BLE001 — the game never fails on this panel
+        return {"error": str(e)}
+
+
 def _scoreboard(state, tickers, funds, today) -> dict | None:
     """The flywheel scoreboard (display only); a failure never takes the game down."""
     import index_scoreboard
@@ -494,14 +611,19 @@ def view(state: dict | None = None, today: date | None = None) -> dict:
                                          today=today)
     owned = metrics["blocks_owned_total"]
     to_free = fr.get("blocks_to_freedom")
+    cash_amt = reserve = None
     try:
         cash = account_gate.resolve_operating_cash(state)
         reserve = strategy_mode.position_management_reserve(state)
+        cash_amt = float(cash["amount"]) if cash.get("amount") is not None else None
         spendable = max(0.0, float(cash.get("amount") or 0) - reserve) if cash.get("amount") else None
     except Exception:  # noqa: BLE001
         spendable = None
     legs_by_t = {t: [l for l in executor.replay_short_calls(t, state) if int(l.get("contracts") or 0) > 0]
                  for t in tickers}
+    field = option_field(funds=funds, legs_by_ticker=legs_by_t, advice=advice,
+                         harvest_this_week=metrics["weekly_extrinsic_realized"]["this_week"],
+                         harvest_streak=harvest_streak(_index_weekly_realized(state, tickers), today))
     inflow = metrics["weekly_inflow"]["average"]
     doodads = []
     for d in index_ledger.ledger(state)["doodads"]["records"][-10:]:
@@ -538,9 +660,9 @@ def view(state: dict | None = None, today: date | None = None) -> dict:
         },
         "income": index_income.statement(state, tickers, today),
         "block_cards": block_cards(state, funds, legs_by_t),
-        "field": option_field(funds=funds, legs_by_ticker=legs_by_t, advice=advice,
-                              harvest_this_week=metrics["weekly_extrinsic_realized"]["this_week"],
-                              harvest_streak=harvest_streak(_index_weekly_realized(state, tickers), today)),
+        "field": field,
+        "flywheel": _stages(state, metrics, funds, field, deck.get("regime"), cash_amt,
+                            float(reserve) if reserve is not None else None, spendable),
         "board": board(state, funds=funds, next_block=metrics.get("next_block"),
                        blocks_needed=(owned + to_free) if to_free is not None else None,
                        gross_target=fr.get("gross_monthly_target"),

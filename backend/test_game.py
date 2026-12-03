@@ -140,6 +140,20 @@ def _metrics(price=75.0, shares_to_go=60):
             "allocation": {"deals": [{"ticker": "IWM", "pct_off": 12.0, "text": "IWM deal: block is 12% off"}]}}
 
 
+def test_exdiv_watch_card_a_week_out():
+    w = {"level": "watch", "ex_date": "2026-12-11", "eve": "2026-12-10", "trading_days": 6,
+         "dividend": 0.8, "extrinsic_at_eve": 0.3, "intrinsic": 4.0, "source": "estimated"}
+    leg = {"ticker": "IWM", "strike": 210.0, "expiration": "2026-12-18", "due": False, "action": "hold",
+           "due_reasons": [], "flags": [], "ex_dividend": None, "ex_dividend_watch": w}
+    cards = game.decision_cards(metrics=_metrics(), advice={"legs": [leg]}, swaps={"opportunities": []},
+                                achievements={"achievements": []}, spendable=0.0, light_change=None,
+                                today=TODAY)
+    c = next(c for c in cards if c["id"].startswith("exdiv-watch-"))
+    assert c["title"] == "IWM 210.0 call: ex-dividend 2026-12-11 ahead" and not c["urgent"]
+    assert "before 2026-12-10" in c["body"] and "estimated from its history" in c["body"]
+    assert c["cta"]["type"] == "roll"
+
+
 def test_cards_never_act_and_size_the_buy_to_cash_and_the_block():
     leg = {"ticker": "QQQ", "strike": 600.0, "expiration": "2026-12-01", "due": True, "action": "roll",
            "due_reasons": ["1 day(s) to expiry"], "flags": [], "ex_dividend": None,
@@ -367,3 +381,39 @@ def test_harvest_streak():
     weeks = {"2026-W48": 50.0, "2026-W47": 80.0, "2026-W45": 10.0}
     assert game.harvest_streak(weeks, TODAY) == 2                     # Nov 30 week has none yet
     assert game.harvest_streak({**weeks, "2026-W49": 5.0}, TODAY) == 3
+
+
+def _stages(**kw):
+    base = dict(cash=60000.0, reserve=1000.0, spendable=59000.0, fund="IWM", fund_price=220.0,
+                max_contracts=2, camps=[], pending_assignments=[], early_watch={}, working_entries=[],
+                funds={"IWM": {"blocks_owned": 3}}, light="yellow",
+                field={"harvest_this_week": 42.0, "plots": [
+                    {"ticker": "IWM", "block": 1, "status": "ready", "strike": 230, "captured_pct": 85},
+                    {"ticker": "IWM", "block": 2, "status": "leafy", "strike": 232, "captured_pct": 45},
+                    {"ticker": "IWM", "block": 3, "status": "empty"}]})
+    base.update(kw)
+    return game.flywheel_stages(**base)
+
+
+def test_flywheel_stages_show_each_stage_and_where_to_act():
+    f = _stages()
+    c, p, b, k = (f["stages"][x] for x in ("cash", "puts", "blocks", "calls"))
+    assert c["contracts"] == 2 and c["cash_per_contract"] == 22000.0       # capped at max 2
+    assert c["action"] == {"label": "Sell 2 IWM puts", "target": "seedbed"}
+    assert p["contracts"] == 0 and p["action"] is None
+    assert (b["owned"], b["uncovered"]) == (3, 1) and b["action"]["label"] == "Sell 1 first call"
+    assert (k["working"], k["ready"], k["avg_captured_pct"]) == (2, 1, 65.0)
+    assert k["action"]["label"] == "Roll 1 call" and k["harvest_this_week"] == 42.0
+    assert f["actions"] == 3
+
+
+def test_flywheel_stages_open_put_short_cash_and_assignment():
+    camp = {"ticker": "IWM", "status": "open",
+            "open_put": {"strike": 220.0, "expiration": "2026-12-11", "contracts": 1, "premium": 210.0}}
+    f = _stages(camps=[camp], pending_assignments=[{"ticker": "IWM"}])
+    c, p = f["stages"]["cash"], f["stages"]["puts"]
+    assert c["action"] is None and "already working" in c["note"]
+    assert (p["contracts"], p["collateral"], p["premium"]) == (1, 22000.0, 210.0)
+    assert p["action"]["label"] == "Confirm IWM assignment"
+    short = _stages(spendable=5000.0)["stages"]["cash"]
+    assert short["contracts"] == 0 and short["short_by"] == 17000.0 and short["action"] is None

@@ -1928,3 +1928,66 @@ previously jumped to next week), and, in index mode, the call ticket's default
 week (`option_chain` flags `is_entry`; the full-week "juice comparison" week still
 feeds the juice figures). Rolls (auto-roll, index roll advice) are not entries and
 are unchanged. Single-stock mode keeps its own 5-session full-week rule.
+
+**Calls: early assignment before an ex-dividend date (2026-12-03, flywheel next #1).**
+The index roll rules already had an ex-dividend guard (≤ 3 trading days, time value
+left < dividend → roll due, INDEX_EXDIV_RISK). Three gaps fixed:
+1. It never saw index ETFs' dividends — `dividends.cached_dividend` is empty for
+   IWM/SPY/QQQ. `index_roll_rules.dividend_for` now uses the provider's future
+   ex-date when it has one, else the ex-date estimated from the fund's payout
+   history (`csp_flywheel.estimate_next_ex_date`), with the last payment as the
+   amount.
+2. It compared TODAY's time value; the holder exercises on the EVE of the ex-date
+   (`ex_eve`), so `exdiv_risk` projects the time value left then (`extrinsic_at`:
+   the live time value scaled by the model's decay; only in-the-money calls whose
+   ex-date falls inside their life). Due at ≤ 3 trading days (unchanged); a new
+   WATCH stage at ≤ 7 trading days — INDEX_EXDIV_WATCH (MEDIUM), a non-urgent 📬
+   card and "❄️ ex-div MM-DD ahead" on the Farm plot — so the roll can be planned.
+3. The suggested roll is checked: `best_roll(ex_guard=(days to eve, dividend))`
+   keeps only candidates still worth more than the dividend on the eve when any fit
+   the budget; if none do, a flag says even the roll stays at risk (your call).
+Also: `first_call` flags `ex_dividend_risk` when the suggested (in-the-money) first
+call spans an ex-date with too little time value on the eve; the card and plot say
+so. Advisory only, like the rest of the roll rules — nothing trades.
+
+**One-tap put entry (2026-12-03, flywheel next #2).** Travis: "let's do a one tap
+put entry … make sure that the entry gets logged automatically when the trade is
+successful." The Seed bed's suggested put now has **Place at Schwab** (with a
+contracts stepper up to what the suggestion sized). The tap is the authority —
+nothing places on its own:
+* `csp_entry.place` re-reads the suggestion (fresh chain) and refuses unless it is
+  still "sell a put" on the SAME fund/strike/week (else 409 "the suggestion
+  moved"), contracts ≤ the sized count, cash still secures it, the quote has a
+  bid/ask and is within 15% of the model, the book is index mode + live + Schwab
+  connected, it's 9:45–15:45 ET on a trading day, and no entry for that fund is
+  already working. The record is saved before the broker call.
+* Price: SELL_TO_OPEN limit at the mid; every 2 minutes unfilled it is cancelled
+  and re-placed one tick lower, never below the floor (mid − ¼ spread, not under
+  the bid), 3 steps at most; then cancelled with a push ("tap again to retry").
+* **Logged automatically:** `csp_entry.run` (scheduler, every minute, every
+  account; and each GET of /api/index/csp/entry from the open Seed bed) books
+  every fill — whole or partial — at Schwab's execution price via
+  `executor.book_flywheel_put_opened`: put_opened, mode live, strategy
+  csp_flywheel, source csp_entry, broker_order_id + entry_id. A fill already
+  booked under that order id is never booked again. A push confirms it.
+* Cancel (operator): the part that filled first is still booked; nothing is
+  re-placed. While an entry is working the manual "Log this put" form is hidden so
+  the same put can't be booked twice. Doing it at Schwab by hand + logging stays
+  available.
+* Separate from the executor's CSP-entry route (and its
+  CSP_ORDER_PLACEMENT_ENABLED flag), like auto-roll.
+
+**The Farm as the action page (2026-12-03).** Travis: scoreboard at the top, then
+"what is at each stage — how much cash do I have to move to a CSP … how many blocks
+and CC I have going … highlight areas where I can take action." Order now:
+🏁 scoreboard (tiles; the per-block list behind "See each block"), 🛞 Your flywheel
+(the wheel, moved here from the Seed bed, plus one card per stage from
+`game.flywheel_stages`: Cash — free above the call reserve and how many puts of
+the next block's fund it secures at today's price, capped by the max-contracts
+setting; Puts — open flywheel puts, cash held, premium; Blocks — owned per fund,
+without a call, resting; Covered calls — working, due/ex-div/your-call, average
+captured, this week's harvest), 🌱 Seed bed, 🌾 Option Field. A stage with
+something to do (sell a put, confirm an assignment / early-assignment risk, first
+calls, rolls) is amber with a ⚡ button and a dashed ring on the wheel; the button
+only scrolls to the section that does it. Advisory; nothing trades from it.
+
