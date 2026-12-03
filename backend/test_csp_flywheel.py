@@ -401,3 +401,53 @@ def test_new_put_sells_the_entry_week_never_a_daily():
     contracts = [{"expiration": e} for e in exps]
     assert cf.choose_expiration(contracts, "weekly", d(2026, 12, 2)) == "2026-12-04"   # Wed
     assert cf.choose_expiration(contracts, "weekly", d(2026, 12, 3)) == "2026-12-11"   # Thu
+
+
+# --- puts on more than one fund ---------------------------------------------------------
+def test_fund_order_next_block_then_ranking_then_rest():
+    m = {"next_block": {"target": "IWM"},
+         "allocation": {"ranking": [{"ticker": "SPY"}, {"ticker": "IWM"}, {"ticker": "GONE"}]}}
+    assert cf.fund_order(m, {"IWM", "SPY", "XLF", "DIA"}) == ["IWM", "SPY", "DIA", "XLF"]
+
+
+def test_leftover_cash_spreads_puts_across_the_deck(tmp_path, monkeypatch):
+    import account_gate
+    import config
+    import fund_deck
+    import index_metrics
+    import strategy_mode
+    monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(config, "STATE_PATH", str(tmp_path / "state.json"))
+    monkeypatch.setattr(config, "_demo_mode", False)
+    monkeypatch.setattr(index_metrics, "live", lambda st, deck=None: {
+        "next_block": {"target": "IWM", "stage": "chosen"},
+        "allocation": {"ranking": [{"ticker": "SPY"}, {"ticker": "DIA"}, {"ticker": "XLF"}, {"ticker": "XLV"}]},
+        "funds": {"IWM": {"price": 220.5, "cadence": "weekly"}, "SPY": {"price": 600.0, "cadence": "weekly"},
+                  "DIA": {"price": 100.5, "cadence": "weekly"}, "XLF": {"price": 50.5, "cadence": "weekly"},
+                  "XLV": {"price": 50.5, "cadence": "weekly"}}})
+    monkeypatch.setattr(fund_deck, "fund_sets", lambda st=None: [{"funds": [
+        {"ticker": t} for t in ("IWM", "SPY", "DIA", "XLF", "XLV")]}])
+    monkeypatch.setattr(account_gate, "resolve_operating_cash", lambda st: {"amount": 50000.0, "source": "schwab"})
+    monkeypatch.setattr(strategy_mode, "position_management_reserve", lambda st: 0.0)
+    monkeypatch.setattr(cf, "ex_dividend", lambda t, today=None: {"ex_date": None, "days": None})
+    monkeypatch.setattr(fund_deck, "current_regime", lambda: "yellow")
+    scale = {"IWM": 1.0, "SPY": 600 / 220, "DIA": 100 / 220, "XLF": 50 / 220, "XLV": 50 / 220}
+
+    def chains(t):
+        k = scale[t]
+        return SPOT * k, [_c(round(220 * k, 1), WEEKLY, round(1.20 * k, 2), round(1.26 * k, 2), 0.47)]
+    fetched = []
+    st = {"metadata": {cf.SETTINGS_KEY: {"max_contracts": 1}}, "executions": [
+        {"id": "p1", "action": "put_opened", "ticker": "DIA", "strike": 100, "expiration": WEEKLY,
+         "contracts": 1, "premium_total": 40.0, "strategy": "csp_flywheel", "date": "2026-12-01T15:00:00Z"}]}
+    out = cf.suggest(st, today=TODAY, fetch_chain=lambda t: (fetched.append(t), chains(t))[1])
+    assert out["action"] == "sell_put" and out["put"]["ticker"] == "IWM" and out["put"]["cash_required"] == 22000.0
+    more = out["more"]
+    # SPY doesn't fit the $28,000 left, DIA already has a put: XLF then XLV, one contract each (the cap).
+    assert [p["ticker"] for p in more] == ["XLF", "XLV"]
+    assert all(p["contracts"] == 1 and p["cash_ok"] for p in more)
+    assert "SPY" not in fetched and "DIA" not in fetched         # no chain read for a fund that can't go
+    # Not enough for the next block's put -> no spreading (the cash is saved for it).
+    monkeypatch.setattr(account_gate, "resolve_operating_cash", lambda st: {"amount": 15000.0, "source": "schwab"})
+    out = cf.suggest(st, today=TODAY, fetch_chain=lambda t: chains(t))
+    assert out["action"] == "need_cash" and "more" not in out

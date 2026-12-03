@@ -199,3 +199,14 @@ def test_entry_api_rejects_a_moved_suggestion(live_book, monkeypatch):
     assert c.post("/api/index/csp/entry", json={"ticker": "IWM"}).status_code == 400
     body = c.get("/api/index/csp/entry").get_json()
     assert body["ready"] is True and body["orders"] == []
+
+
+def test_validate_accepts_a_put_on_another_fund():
+    xlf = {**_sug()["put"], "ticker": "XLF", "strike": 50.0, "contracts": 2, "symbol": "XLF   261211P00050000"}
+    sug = {**_sug(), "more": [xlf]}
+    assert ce.validate(sug, "xlf", 50, EXP, 2)["ticker"] == "XLF"
+    with pytest.raises(ce.SuggestionMoved, match="IWM, XLF"):
+        ce.validate(sug, "SPY", 600, EXP, 1)
+    # The next block's put already working: the leftover cash's puts still go.
+    wait = {"action": "wait", "why": "open until", "more": [xlf]}
+    assert ce.validate(wait, "XLF", 50, EXP, 1)["strike"] == 50.0

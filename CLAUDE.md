@@ -144,7 +144,9 @@ Match the surrounding style; don't introduce a linter unless asked.
   above the call reserve secures, capped by the operator's max
   (`csp_flywheel.max_contracts`, default 2, Seed bed stepper), all on ONE put
   that auto-roll moves together (the new strike's extra collateral must fit
-  n times) — on the put
+  n times); cash left after that put spreads to other deck funds, one put each in
+  allocation order (`csp_flywheel.more_puts`, the suggestion's `more`, ≤3 funds,
+  skipping funds with a put) — on the put
   LADDER by market light (green slightly ITM ≤3% above, |delta| ~0.60; yellow
   at/just below ~0.45; red below ~0.35; never deep ITM). The strike is DRIVEN
   by a recommended BUY price for the shares (`csp_flywheel.buy_price`: green ≈

@@ -418,3 +418,18 @@ def test_flywheel_stages_open_put_short_cash_and_assignment():
     assert p["action"]["label"] == "Confirm IWM assignment"
     short = _stages(spendable=5000.0)["stages"]["cash"]
     assert short["contracts"] == 0 and short["short_by"] == 17000.0 and short["action"] is None
+
+
+def test_flywheel_cash_stage_spreads_leftover_cash_across_funds():
+    funds = {"IWM": {"blocks_owned": 3, "price": 220.0}, "SPY": {"price": 600.0},
+             "XLF": {"price": 50.0}, "DIA": {"price": 100.0}}
+    f = _stages(spendable=60000.0, max_contracts=1, funds=funds, order=["IWM", "SPY", "DIA", "XLF"])
+    c = f["stages"]["cash"]
+    # IWM takes $22,000; SPY needs $60,000; DIA then XLF, one each (cap 1).
+    assert [(s["fund"], s["contracts"]) for s in c["spread"]] == [("DIA", 1), ("XLF", 1)]
+    assert c["action"]["label"] == "Sell 1 IWM + 1 DIA + 1 XLF puts"
+    camp = {"ticker": "IWM", "status": "open",
+            "open_put": {"strike": 220.0, "expiration": "2026-12-11", "contracts": 1, "premium": 210.0}}
+    w = _stages(spendable=12000.0, camps=[camp], funds=funds, order=["IWM", "DIA", "XLF"])["stages"]["cash"]
+    assert "already working" in w["note"] and w["action"]["label"] == "Sell 1 DIA put"
+    assert _stages(spendable=5000.0, funds=funds, order=["XLF"])["stages"]["cash"]["spread"] == []

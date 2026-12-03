@@ -2015,3 +2015,17 @@ change in points, free shares, and Monday's move (the flywheel Cash stage: sell 
 puts, or how much more cash one contract needs). GET /api/index/recap (?fresh=1
 builds it now).
 
+
+**Puts on more than one fund (2026-12-03, flywheel next #3).** When the next block's
+put is placeable (or already open), the cash left above the reserve goes to the other
+deck funds: `csp_flywheel.more_puts` walks `fund_order` (next block's fund, then the
+allocation ranking, then the rest of the deck), skips a fund with an open flywheel put
+or an assignment waiting, skips a fund whose one contract (today's price × 100) no
+longer fits, and builds each fund its OWN put on its own chain (`build_put`: same
+ladder, buy price and limit as the next block's) sized to what is still free, capped
+by the operator's max. At most 3 extra funds; chains are read only for funds that
+fit. Nothing spreads while the next block's put is short of cash — that cash is saved
+for it. The suggestion carries them as `more`; the Seed bed shows a "Cash left over"
+card with a Place at Schwab button per fund, and `csp_entry.validate` accepts any of
+them (matched by ticker; still re-read and refused if moved). The flywheel Cash stage
+estimates the same spread at today's prices ("then 1 XLF, 1 XLV with what's left").

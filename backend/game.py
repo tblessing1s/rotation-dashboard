@@ -353,14 +353,15 @@ def flywheel_stages(*, cash: float | None, reserve: float | None, spendable: flo
                     fund: str | None, fund_price: float | None, max_contracts: int,
                     camps: list[dict], pending_assignments: list[dict], early_watch: dict,
                     working_entries: list[dict], funds: dict[str, dict], field: dict,
-                    light: str | None) -> dict:
+                    light: str | None, order: list[str] | None = None) -> dict:
     """What sits at each stage of the flywheel right now, and where the operator
     can act. PURE, advisory: every "action" only points at the Farm section that
     does it (the Seed bed or the Option Field); nothing here trades.
 
       cash   — free cash above the call reserve and how many contracts of the next
                block's put it secures (at today's price; the Seed bed sizes the
-               real strike);
+               real strike), then what is left spread over the other deck funds
+               in ``order`` (one put each, capped, skipping funds with a put);
       puts   — open flywheel puts: contracts, cash they hold, premium at work;
       blocks — blocks owned, and blocks that could carry a call but don't;
       calls  — covered calls working, how many are due to roll / frosted /
@@ -377,12 +378,32 @@ def flywheel_stages(*, cash: float | None, reserve: float | None, spendable: flo
                   "fund": fund, "cash_per_contract": per, "contracts": secured,
                   "short_by": round(per - (spendable or 0), 2) if per and not secured else None,
                   "action": None}
+    # Cash left after the next block's put goes to the other deck funds.
+    left = (spendable or 0) - (0 if put_on_fund else secured * (per or 0))
+    busy = {p["ticker"] for p in open_puts} | {fund}
+    spread = []
+    if (put_on_fund or secured) and spendable is not None:
+        for t in order or []:
+            px = (funds.get(t) or {}).get("price")
+            if t in busy or not px or left < px * LOTN:
+                continue
+            n = min(int(left // (px * LOTN)), max_contracts)
+            spread.append({"fund": t, "contracts": n, "cash_per_contract": round(px * LOTN, 2)})
+            left -= n * px * LOTN
+            if len(spread) >= 3:
+                break
+    cash_stage["spread"] = spread
+    more = [f"{s['contracts']} {s['fund']}" for s in spread]
     if working_entries:
         cash_stage["note"] = "A put order is working at Schwab."
     elif put_on_fund:
         cash_stage["note"] = f"Your {fund} put is already working."
+        if more:
+            cash_stage["action"] = {"label": f"Sell {' + '.join(more)} put{'s' if len(more) > 1 or spread[0]['contracts'] > 1 else ''}",
+                                    "target": "seedbed"}
     elif secured and fund:
-        cash_stage["action"] = {"label": f"Sell {secured} {fund} put{'s' if secured > 1 else ''}",
+        cash_stage["action"] = {"label": f"Sell {' + '.join([f'{secured} {fund}', *more])} put"
+                                         f"{'s' if secured > 1 or more else ''}",
                                 "target": "seedbed"}
     elif per and spendable is not None:
         cash_stage["note"] = f"${cash_stage['short_by']:,.0f} more frees up one {fund} contract."
@@ -565,7 +586,8 @@ def _stages(state, metrics, funds, field, light, cash, reserve, spendable) -> di
             pending_assignments=csp_outcomes.pending_assignments(state),
             early_watch=meta.get(csp_outcomes.WATCH_KEY) or {},
             working_entries=list((meta.get("csp_entry_orders") or {}).values()),
-            funds=funds, field=field, light=light)
+            funds=funds, field=field, light=light,
+            order=csp_flywheel.fund_order(metrics, tickers))
     except Exception as e:  # noqa: BLE001 — the game never fails on this panel
         return {"error": str(e)}
 

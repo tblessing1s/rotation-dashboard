@@ -101,10 +101,16 @@ def status(state: dict | None = None, now: datetime | None = None) -> dict:
 def validate(sug: dict, ticker: str, strike: float, expiration: str, contracts: int) -> dict:
     """Check the confirmed ticket against the CURRENT suggestion. PURE. Returns
     the suggested put; raises EntryRefused / SuggestionMoved."""
-    put = sug.get("put")
-    if sug.get("action") != "sell_put" or not put:
+    # The next block's put, then the puts on other deck funds the leftover cash secures.
+    puts = ([sug["put"]] if sug.get("action") == "sell_put" and sug.get("put") else []) + list(sug.get("more") or [])
+    if not puts:
         raise EntryRefused(sug.get("why") or sug.get("chain_error") or "There's no put to sell right now.")
-    if (put["ticker"] != str(ticker).upper() or abs(float(put["strike"]) - float(strike)) > 1e-6
+    t = str(ticker).upper()
+    put = next((p for p in puts if p["ticker"] == t), None)
+    if put is None:
+        raise SuggestionMoved(f"No {t} put is suggested right now (the cash goes to "
+                              f"{', '.join(p['ticker'] for p in puts)}) — review it and tap again.")
+    if (abs(float(put["strike"]) - float(strike)) > 1e-6
             or str(put["expiration"])[:10] != str(expiration)[:10]):
         raise SuggestionMoved(f"The suggestion moved to the {put['ticker']} {put['strike']:g} put "
                               f"({put['expiration']}) — review it and tap again.")
@@ -284,7 +290,7 @@ def run(now: datetime | None = None, client=None) -> list[dict]:
             _notify(f"{rec['ticker']} put sold ✅",
                     f"Sold the {_desc(rec, total)} at ${avg:.2f} — ${avg * 100 * total:,.0f} premium. "
                     "It's booked in your log.", rec["ticker"])
-            done.append({"key": key, "result": "filled", "contracts": total, "premium_per_share": avg})
+            done.append({"key": key, "result": "filled", "ticker": rec["ticker"], "contracts": total, "premium_per_share": avg})
             continue
         if st in ("CANCELED", "REJECTED", "EXPIRED"):
             remaining = rec["ordered"] - rec["filled"]

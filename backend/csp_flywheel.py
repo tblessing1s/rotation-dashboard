@@ -651,6 +651,9 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
                 strike=open_put["strike"], expiration=open_put["expiration"], spot=spot or price, mid=mid,
                 today=today, ex_date=(out.get("ex_dividend") or {}).get("ex_date"),
                 dividend=dividend_amount(fund))
+        # Cash Schwab reports is already net of the open put's collateral.
+        out["more"] = more_puts(state, m, camps, pending, light, today, spendable, skip={fund},
+                                fetch_chain=fetch_chain)
         return out
     # Sell a put (or need cash): read the chain for the concrete contract.
     try:
@@ -659,30 +662,102 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
         out["put"] = None
         out["chain_error"] = str(e)
         return out
-    spot = spot or price
-    exp = choose_expiration(contracts, use_cad, today)
+    put, bp, err = build_put(fund, spot or price, contracts, use_cad, light, today, spendable,
+                             max_contracts(state), current)
+    out["buy_price"] = bp
+    if not put:
+        out["put"] = None
+        out["chain_error"] = err
+        return out
+    out["put"] = put
+    if put["cash_ok"] is False:
+        out["action"], out["why"] = "need_cash", (
+            f"One contract needs ${put['cash_per_contract']:,.0f} of cash; you have "
+            f"${spendable:,.0f} above the call reserve.")
+    else:
+        out["more"] = more_puts(state, m, camps, pending, light, today, spendable - put["cash_required"]
+                                if spendable is not None else None, skip={fund}, fetch_chain=fetch_chain)
+    return out
+
+
+MAX_MORE_FUNDS = 3
+
+
+def fund_order(metrics: dict, deck_tickers) -> list[str]:
+    """The deck in the order cash should go: the next block's fund, then the
+    allocation ranking, then any other deck fund (alphabetical). PURE."""
+    nb = (metrics.get("next_block") or {}).get("target")
+    ranked = [r["ticker"] for r in ((metrics.get("allocation") or {}).get("ranking") or [])]
+    out: list[str] = []
+    for t in [nb, *ranked, *sorted(deck_tickers)]:
+        if t and t in deck_tickers and t not in out:
+            out.append(t)
+    return out
+
+
+def more_puts(state: dict, metrics: dict, camps: list[dict], pending: list[dict], light: str | None,
+              today: date, free: float | None, skip=(), fetch_chain=None) -> list[dict]:
+    """Puts on OTHER deck funds with the cash left after the next block's put. Each
+    fund gets its own put, sized to what is still free (capped by the operator's
+    max), in allocation order; a fund with an open flywheel put or an assignment
+    waiting is skipped. Stops when what's left can't secure one contract of the
+    next fund at today's price. Read-only, like ``suggest``."""
+    import fund_deck
+    if free is None or free <= 0:
+        return []
+    deck = {f["ticker"] for g in fund_deck.fund_sets(state) for f in g["funds"]}
+    busy = {c["ticker"] for c in camps if c.get("status") == "open" and c.get("open_put")}
+    busy |= {str(a.get("ticker") or "").upper() for a in pending or []}
+    cap = max_contracts(state)
+    out: list[dict] = []
+    for t in fund_order(metrics, deck):
+        if len(out) >= MAX_MORE_FUNDS:
+            break
+        if t in skip or t in busy:
+            continue
+        deed = (metrics.get("funds") or {}).get(t) or {}
+        price = deed.get("price")
+        if not price or free < price * LOT:          # can't secure one contract — try a cheaper fund
+            continue
+        cad = "weekly" if deed.get("cadence") == "weekly" else "monthly"
+        try:
+            spot, chain = (fetch_chain or _fetch_chain)(t)
+        except Exception:  # noqa: BLE001 — skip a fund whose chain won't load
+            continue
+        current = next((c for c in camps if c["ticker"] == t and c["status"] == "open"), None)
+        put, bp, _err = build_put(t, spot or price, chain, cad, light, today, free, cap, current)
+        if not put or not put["cash_ok"]:
+            continue
+        put["cadence"] = cad
+        put["buy_price"] = bp
+        out.append(put)
+        free -= put["cash_required"]
+    return out
+
+
+def build_put(fund: str, spot: float | None, contracts: list[dict], cadence: str, light: str | None,
+              today: date, spendable: float | None, cap: int, current: dict | None = None):
+    """One fund's concrete put on its chain: (put, buy_price, error)."""
+    exp = choose_expiration(contracts, cadence, today)
     try:
         import data_handler
         bp = buy_price(data_handler.get_daily(fund), spot, light)
     except Exception:  # noqa: BLE001 — no history: the delta ladder alone picks
         bp = None
-    out["buy_price"] = bp
     pick = pick_strike(contracts, spot, exp, light, target=(bp or {}).get("price")) if (exp and spot) else None
     if not pick:
-        out["put"] = None
-        out["chain_error"] = "No put at or just below the price with a usable quote."
-        return out
+        return None, bp, "No put at or just below the price with a usable quote."
     strike = float(pick["strike"])
     prem = float(pick["premium_per_share"])
     dte = max(1, (date.fromisoformat(exp[:10]) - today).days)
-    sz = size(spendable, strike, max_contracts(state))
+    sz = size(spendable, strike, cap)
     n = sz["contracts"]
     cash_req = round(strike * LOT * n, 2)
     # Yield counts only the time value: an in-the-money (green) put's intrinsic part
     # is not income — it comes back as the higher price you pay if assigned.
     extrinsic = max(prem - max(strike - float(spot), 0.0), 0.0)
     weekly_pct = extrinsic / strike * 100 * 7 / dte
-    out["put"] = {
+    put = {
         "rung": pick.get("rung"), "itm": strike > spot,
         "effective_cost": round(strike - prem, 2),
         "under_buy_price": pick.get("under_target"),
@@ -705,11 +780,7 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
         "basis_if_assigned": round(strike - prem - ((current or {}).get("net_premium") or 0) / (LOT * n), 2),
         "checks": checks_for(pick),
     }
-    if out["put"]["cash_ok"] is False:
-        out["action"], out["why"] = "need_cash", (
-            f"One contract needs ${strike * LOT:,.0f} of cash; you have "
-            f"${spendable:,.0f} above the call reserve.")
-    return out
+    return put, bp, None
 
 
 def _fetch_chain(ticker: str):
