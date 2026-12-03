@@ -9,6 +9,8 @@ from. Nothing here is written anywhere.
 * Blocks — the first block ever, every new block (#2, #3, …), and the first block in
   each fund. A block counts when a fund's replayed share count first reaches a new
   multiple of 100.
+* Puts (the CSP flywheel) — the first cash-secured put sold, and every assignment
+  (a put that bought shares at your price).
 * Half-nut ($2,150/mo) and quit-safe ($7,500/mo) — the first month-end whose
   CONSERVATIVE passive income reached each line.
 * Streaks (current, in weeks) — consecutive weeks in which every roll netted a
@@ -161,6 +163,17 @@ def achievements(state: dict, *, tickers, per_block_monthly: dict[str, float | N
             seen_funds.add(b["ticker"])
             out.append({"id": f"first_{b['ticker']}", "title": f"First {b['ticker']} block",
                         "date": b["date"], "detail": f"{b['ticker']} joins your portfolio."})
+    import index_progression
+    legs = sorted(index_progression.put_legs(state, tickers), key=lambda p: str(p.get("opened") or ""))
+    if legs:
+        p = legs[0]
+        out.append({"id": "first_put", "title": "First put sold!", "date": p["opened"],
+                    "detail": f"{p['ticker']} ${p['strike']:g} put — your cash is working for shares."})
+    for p in sorted((p for p in legs if p["outcome"] == "assigned"), key=lambda p: str(p.get("closed") or "")):
+        n = int(p.get("shares") or p["contracts"] * LOT)
+        out.append({"id": f"assigned_{p['ticker']}_{p['closed']}_{p['strike']:g}", "title": "Put assigned!",
+                    "date": p["closed"], "kind": "put",
+                    "detail": f"{n} {p['ticker']} shares bought at ${p['strike']:g}, paid for partly by premium."})
     months = monthly_passive(state, per_block_monthly, today)
     for key, line, title in (("half_nut", config.MILESTONE_HALF_NUT, "Half-nut"),
                              ("quit_safe", config.MILESTONE_QUIT_SAFE, "Quit-safe")):

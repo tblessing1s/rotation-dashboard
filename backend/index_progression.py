@@ -5,8 +5,8 @@ never stored: a correction or reversal changes it automatically, and nothing can
 be hand-edited. Zero authority — it decides nothing.
 
 DESIGN RULE: points reward only behaviour the strategy wants — saving (paydays),
-building blocks, collecting income (calls + dividends), rolling for credits and
-leaving the reserve alone. Selling, swapping, trade count and roll-up debits earn
+building blocks, collecting income (calls, cash-secured puts and dividends),
+rolling for credits and leaving the reserve alone. Selling, swapping, trade count and roll-up debits earn
 NOTHING, so the game can never nudge toward churn or risk.
 
 XP (each source is a ledger fact):
@@ -14,6 +14,8 @@ XP (each source is a ledger fact):
   * +1 per $10 contributed
   * +1 per $1 of realized call income (net, positive closes only)
   * +2 per $1 of dividends received
+  * +1 per $1 of net put premium (the CSP flywheel: premium − fees − buy-backs)
+  * +100 per put assigned (it bought shares at your price)
   * +25 per roll that netted a credit
   * +10 per week without drawing on the roll-up reserve (since the first call)
   * milestones: half-nut +2,000, quit-safe +5,000, Out of the Rat Race +10,000
@@ -23,7 +25,8 @@ Levels: level L needs 250 x L x (L + 1) total XP.
 WEEKLY QUESTS (the current ISO week; past weeks' completions are bonus XP):
   * Payday — log a contribution (only in weeks that hold the 15th or month-end)
   * Builder — buy shares toward a block
-  * Collector — earn call income or a dividend
+  * Collector — earn call or put income, or a dividend
+  * Seed bed — keep a cash-secured put working (only once you've sold one)
   * Steady hands — no reserve draw (only once you're writing calls)
 """
 from __future__ import annotations
@@ -39,14 +42,16 @@ LOT = config.SHARES_PER_LOT
 XP = {"block": 500, "first_fund_block": 250, "per_10_contributed": 1, "per_call_dollar": 1,
       "per_dividend_dollar": 2, "credit_roll": 25, "steady_week": 10,
       "half_nut": 2000, "quit_safe": 5000, "rat_race": 10000,
-      "payday_space": 150, "dividend_space": 250, "bonus_to_work": 200}
+      "payday_space": 150, "dividend_space": 250, "bonus_to_work": 200,
+      "per_put_dollar": 1, "put_assigned": 100}
 # A work bonus is "put to work" when index shares are bought within this many days
 # after it arrives (Travis gets two a year) — the reward is for investing it.
 BONUS_TO_WORK_DAYS = 14
 QUESTS = (
     {"id": "payday", "title": "Payday", "goal": "Log this payday's contribution", "xp": 50},
     {"id": "builder", "title": "Builder", "goal": "Add shares toward your next block", "xp": 75},
-    {"id": "collector", "title": "Collector", "goal": "Earn call income or a dividend", "xp": 50},
+    {"id": "collector", "title": "Collector", "goal": "Earn call or put income, or a dividend", "xp": 50},
+    {"id": "seed", "title": "Seed bed", "goal": "Keep a cash-secured put working", "xp": 50},
     {"id": "steady", "title": "Steady hands", "goal": "Don't touch the roll-up reserve", "xp": 25},
 )
 TITLES = ((1, "Paycheck Player"), (5, "Block Builder"), (10, "Income Engineer"),
@@ -139,7 +144,7 @@ def _has_payday(week_start: date) -> bool:
     return any(p in week for y, m in months for p in payday_dates(y, m))
 
 
-def weekly_facts(state: dict, tickers=None) -> dict[tuple, dict]:
+def weekly_facts(state: dict, tickers=None, today: date | None = None) -> dict[tuple, dict]:
     """Per ISO week: contributions, share buys, call income, dividends, credit rolls,
     reserve draws. With ``tickers`` (the deck's index funds), only those funds'
     buys, income and rolls count — the game is about index blocks, like the block
@@ -150,7 +155,8 @@ def weekly_facts(state: dict, tickers=None) -> dict[tuple, dict]:
 
     def f(d):
         return facts.setdefault(_wk(d), {"contributed": 0.0, "bought": 0, "calls": 0.0,
-                                         "dividends": 0.0, "credit_rolls": 0, "draws": 0})
+                                         "dividends": 0.0, "credit_rolls": 0, "draws": 0,
+                                         "puts": 0.0, "put_working": False, "assigned": 0})
     gone = {e.get("reverses_id") for e in state.get("executions", [])
             if e.get("action") == "index_entry_reversal"}
     for e in state.get("executions", []):
@@ -185,10 +191,47 @@ def weekly_facts(state: dict, tickers=None) -> dict[tuple, dict]:
         d = _day(m["date"])
         if d and m["kind"] == "roll_up_paid":
             f(d)["draws"] += 1
+    # The CSP flywheel: net put premium in the week sold (a buy-back's debit in the
+    # week closed), every week a put was working, and assignments — the shares a
+    # put delivered count as building toward a block, like a buy.
+    for p in put_legs(state, want):
+        o = _day(p.get("opened"))
+        if o:
+            f(o)["puts"] += float(p["premium"]) - float(p.get("commission") or 0)
+        c = _day(p.get("closed"))
+        if c and p.get("debit"):
+            f(c)["puts"] -= float(p["debit"])
+        if o:
+            end = c or today or datetime.now(timezone.utc).date()
+            wk = o - timedelta(days=o.weekday())
+            while wk <= end:
+                f(wk)["put_working"] = True
+                wk += timedelta(weeks=1)
+        if c and p["outcome"] == "assigned":
+            f(c)["assigned"] += 1
+            f(c)["bought"] += int(p.get("shares") or p["contracts"] * LOT)
     return facts
 
 
-def quests_for(week_start: date, facts: dict, writing_calls: bool) -> list[dict]:
+def put_legs(state: dict, tickers=None) -> list[dict]:
+    """Every CSP-flywheel put leg (csp_flywheel.campaigns), with the shares an
+    assignment delivered on the assigned leg."""
+    import csp_flywheel
+    want = {t.upper() for t in tickers} if tickers else None
+    out = []
+    for c in csp_flywheel.campaigns(log.derived_executions(state), want):
+        if want is not None and c["ticker"] not in want:
+            continue
+        for p in c["puts"]:
+            leg = {**p, "ticker": c["ticker"]}
+            if p["outcome"] == "assigned":
+                leg["shares"] = c.get("shares")
+            out.append(leg)
+    return out
+
+
+def quests_for(week_start: date, facts: dict, writing_calls: bool,
+               selling_puts: bool = False) -> list[dict]:
     w = facts.get(_wk(week_start), {})
     out = []
     for q in QUESTS:
@@ -196,8 +239,11 @@ def quests_for(week_start: date, facts: dict, writing_calls: bool) -> list[dict]
             continue
         if q["id"] == "steady" and not writing_calls:
             continue
+        if q["id"] == "seed" and not selling_puts:
+            continue
         done = {"payday": w.get("contributed", 0) > 0, "builder": w.get("bought", 0) > 0,
-                "collector": (w.get("calls", 0) + w.get("dividends", 0)) > 0,
+                "collector": (w.get("calls", 0) + w.get("dividends", 0) + max(0.0, w.get("puts", 0))) > 0,
+                "seed": bool(w.get("put_working")),
                 "steady": w.get("draws", 0) == 0}[q["id"]]
         out.append({**q, "done": bool(done)})
     return out
@@ -209,10 +255,15 @@ def progression(state: dict, *, achievements: dict, tickers, groups: list[dict] 
     import index_achievements
     today = today or datetime.now(timezone.utc).date()
     want = {t.upper() for t in tickers}
-    facts = weekly_facts(state, want)
+    facts = weekly_facts(state, want, today)
     first_call = min((_day(e.get("date")) for e in log.derived_executions(state)
                       if e.get("action") == "sell_short" and _day(e.get("date"))
                       and str(e.get("ticker") or "").upper() in want), default=None)
+    legs = put_legs(state, want)
+    first_put = min((_day(p.get("opened")) for p in legs if _day(p.get("opened"))), default=None)
+
+    def puts_on(wk):
+        return bool(first_put and wk >= first_put - timedelta(days=first_put.weekday()))
 
     # --- XP ledger (every line traceable to a fact) ---
     lines = []
@@ -221,7 +272,7 @@ def progression(state: dict, *, achievements: dict, tickers, groups: list[dict] 
         lines.append(("block", XP["block"], b["date"]))
         if b["fund_block"] == 1:
             lines.append(("first_fund_block", XP["first_fund_block"], b["date"]))
-    tot = {"contributed": 0.0, "calls": 0.0, "dividends": 0.0}
+    tot = {"contributed": 0.0, "calls": 0.0, "dividends": 0.0, "puts": 0.0}
     credit_rolls = steady = 0
     for wk, w in facts.items():
         for k in tot:
@@ -236,6 +287,10 @@ def progression(state: dict, *, achievements: dict, tickers, groups: list[dict] 
     lines.append(("contributions", int(tot["contributed"] // 10) * XP["per_10_contributed"], None))
     lines.append(("call_income", int(tot["calls"]) * XP["per_call_dollar"], None))
     lines.append(("dividends", int(tot["dividends"]) * XP["per_dividend_dollar"], None))
+    lines.append(("put_income", max(0, int(tot["puts"])) * XP["per_put_dollar"], None))
+    assigned = [p for p in legs if p["outcome"] == "assigned"]
+    for p in assigned:
+        lines.append(("put_assigned", XP["put_assigned"], p.get("closed")))
     lines.append(("credit_rolls", credit_rolls * XP["credit_roll"], None))
     lines.append(("steady_weeks", steady * XP["steady_week"], None))
     for a in achievements.get("achievements", []):
@@ -251,7 +306,7 @@ def progression(state: dict, *, achievements: dict, tickers, groups: list[dict] 
         this_week = today - timedelta(days=today.weekday())
         while wk < this_week:
             calls_on = bool(first_call and wk >= first_call - timedelta(days=first_call.weekday()))
-            quest_xp += sum(q["xp"] for q in quests_for(wk, facts, calls_on) if q["done"])
+            quest_xp += sum(q["xp"] for q in quests_for(wk, facts, calls_on, puts_on(wk)) if q["done"])
             wk += timedelta(weeks=1)
     lines.append(("quests", quest_xp, None))
 
@@ -281,7 +336,7 @@ def progression(state: dict, *, achievements: dict, tickers, groups: list[dict] 
 
     this_week = today - timedelta(days=today.weekday())
     calls_on = bool(first_call and this_week >= first_call - timedelta(days=first_call.weekday()))
-    quests = quests_for(this_week, facts, calls_on)
+    quests = quests_for(this_week, facts, calls_on, puts_on(this_week))
 
     # --- Badge collection (locked badges show their progress) ---
     n_blocks = blocks[-1]["book_block"] if blocks else 0
@@ -315,6 +370,13 @@ def progression(state: dict, *, achievements: dict, tickers, groups: list[dict] 
     for n in (4, 12, 26):
         badge(f"credit_{n}", f"{n}-week credit-roll streak", "🔥",
               int(streak.get("credit_roll_weeks") or 0), n, "Streaks")
+    for n in (500, 5000, 25000):
+        badge(f"puts_{n}", f"${n:,} in put income", "🌱", max(0, int(tot["puts"])), n, "Puts")
+    for n in (1, 5, 10):
+        badge(f"assigned_{n}", f"{n} put{'s' if n > 1 else ''} assigned", "🧺", len(assigned), n, "Puts")
+    seed_run = put_streak(facts, today)
+    for n in (4, 12, 26):
+        badge(f"seed_{n}", f"{n} weeks with a put working", "🌿", seed_run, n, "Puts")
     badge("bonus_1", "Bonus put to work", "🎁", bonuses_worked, 1, "Income")
     badge("bonus_4", "4 bonuses put to work", "🎁", bonuses_worked, 4, "Income")
     badge("rat_race", "Out of the Rat Race", "★", int(rr.get("run") or 0), int(rr.get("needed") or 3),
@@ -323,6 +385,8 @@ def progression(state: dict, *, achievements: dict, tickers, groups: list[dict] 
     recent_bonus = next((bd for bd in reversed(bonus_days)
                          if (today - bd).days <= BONUS_TO_WORK_DAYS), None)
     return {"authority": "none", **level_for(xp),
+            "puts": {"income": round(tot["puts"], 2), "assigned": len(assigned),
+                     "working_streak": seed_run},
             "bonuses_put_to_work": bonuses_worked,
             "recent_bonus": recent_bonus.isoformat() if recent_bonus else None,
             "xp_lines": [{"source": s, "xp": v, "date": d} for s, v, d in lines if v],
@@ -330,3 +394,16 @@ def progression(state: dict, *, achievements: dict, tickers, groups: list[dict] 
             "badges": badges, "badges_unlocked": sum(b["unlocked"] for b in badges),
             "rules": {"xp": XP, "never_rewarded": ["selling", "swaps", "number of trades",
                                                      "roll-up debits"]}}
+
+
+def put_streak(facts: dict, today: date) -> int:
+    """Consecutive weeks (ending this week, or last week if none is working yet)
+    with a cash-secured put working."""
+    wk = today - timedelta(days=today.weekday())
+    if not facts.get(_wk(wk), {}).get("put_working"):
+        wk -= timedelta(weeks=1)
+    n = 0
+    while facts.get(_wk(wk), {}).get("put_working"):
+        n += 1
+        wk -= timedelta(weeks=1)
+    return n

@@ -53,6 +53,11 @@ export function PlayerCard({ p, freedom, nextBlock, streaks }) {
           🔥 {flame}-week credit streak
         </span>
         <span className="rounded-full bg-slate-950/70 px-2 py-1 text-slate-200">✓ {p.quests_done}/{p.quests.length} quests</span>
+        {p.puts && (p.puts.income > 0 || p.puts.assigned > 0) && (
+          <span className={`rounded-full px-2 py-1 ${p.puts.working_streak ? "bg-lime-500/15 text-lime-200" : "bg-slate-950/70 text-slate-400"}`}>
+            🌱 {money(p.puts.income)} puts{p.puts.assigned ? ` · ${p.puts.assigned} assigned` : ""}{p.puts.working_streak ? ` · ${p.puts.working_streak}-wk streak` : ""}
+          </span>
+        )}
       </div>
       <div className="mt-4 flex justify-around">
         <div className="text-center">
@@ -93,7 +98,7 @@ export function Quests({ quests }) {
           <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-300">+{q.xp} XP</span>
         </div>
       ))}
-      <div className="text-[11px] text-slate-500">Quests reset every Monday. Points only ever reward saving, building and income — never selling or trading more.</div>
+      <div className="text-[11px] text-slate-500">Quests reset every Monday. Points only ever reward saving, building and income (calls, puts, dividends) — never selling or trading more.</div>
     </div>
   );
 }
@@ -276,6 +281,8 @@ function Space({ s, level }) {
     s.passive_after != null ? `~$${Math.round(s.passive_after).toLocaleString()}/mo after it` : "",
     ...(s.milestones || []).map((m) => `${m.name} reached here`),
     ...(s.specials || []).map((x) => `${SPECIAL[x.kind]?.name} +${x.xp} XP: ${SPECIAL_STATUS[x.status]}`),
+    s.via_put ? "🌱 a cash-secured put delivered this block" : "",
+    s.put_contracts ? `🌱 ${s.put_contracts} put contract${s.put_contracts > 1 ? "s" : ""} working toward it` : "",
   ].filter(Boolean).join(" — ");
   const special = s.specials?.length ? s.specials[s.specials.length - 1].kind : null;
   let cls;
@@ -312,6 +319,12 @@ function Space({ s, level }) {
         </span>
       )}
       <SpecialIcons specials={s.specials} />
+      {(s.via_put || s.put_contracts) && (
+        <span className="absolute -bottom-1.5 -right-1 z-10 flex h-5 min-w-5 items-center justify-center rounded-full border border-lime-300/80 bg-slate-950 px-0.5 text-[11px] leading-none"
+              aria-label={s.via_put ? "delivered by a put" : `${s.put_contracts} put contracts working`}>
+          🌱{s.put_contracts > 1 ? <span className="text-[9px] font-bold text-lime-200">{s.put_contracts}</span> : null}
+        </span>
+      )}
     </div>
   );
 }
@@ -431,6 +444,12 @@ export function BoardPath({ board, level, account }) {
               <span className="text-base">🪙</span> <b>Dividend bonus</b> — every {r.dividend_every}th block.
               {" "}+{r.dividend_xp} XP when an index fund paid you a dividend in the {r.dividend_window_days} days before it.
               <div className="mt-0.5 text-slate-500">Collected {got("dividend")} of {done("dividend")} so far</div>
+            </div>
+            <div className="rounded-lg border border-lime-800/60 bg-lime-950/20 p-2 text-slate-300 sm:col-span-2">
+              <span className="text-base">🌱</span> <b>Put-built block</b> — a cash-secured put that was assigned
+              delivered the shares (+100 XP), paid down by its premium. On your current space, 🌱 shows puts
+              working toward it.
+              <div className="mt-0.5 text-slate-500">{board.via_put || 0} block{board.via_put === 1 ? "" : "s"} built by puts so far</div>
             </div>
           </div>
         );

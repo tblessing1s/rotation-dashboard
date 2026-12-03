@@ -2156,3 +2156,20 @@ also can this entire freedom include CSP." Three fixes:
   8-week average, `put_income.monthly`; the weekly inflow counts it too. Because it is
   a trailing average, it ramps up over the first 8 weeks. The Statement shows it as
   "Put income (CSPs, 8-wk avg)".
+
+**Puts are part of the game (2026-12-03).** Travis: "can csp be included in the
+board, quests, trophies, to make it part of the program". Everything is still replayed
+from the log (`index_progression.put_legs`, built on `csp_flywheel.campaigns`), and
+the design rule still holds: income and building earn points; trade count never does.
+- XP: +1 per $1 of net put premium (premium − fees − buy-backs), +100 per put assigned.
+  An assignment's shares count toward Builder and toward blocks (the block XP was
+  already there).
+- Quests: Collector now takes put income. A new **Seed bed** quest (+50) is done in any
+  week a cash-secured put was working; it appears only once a put has been sold, the
+  way Steady hands waits for the first call.
+- Trophies: a **Puts** badge row ($500 / $5,000 / $25,000 in put income; 1 / 5 / 10
+  assigned; 4 / 12 / 26 weeks in a row with a put working). The achievements "First put
+  sold!" and "Put assigned!" also feed the 7-day celebrate cards.
+- Board: an owned space whose block was completed by an assignment wears a 🌱
+  (`via_put`), and the token's space shows 🌱 with the put contracts working on the
+  target fund. The player card gets a 🌱 chip (put income · assigned · streak).
