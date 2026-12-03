@@ -63,6 +63,7 @@ function BlockRow({ b }) {
 
 export default function Scoreboard({ s }) {
   const [all, setAll] = React.useState(false);
+  const [open, setOpen] = React.useState(false);
   if (!s) return null;
   if (s.error) return <div className="text-sm text-slate-500">Scoreboard unavailable: {s.error}</div>;
   const t = s.totals || {};
@@ -88,9 +89,17 @@ export default function Scoreboard({ s }) {
           {f.free_shares != null && <> · premium so far = {fmt(f.free_shares, 1)} free shares</>}
         </div>
       ))}
-      {blocks.length ? (
+      {blocks.length > 0 && !open && (
+        <button type="button" onClick={() => setOpen(true)} className="text-xs text-sky-300 underline">
+          See each block ({blocks.length}) ›
+        </button>
+      )}
+      {blocks.length ? (open && (
         <div>
-          <div className="flex items-center justify-between"><div className="text-[11px] uppercase tracking-wide text-slate-500">Each block</div><Key /></div>
+          <div className="flex items-center justify-between">
+            <button type="button" onClick={() => setOpen(false)} className="text-[11px] uppercase tracking-wide text-slate-500">Each block ▲</button>
+            <Key />
+          </div>
           <div className="divide-y divide-slate-800">{shown.map((b) => <BlockRow key={`${b.ticker}-${b.n}`} b={b} />)}</div>
           {blocks.length > 4 && (
             <button type="button" onClick={() => setAll(!all)} className="mt-1 text-xs text-sky-300 underline">
@@ -98,7 +107,7 @@ export default function Scoreboard({ s }) {
             </button>
           )}
         </div>
-      ) : (
+      )) : (
         <div className="text-sm text-slate-500">Blocks show up here once you complete one.</div>
       )}
       <div className="text-[11px] text-slate-500">

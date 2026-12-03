@@ -9,111 +9,8 @@ import { FundLink } from "./FundCard.jsx";
 // suggested put after a confirm (csp_entry.py), and the app books it the moment
 // Schwab reports the fill. Or place it at Schwab yourself and log it here; either
 // way the same put events are booked, the ones a Schwab adoption would.
-const STAGES = [
-  { id: "cash", icon: "💵", label: "Cash" },
-  { id: "put", icon: "🌱", label: "Sell a put" },
-  { id: "shares", icon: "🧱", label: "Assigned: a block", lines: ["Assigned", "a block"] },
-  { id: "calls", icon: "🌾", label: "Covered calls", lines: ["Covered", "calls"] },
-];
 const usd2 = (x) => (x == null ? "—" : `$${Number(x).toFixed(2)}`);
 const LIGHT_DOT = { green: "🟢", yellow: "🟡", red: "🔴" };
-
-// The flywheel itself: four stations on a rim, turning clockwise. The station
-// you're at glows, the rim segment that brought you there lights up, and the
-// spokes turn slowly (still under reduced motion).
-const WHEEL = { c: 150, r: 104, node: 33, gap: 24 };
-const STAGE_ANGLE = { cash: -90, put: 0, shares: 90, calls: 180 };
-const NOW_LINE = {
-  cash: "Cash waiting — sell a put to get paid while you wait",
-  put: "A put is working — paid now, shares at a discount if assigned",
-  shares: "You own a block — time to sell covered calls",
-  calls: "Calls are paying — premium spins back to cash",
-};
-const polar = (deg, r = WHEEL.r) => {
-  const t = (deg * Math.PI) / 180;
-  return [WHEEL.c + r * Math.cos(t), WHEEL.c + r * Math.sin(t)];
-};
-function arc(from, to) {
-  const [x1, y1] = polar(from + WHEEL.gap);
-  const [x2, y2] = polar(to - WHEEL.gap);
-  return `M ${x1.toFixed(1)} ${y1.toFixed(1)} A ${WHEEL.r} ${WHEEL.r} 0 0 1 ${x2.toFixed(1)} ${y2.toFixed(1)}`;
-}
-
-function Wheel({ stage, fund }) {
-  const idx = Math.max(0, STAGES.findIndex((s) => s.id === stage));
-  const cur = STAGES[idx];
-  const label = `The flywheel: ${STAGES.map((s) => s.label).join(" → ")} → back to cash. Now: ${cur.label}.`;
-  return (
-    <div className="mx-auto w-full max-w-[320px]">
-      <svg viewBox="0 0 300 300" role="img" aria-label={label} className="block h-auto w-full">
-        <defs>
-          <marker id="fw-arrow" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
-            <path d="M0,0 L10,5 L0,10 z" fill="#475569" />
-          </marker>
-          <marker id="fw-arrow-on" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
-            <path d="M0,0 L10,5 L0,10 z" fill="#34d399" />
-          </marker>
-          <radialGradient id="fw-hub" cx="50%" cy="45%" r="60%">
-            <stop offset="0%" stopColor="#0f2a24" />
-            <stop offset="100%" stopColor="#020617" />
-          </radialGradient>
-        </defs>
-        {/* The rim and slowly turning spokes */}
-        <circle cx={WHEEL.c} cy={WHEEL.c} r={WHEEL.r} fill="none" stroke="#1e293b" strokeWidth="16" />
-        <circle cx={WHEEL.c} cy={WHEEL.c} r={WHEEL.r + 8} fill="none" stroke="#0f172a" strokeWidth="1" />
-        <g className="animate-[spin_48s_linear_infinite] motion-reduce:animate-none"
-           style={{ transformOrigin: "150px 150px", transformBox: "view-box" }}>
-          {Array.from({ length: 8 }, (_, i) => {
-            const d = i * 45 + 22.5;
-            const [x1, y1] = polar(d, 44);
-            const [x2, y2] = polar(d, WHEEL.r - 9);
-            return <line key={i} x1={x1} y1={y1} x2={x2} y2={y2} stroke="#1e293b" strokeWidth="3" strokeLinecap="round" />;
-          })}
-        </g>
-        {/* Rim segments: cash → put → shares → calls → cash */}
-        {STAGES.map((s, i) => {
-          const nxt = STAGES[(i + 1) % STAGES.length];
-          const from = STAGE_ANGLE[s.id];
-          const to = STAGE_ANGLE[nxt.id] + (i === STAGES.length - 1 ? 360 : 0);
-          const on = nxt.id === stage;
-          return (
-            <path key={s.id} d={arc(from, to)} fill="none" stroke={on ? "#34d399" : "#475569"}
-                  strokeWidth={on ? 4 : 2.5} strokeLinecap="round" markerEnd={`url(#${on ? "fw-arrow-on" : "fw-arrow"})`} />
-          );
-        })}
-        {/* "premium back to cash" along the return segment */}
-        {(() => {
-          const [x, y] = polar(-135, WHEEL.r + 22);
-          return <text x={x} y={y} textAnchor="middle" fontSize="9" fill="#64748b" transform={`rotate(-45 ${x} ${y})`}>premium ↺ cash</text>;
-        })()}
-        {/* Hub */}
-        <circle cx={WHEEL.c} cy={WHEEL.c} r="44" fill="url(#fw-hub)" stroke="#34d399" strokeOpacity="0.45" strokeWidth="1.5" />
-        <text x={WHEEL.c} y={WHEEL.c - 16} textAnchor="middle" fontSize="8.5" letterSpacing="1.5" fill="#6ee7b7">NOW</text>
-        <text x={WHEEL.c} y={WHEEL.c + 5} textAnchor="middle" fontSize="18">{cur.icon}</text>
-        <text x={WHEEL.c} y={WHEEL.c + 24} textAnchor="middle" fontSize="11" fontWeight="700" fill="#f1f5f9">{fund || "—"}</text>
-        {/* Stations */}
-        {STAGES.map((s) => {
-          const [x, y] = polar(STAGE_ANGLE[s.id]);
-          const on = s.id === stage;
-          const words = s.lines || [s.label];
-          return (
-            <g key={s.id}>
-              {on && <circle cx={x} cy={y} r={WHEEL.node + 6} fill="#34d399" opacity="0.18" />}
-              <circle cx={x} cy={y} r={WHEEL.node} fill={on ? "#064e3b" : "#020617"}
-                      stroke={on ? "#34d399" : "#334155"} strokeWidth={on ? 2.5 : 1.5} />
-              <text x={x} y={y - (words.length > 1 ? 6 : 2)} textAnchor="middle" fontSize="16">{s.icon}</text>
-              {words.map((w, k) => (
-                <text key={k} x={x} y={y + (words.length > 1 ? 10 : 15) + k * 10} textAnchor="middle"
-                      fontSize="8.5" fontWeight="600" fill={on ? "#f1f5f9" : "#94a3b8"}>{w}</text>
-              ))}
-            </g>
-          );
-        })}
-      </svg>
-      <div className="-mt-1 text-center text-[12px] text-slate-300">{NOW_LINE[cur.id]}</div>
-    </div>
-  );
-}
 
 function Row({ label, value, sub, warn }) {
   return (
@@ -467,10 +364,8 @@ export default function CspPanel({ onOpenTicket, onChanged }) {
   const cur = data.current_campaign;
   const op = cur?.open_put;
   const ex = data.ex_dividend || {};
-  const stage = op ? "put" : (data.campaigns || []).some((c) => c.status === "assigned") ? "calls" : "cash";
   return (
     <div className="space-y-3">
-      <Wheel stage={stage} fund={data.fund} />
       <AutoRoll />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="text-sm text-slate-200">

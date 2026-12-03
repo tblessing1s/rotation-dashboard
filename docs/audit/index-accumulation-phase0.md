@@ -1976,3 +1976,18 @@ nothing places on its own:
   available.
 * Separate from the executor's CSP-entry route (and its
   CSP_ORDER_PLACEMENT_ENABLED flag), like auto-roll.
+
+**The Farm as the action page (2026-12-03).** Travis: scoreboard at the top, then
+"what is at each stage — how much cash do I have to move to a CSP … how many blocks
+and CC I have going … highlight areas where I can take action." Order now:
+🏁 scoreboard (tiles; the per-block list behind "See each block"), 🛞 Your flywheel
+(the wheel, moved here from the Seed bed, plus one card per stage from
+`game.flywheel_stages`: Cash — free above the call reserve and how many puts of
+the next block's fund it secures at today's price, capped by the max-contracts
+setting; Puts — open flywheel puts, cash held, premium; Blocks — owned per fund,
+without a call, resting; Covered calls — working, due/ex-div/your-call, average
+captured, this week's harvest), 🌱 Seed bed, 🌾 Option Field. A stage with
+something to do (sell a put, confirm an assignment / early-assignment risk, first
+calls, rolls) is amber with a ⚡ button and a dashed ring on the wheel; the button
+only scrolls to the section that does it. Advisory; nothing trades from it.
+

@@ -3,6 +3,7 @@ import { api, getActiveAccount } from "../api.js";
 import { Card, Loading, ErrorState, useApi, money, fmt } from "./ui.jsx";
 import { PlayerCard, Quests, Badges, Celebration, useUnlocks, BoardPath, OptionField } from "./GameBits.jsx";
 import ForecastScene from "./ForecastScene.jsx";
+import FlywheelStages from "./FlywheelStages.jsx";
 import SchwabSync from "./SchwabSync.jsx";
 import DepositCards from "./DepositCards.jsx";
 import FundDeck from "./FundDeck.jsx";
@@ -376,9 +377,9 @@ function SceneTitle({ icon, title, sub }) {
   );
 }
 
-function Panel({ title, right, children }) {
+function Panel({ title, right, children, id }) {
   return (
-    <div className="rounded-2xl border border-white/10 bg-slate-900/70 p-3 shadow-lg shadow-black/30">
+    <div id={id} className="scroll-mt-48 rounded-2xl border border-white/10 bg-slate-900/70 p-3 shadow-lg shadow-black/30">
       {(title || right) && (
         <div className="mb-2 flex items-center justify-between">
           {title && <div className="text-sm font-bold text-slate-200">{title}</div>}
@@ -446,13 +447,19 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate, onOpen
     ),
     farm: (
       <div className="space-y-3">
-        <SceneTitle icon="🌾" title="The Option Field"
-                    sub="Each block is a plot; its weekly call is the crop. Harvest when it's ready." />
-        <Panel><OptionField field={g.field} onRoll={leave(onAction)} onPlant={leave(onOpenTicket)} /></Panel>
-        <Panel title="🌱 Seed bed — cash-secured puts">
+        <SceneTitle icon="🌾" title="The Farm"
+                    sub="Where you act: the scoreboard, what's at each stage of the flywheel, then the puts and the calls." />
+        <Panel title="🏁 Flywheel scoreboard"><Scoreboard s={g.scoreboard} /></Panel>
+        <Panel title="🛞 Your flywheel"
+               right={g.flywheel?.actions ? <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[11px] font-bold text-slate-950">{g.flywheel.actions} to do</span> : null}>
+          <FlywheelStages f={g.flywheel} stage={g.csp?.stage} fund={g.csp?.fund} />
+        </Panel>
+        <Panel id="farm-seedbed" title="🌱 Seed bed — cash → a put">
           <CspPanel onOpenTicket={leave(onOpenTicket)} onChanged={reload} />
         </Panel>
-        <Panel title="🏁 Flywheel scoreboard"><Scoreboard s={g.scoreboard} /></Panel>
+        <Panel id="farm-field" title="🌾 The Option Field — blocks & covered calls">
+          <OptionField field={g.field} onRoll={leave(onAction)} onPlant={leave(onOpenTicket)} />
+        </Panel>
       </div>
     ),
     quests: (

@@ -191,7 +191,12 @@ Match the surrounding style; don't introduce a linter unless asked.
   the plot) and due ≤ 3 (INDEX_EXDIV_RISK); the suggested roll must still beat
   the dividend on the eve (`best_roll(ex_guard=…)`); a first call spanning an
   ex-date warns; ETF ex-dates come from `dividend_for` (provider, else estimated
-  from payout history). The flywheel SCOREBOARD (`index_scoreboard.py`, Farm, zero
+  from payout history). The Farm is the ACTION page, in this order: scoreboard,
+  "Your flywheel" (`game.flywheel_stages`, pure/advisory: cash free above the
+  reserve and the put contracts it secures, open puts, blocks + uncovered ones,
+  calls working/due — stages with something to do are amber on the wheel and
+  their ⚡ button only scrolls to the Seed bed or the Option Field), the Seed bed,
+  then the Option Field. The flywheel SCOREBOARD (`index_scoreboard.py`, Farm, zero
   authority) numbers each fund's shares in arrival order into 100-share blocks
   and attributes premium to them — an assigned campaign's net put premium to the
   shares it delivered, each realized call split across the blocks held that day —
