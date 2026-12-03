@@ -63,7 +63,7 @@ function BlockRow({ b }) {
 
 // Every block of one fund, summed: held blocks, what they cost, the premium that
 // has paid for them, and the next block in progress.
-function fundTotals(ticker, blocks, fund) {
+export function fundTotals(ticker, blocks, fund) {
   const mine = blocks.filter((b) => b.ticker === ticker);
   const held = mine.filter((b) => b.held);
   const sum = (k) => held.reduce((a, b) => a + (b[k] || 0), 0);
@@ -102,7 +102,7 @@ function FundRow({ f, onOpen }) {
   );
 }
 
-function FundSheet({ f, onClose }) {
+export function FundSheet({ f, onClose }) {
   React.useEffect(() => {
     const onKey = (e) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", onKey);

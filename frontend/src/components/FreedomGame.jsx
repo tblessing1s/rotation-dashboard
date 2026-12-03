@@ -452,7 +452,7 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate, onOpen
         <Panel title="🏁 Flywheel scoreboard"><Scoreboard s={g.scoreboard} /></Panel>
         <Panel title="🛞 Your flywheel"
                right={g.flywheel?.actions ? <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[11px] font-bold text-slate-950">{g.flywheel.actions} to do</span> : null}>
-          <FlywheelStages f={g.flywheel} stage={g.csp?.stage} fund={g.csp?.fund} />
+          <FlywheelStages f={g.flywheel} stage={g.csp?.stage} fund={g.csp?.fund} scoreboard={g.scoreboard} />
         </Panel>
         <Panel id="farm-seedbed" title="🌱 Seed bed — cash → a put">
           <CspPanel onOpenTicket={leave(onOpenTicket)} onChanged={reload} />

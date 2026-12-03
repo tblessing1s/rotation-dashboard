@@ -1,6 +1,7 @@
 import React from "react";
 import { money, fmt } from "./ui.jsx";
 import { FundLink } from "./FundCard.jsx";
+import { fundTotals, FundSheet } from "./Scoreboard.jsx";
 
 // 🛞 Your flywheel (the Farm's action hub): the wheel, then what sits at each
 // stage — cash ready for a put, puts working, blocks owned, calls growing — with
@@ -155,7 +156,8 @@ function StageCard({ icon, title, act, children, id }) {
 
 const Big = ({ children }) => <div className="text-xl font-black leading-tight text-slate-100">{children}</div>;
 
-export default function FlywheelStages({ f, stage, fund }) {
+export default function FlywheelStages({ f, stage, fund, scoreboard }) {
+  const [sheet, setSheet] = React.useState(null);
   if (!f) return null;
   if (f.error) return <div className="text-sm text-slate-500">Flywheel unavailable: {f.error}</div>;
   const { cash, puts, blocks, calls } = f.stages;
@@ -207,13 +209,21 @@ export default function FlywheelStages({ f, stage, fund }) {
         </StageCard>
         <StageCard id="stage-blocks" icon="🧱" title="Blocks" act={blocks.action}>
           <Big>{blocks.owned} <span className="text-sm font-semibold text-slate-400">owned</span></Big>
-          <div>{Object.entries(blocks.by_fund).map(([t, n], i) => (
-            <span key={t}>{i ? " · " : ""}<FundLink ticker={t} /> {n}</span>
+          <div className="mt-0.5 flex flex-wrap gap-1">{Object.entries(blocks.by_fund).map(([t, n]) => (
+            <button key={t} type="button" onClick={() => setSheet(t)} aria-label={`${t}: ${n} blocks — see each block`}
+                    className="rounded-full border border-slate-600 bg-slate-900 px-2 py-0.5 text-slate-100 hover:border-slate-400">
+              {t} {n} ›
+            </button>
           ))}</div>
           {blocks.uncovered > 0 && <div className="mt-1 text-amber-200">{blocks.uncovered} without a call</div>}
           {blocks.resting > 0 && <div className="mt-1 text-slate-400">{blocks.resting} resting (left free on purpose)</div>}
         </StageCard>
       </div>
+      {sheet && (() => {
+        const sb = scoreboard?.blocks || [];
+        const info = (scoreboard?.funds || []).find((x) => x.ticker === sheet);
+        return <FundSheet f={fundTotals(sheet, sb, info)} onClose={() => setSheet(null)} />;
+      })()}
       <div className="text-[11px] text-slate-500">
         {f.actions ? `${f.actions} stage${f.actions > 1 ? "s need" : " needs"} you — tap ⚡ to jump there.` : "Nothing needs you right now — the wheel is turning."}
         {" "}Cards read clockwise with the wheel: cash → puts → blocks → calls → cash.
