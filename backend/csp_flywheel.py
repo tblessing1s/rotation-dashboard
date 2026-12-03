@@ -110,7 +110,8 @@ def _third_friday(y: int, m: int) -> date:
 
 
 def choose_expiration(contracts: list[dict], cadence: str, today: date) -> str | None:
-    """The next weekly (1–10 days) or the next standard monthly (14–45 days)."""
+    """The entry week's weekly (Mon–Wed: this week, Thu+: next week) or the next
+    standard monthly (14–45 days)."""
     exps = sorted({c.get("expiration") for c in contracts if c.get("expiration")})
     days = {}
     for e in exps:
@@ -124,8 +125,14 @@ def choose_expiration(contracts: list[dict], cadence: str, today: date) -> str |
                    and date.fromisoformat(e[:10]) == _third_friday(int(e[:4]), int(e[5:7]))]
         pool = monthly or [e for e, n in days.items() if lo <= n <= hi]
     else:
+        # A new put's week (market_calendar.entry_weekly_expiration): Mon–Wed this
+        # week's weekly, Thursday or later next week's — the listed expiration on
+        # that date, else the first one after it (never a daily before it).
+        import market_calendar
+        target = market_calendar.entry_weekly_expiration(today)
+        tn = (target - today).days
         lo, hi = WEEKLY_DTE
-        pool = [e for e, n in days.items() if lo <= n <= hi]
+        pool = [e for e, n in days.items() if tn <= n <= max(hi, tn + 6)]
     return min(pool, key=lambda e: days[e]) if pool else None
 
 

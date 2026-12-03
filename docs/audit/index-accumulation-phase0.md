@@ -1915,3 +1915,16 @@ the last scheduled read (`metadata.csp_early_watch`), and pushed ONCE per put wh
 it turns high. Warn only: early assignment still delivers the block with every
 dollar of premium kept, and the no-defensive-put-roll rule stands — the message
 is "the cash is set aside; confirm the assignment; plant the first call".
+
+**Entry week: after Wednesday, next week (Travis, 2026-12-03).** "If I am entering a
+new position with a put or a call and it's later than Wednesday, don't do the
+weekly for that week — move on to the next week." One rule,
+`market_calendar.entry_weekly_expiration(today)`: Monday–Wednesday → this week's
+weekly (Thursday on a holiday week); Thursday–Sunday → next week's. Used by the
+flywheel put suggestion (`csp_flywheel.choose_expiration`, weekly cadence — it now
+takes the listed expiration on that date, never an earlier daily), the first-call
+suggestion after an assignment (`index_roll_rules.first_call`; a Wednesday entry
+previously jumped to next week), and, in index mode, the call ticket's default
+week (`option_chain` flags `is_entry`; the full-week "juice comparison" week still
+feeds the juice figures). Rolls (auto-roll, index roll advice) are not entries and
+are unchanged. Single-stock mode keeps its own 5-session full-week rule.

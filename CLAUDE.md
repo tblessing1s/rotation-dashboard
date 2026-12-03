@@ -136,7 +136,10 @@ Match the surrounding style; don't introduce a linter unless asked.
   the Freedom inbox (`index_deposits.py`) — booked on the operator's tap, never
   automatically. The CSP flywheel (`csp_flywheel.py`, Freedom's Farm "Seed bed")
   is index mode's put strategy — separate from the CSP-entry route and the
-  dry-powder sleeve: ENTRIES are suggestions only — sized to as many contracts as free cash
+  dry-powder sleeve: ENTRIES are suggestions only — on the ENTRY WEEK
+  (`market_calendar.entry_weekly_expiration`: Mon–Wed this week's weekly,
+  Thursday or later next week's; also the first-call suggestion and, in index
+  mode, the call ticket's default week; rolls are not entries) — sized to as many contracts as free cash
   above the call reserve secures, capped by the operator's max
   (`csp_flywheel.max_contracts`, default 2, Seed bed stepper), all on ONE put
   that auto-roll moves together (the new strike's extra collateral must fit
