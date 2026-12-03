@@ -164,6 +164,11 @@ export function Deed({ deed, tone, depth, cadence, chosen, onChoose }) {
       <PickBar ticker={deed.ticker} chosen={chosen} onChoose={onChoose} />
       <Section title="Block price (100 shares)">
         <Row label="Now" value={cash(deed.block_price)} sub={`@ $${fmt(deed.price, 2)}`} />
+        {deed.buy_price && (
+          <Row label={<span className="text-sky-300">Recommended buy price</span>}
+               value={<span className="text-sky-200">${Number(deed.buy_price.price).toFixed(2)}</span>}
+               sub={`${deed.buy_price.basis} · ${fmt(deed.buy_price.discount_pct, 1)}% under today`} />
+        )}
         <Row
           label="30-day avg"
           value={cash(deed.block_price_30d_avg)}

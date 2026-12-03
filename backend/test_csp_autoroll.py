@@ -1,0 +1,262 @@
+"""csp_autoroll — roll the flywheel put at 80% captured (real orders, gated)."""
+import os
+import sys
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
+
+sys.path.insert(0, os.path.dirname(__file__))
+
+import pytest  # noqa: E402
+
+import config  # noqa: E402
+import csp_autoroll as ar  # noqa: E402
+import csp_flywheel as cf  # noqa: E402
+
+ET = ZoneInfo("America/New_York")
+TODAY = date(2026, 12, 2)                       # Wednesday
+OLD_EXP, NEW_EXP = "2026-12-04", "2026-12-11"
+NOW = datetime(2026, 12, 2, 11, 0, tzinfo=ET)
+
+
+def _c(strike, exp, bid, ask, delta, iv=None):
+    return {"strike": strike, "expiration": exp, "bid": bid, "ask": ask, "delta": -delta,
+            "dte": (date.fromisoformat(exp) - TODAY).days, "open_interest": 500, "volatility": iv,
+            "symbol": f"IWM_{exp}_{strike}P"}
+
+
+@pytest.fixture(autouse=True)
+def _reported_delta(monkeypatch):
+    import indicators
+    monkeypatch.setattr(indicators, "put_greeks", lambda *a, **k: (None, None))
+
+
+PUT = {"strike": 220.0, "expiration": OLD_EXP, "contracts": 1, "premium": 150.0}   # $1.50/share
+CHAIN = [
+    _c(220, OLD_EXP, 0.20, 0.25, 0.10),          # ask 0.25 -> 83% captured
+    _c(224, NEW_EXP, 4.60, 4.70, 0.61),
+    _c(223, NEW_EXP, 3.90, 4.00, 0.55),
+    _c(222, NEW_EXP, 3.20, 3.30, 0.52),
+    _c(220, NEW_EXP, 1.90, 1.98, 0.46),
+    _c(215, NEW_EXP, 0.80, 0.86, 0.35),
+]
+SPOT = 220.5
+
+
+def test_capture_and_hold():
+    assert ar.captured_pct(1.50, 0.25) == pytest.approx(83.3)
+    half = [_c(220, OLD_EXP, 0.70, 0.75, 0.3)] + CHAIN[1:]
+    p = ar.plan(PUT, half, SPOT, "yellow", 50000, "IWM", TODAY)
+    assert p["action"] == "hold" and p["captured_pct"] == 50.0
+
+
+def test_roll_at_80_on_todays_ladder_for_a_credit():
+    p = ar.plan(PUT, CHAIN, SPOT, "yellow", 50000, "IWM", TODAY)
+    assert p["action"] == "roll" and p["new"]["strike"] == 220 and p["new"]["expiration"] == NEW_EXP
+    assert p["price"]["target"] == pytest.approx(1.94 - 0.225 - 0.005, abs=0.011)   # tick-rounded mid
+    assert p["price"]["floor"] >= cf.MIN_ROLL_CREDIT and p["price"]["floor"] <= p["price"]["target"]
+    # Green rolls anyway — to the slightly in-the-money rung.
+    g = ar.plan(PUT, CHAIN, SPOT, "green", 50000, "IWM", TODAY)
+    assert g["action"] == "roll" and g["new"]["strike"] == 224
+
+
+def test_strike_moved_fits_free_cash_else_close_only():
+    # $250 free -> the new strike may be at most 220 + 2.50 = 222.50: green drops to 222.
+    p = ar.plan(PUT, CHAIN, SPOT, "green", 250, "IWM", TODAY)
+    assert p["action"] == "roll" and p["new"]["strike"] == 222
+    # Nothing fits inside the green window (≥ the price) with $0 free... except 220 (at the
+    # money, allowed as green's fallback); remove it and it's close-only.
+    no220 = [c for c in CHAIN if not (c["strike"] == 220 and c["expiration"] == NEW_EXP)]
+    c = ar.plan(PUT, no220, SPOT, "green", 0, "IWM", TODAY)
+    assert c["action"] == "close" and "Re-entry is manual" in c["why"]
+    assert c["price"]["target"] <= 0.25                             # never above the ask
+
+
+def test_never_a_debit_roll_and_stale_quotes_wait():
+    cheap_new = [CHAIN[0], _c(220, NEW_EXP, 0.20, 0.24, 0.45)]
+    assert ar.plan(PUT, cheap_new, SPOT, "yellow", 50000, "IWM", TODAY)["action"] == "wait"
+    stale = [_c(220, OLD_EXP, 0.20, 0.25, 0.10, iv=18.0), _c(220, NEW_EXP, 6.00, 6.10, 0.46, iv=18.0)]
+    w = ar.plan(PUT, stale, SPOT, "yellow", 50000, "IWM", TODAY)
+    assert w["action"] == "wait" and "fair value" in w["why"]
+
+
+def test_window_and_step_price():
+    assert ar.in_window(NOW)
+    assert not ar.in_window(datetime(2026, 12, 2, 9, 35, tzinfo=ET))
+    assert not ar.in_window(datetime(2026, 12, 2, 15, 50, tzinfo=ET))
+    assert not ar.in_window(datetime(2026, 12, 5, 11, 0, tzinfo=ET))     # Saturday
+    rec = {"kind": "roll", "limit": 1.70, "price": {"floor": 1.66, "tick": 0.01}}
+    assert ar.step_price(rec) == 1.69
+    assert ar.step_price({**rec, "limit": 1.66}) == 1.66
+    close = {"kind": "close", "limit": 0.22, "price": {"floor": 0.25, "tick": 0.01}}
+    assert ar.step_price(close) == 0.23
+
+
+# --- the runner, end to end against a fake broker ------------------------------------
+class FakeBroker:
+    def __init__(self):
+        self.placed, self.cancelled, self.status = [], [], {}
+
+    def place_order(self, account_hash, order):
+        oid = f"OID{len(self.placed) + 1}"
+        self.placed.append((oid, order))
+        self.status[oid] = {"status": "WORKING", "price": order.get("price"),
+                            "orderLegCollection": order["orderLegCollection"]}
+        return {"orderId": oid}
+
+    def get_order(self, account_hash, oid):
+        return self.status[oid]
+
+    def cancel_order(self, account_hash, oid):
+        self.cancelled.append(oid)
+        self.status[oid]["status"] = "CANCELED"
+        return {}
+
+
+@pytest.fixture
+def live_book(tmp_path, monkeypatch):
+    import account_gate
+    import accounts
+    import autopilot
+    import executor
+    import fund_deck
+    import strategy_mode
+    import weeklies
+    monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(config, "STATE_PATH", str(tmp_path / "state.json"))
+    monkeypatch.setattr(config, "_demo_mode", False)
+    monkeypatch.setattr(config, "DEFAULT_STRATEGY_MODE", "INDEX_ACCUMULATION")
+    monkeypatch.setattr(executor, "_capture_price", lambda t, s, at_order_time=False: (SPOT, "test"))
+    monkeypatch.setattr(executor, "_heal_positions", lambda tickers: None)
+    # Open the flywheel put the operator entered by hand (logged).
+    r = executor.execute({"action": "put_opened", "ticker": "IWM", "strike": 220, "expiration": OLD_EXP,
+                          "contracts": 1, "premium_per_share": 1.50, "strategy": "csp_flywheel",
+                          "stock_price": SPOT})
+    assert r["success"]
+    monkeypatch.setattr(executor, "live_transmit", lambda: True)
+    monkeypatch.setattr(accounts, "broker_hash", lambda client: "HASH")
+    monkeypatch.setattr(cf, "_fetch_chain", lambda t: (SPOT, CHAIN))
+    monkeypatch.setattr(fund_deck, "current_regime", lambda: "yellow")
+    monkeypatch.setattr(account_gate, "resolve_operating_cash", lambda st: {"amount": 60000.0, "source": "schwab"})
+    monkeypatch.setattr(strategy_mode, "position_management_reserve", lambda st: 1000.0)
+    monkeypatch.setattr(weeklies, "cached", lambda t: (True, True))
+    monkeypatch.setattr(autopilot, "enabled", lambda st=None: True)
+    return tmp_path
+
+
+def test_nothing_happens_until_granted(live_book):
+    broker = FakeBroker()
+    assert ar.run(NOW, client=broker) == [] and broker.placed == []
+    ar.set_granted(True)
+    assert ar.status()["active"] is True
+
+
+def test_place_walk_fill_and_book_the_roll(live_book):
+    import logging_handler as log
+    ar.set_granted(True)
+    broker = FakeBroker()
+    out = ar.run(NOW, client=broker)
+    assert out[0]["result"] == "placed" and out[0]["kind"] == "roll"
+    oid, order = broker.placed[0]
+    assert order["orderType"] == "NET_CREDIT"
+    assert [l["instruction"] for l in order["orderLegCollection"]] == ["BUY_TO_CLOSE", "SELL_TO_OPEN"]
+    first_limit = float(order["price"])
+    # Same minute: nothing new. Two minutes on, unfilled: cancel and step one tick down.
+    assert ar.run(NOW.replace(minute=1), client=broker) == []
+    out = ar.run(NOW.replace(minute=3), client=broker)
+    assert out[0]["result"] == "stepped" and broker.cancelled == [oid]
+    oid2, order2 = broker.placed[1]
+    assert float(order2["price"]) == pytest.approx(first_limit - 0.01)
+    # It fills: both legs booked live, tagged with the order and one roll id.
+    broker.status[oid2]["status"] = "FILLED"
+    broker.status[oid2]["price"] = order2["price"]
+    out = ar.run(NOW.replace(minute=4), client=broker)
+    assert out[0]["result"] == "filled"
+    execs = log.load_state()["executions"]
+    closed = next(e for e in execs if e["action"] == "put_closed")
+    opened = [e for e in execs if e["action"] == "put_opened"][-1]
+    assert closed["reason"] == "closed_profit_take" and closed["mode"] == "live"
+    assert opened["strike"] == 220 and opened["expiration"] == NEW_EXP and opened["mode"] == "live"
+    assert closed["roll_id"] == opened["roll_id"] and opened["broker_order_id"] == oid2
+    assert opened["strategy"] == "csp_flywheel"
+    camp = cf.campaigns(log.derived_executions(log.load_state()), {"IWM"})[0]
+    assert [p["outcome"] for p in camp["puts"]] == ["closed", "open"]
+    assert camp["open_put"]["expiration"] == NEW_EXP
+    assert ar.status()["orders"] == []
+
+
+def test_gives_up_after_three_steps(live_book):
+    ar.set_granted(True)
+    broker = FakeBroker()
+    ar.run(NOW, client=broker)
+    for m in (3, 6, 9):
+        ar.run(NOW.replace(minute=m), client=broker)
+    out = ar.run(NOW.replace(minute=12), client=broker)
+    assert out[0]["result"] == "gave_up" and ar.status()["orders"] == []
+    assert len(broker.placed) == 4                  # the first + three steps
+    # Cools down 15 minutes, then tries again.
+    assert ar.run(NOW.replace(minute=20), client=broker) == []
+    again = ar.run(NOW.replace(minute=28), client=broker)
+    assert again[0]["result"] == "placed" and len(broker.placed) == 5
+
+
+def test_demo_or_autopilot_off_never_places(live_book, monkeypatch):
+    import autopilot
+    import executor
+    ar.set_granted(True)
+    broker = FakeBroker()
+    monkeypatch.setattr(autopilot, "enabled", lambda st=None: False)
+    assert ar.run(NOW, client=broker) == [] and broker.placed == []
+    monkeypatch.setattr(autopilot, "enabled", lambda st=None: True)
+    monkeypatch.setattr(executor, "live_transmit", lambda: False)
+    assert ar.run(NOW, client=broker) == [] and broker.placed == []
+    assert "Live trading is off" in " ".join(ar.status()["blockers"])
+
+
+def test_autoroll_api(live_book):
+    import app as app_module
+    c = app_module.app.test_client()
+    assert c.get("/api/index/csp/autoroll").get_json()["granted"] is False
+    assert c.post("/api/index/csp/autoroll", json={"enabled": True}).get_json()["granted"] is True
+    assert c.post("/api/index/csp/autoroll", json={}).status_code == 400
+
+
+def test_roll_strike_follows_todays_buy_price():
+    # Target 218.20: next week's 220 pays 1.94 -> buys at 218.06, under the target.
+    p = ar.plan(PUT, CHAIN, SPOT, "yellow", 50000, "IWM", TODAY, target=218.20)
+    assert p["action"] == "roll" and p["new"]["strike"] == 220
+    assert p["new"]["effective_cost"] == pytest.approx(218.06) and p["new"]["buy_price"] == 218.20
+    # A lower target (red-ish dip) walks the new strike down to 215 (0.83 -> 214.17).
+    low = ar.plan(PUT, CHAIN, SPOT, "yellow", 50000, "IWM", TODAY, target=215.0)
+    assert low["action"] == "roll" and low["new"]["strike"] == 215
+
+
+# --- #4: every contract of the put rolls together ---------------------------------------
+def test_multi_contract_roll_must_secure_each_contract():
+    two = {**PUT, "contracts": 2, "premium": 300.0}
+    # $500 free covers +$2.50 per contract for ONE contract, but only +$2.50 total for two.
+    g = ar.plan(two, CHAIN, SPOT, "green", 500, "IWM", TODAY)
+    assert g["action"] == "roll" and g["new"]["strike"] == 222       # 220 + 500/(100*2)
+    assert ar.plan(PUT, CHAIN, SPOT, "green", 500, "IWM", TODAY)["new"]["strike"] == 224
+
+
+def test_multi_contract_order_quantity_and_booking(live_book, monkeypatch):
+    import executor
+    import logging_handler as log
+    r = executor.execute({"action": "put_opened", "ticker": "QQQ", "strike": 220, "expiration": OLD_EXP,
+                          "contracts": 3, "premium_per_share": 1.50, "strategy": "csp_flywheel",
+                          "stock_price": SPOT})
+    assert r["success"]
+    import fund_deck
+    monkeypatch.setattr(fund_deck, "fund_sets", lambda st=None: [{"funds": [{"ticker": "QQQ"}]}])
+    ar.set_granted(True)
+    broker = FakeBroker()
+    ar.run(NOW, client=broker)
+    qty = {o: {l["quantity"] for l in order["orderLegCollection"]} for o, order in broker.placed}
+    assert sorted(map(tuple, qty.values())) == [(1,), (3,)]        # IWM's 1-lot and QQQ's 3-lot
+    oid = next(o for o, q in qty.items() if q == {3})
+    broker.status[oid]["status"] = "FILLED"
+    ar.run(NOW.replace(minute=1), client=broker)
+    execs = log.load_state()["executions"]
+    opened = [e for e in execs if e["action"] == "put_opened" and e["ticker"] == "QQQ"][-1]
+    closed = next(e for e in execs if e["action"] == "put_closed" and e["ticker"] == "QQQ")
+    assert opened["contracts"] == 3 and closed["contracts"] == 3 and opened["expiration"] == NEW_EXP

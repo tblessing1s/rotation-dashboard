@@ -586,6 +586,18 @@ export const api = {
   indexForecastDefaults: () => request("/api/index/forecast"),
   // The book vs Schwab (cash, index-fund shares, trades to adopt) — read-only.
   indexSync: () => request("/api/index/sync"),
+  // One tap: confirm an assignment Schwab reported (books put_assigned).
+  adoptCspAssignment: (transactionId) =>
+    request("/api/index/csp/assignment", { method: "POST", body: JSON.stringify({ transaction_id: transactionId }) }),
+  // CSP auto-roll at 80% captured: its grant + live status (real orders when on).
+  setCspMaxContracts: (n) =>
+    request("/api/index/csp/settings", { method: "POST", body: JSON.stringify({ max_contracts: n }) }),
+  cspShadow: (ticker) => request(`/api/index/csp/shadow${ticker ? `?ticker=${encodeURIComponent(ticker)}` : ""}`),
+  cspAutoroll: () => request("/api/index/csp/autoroll"),
+  setCspAutoroll: (enabled) =>
+    request("/api/index/csp/autoroll", { method: "POST", body: JSON.stringify({ enabled }) }),
+  // The CSP flywheel's suggestion + put campaigns (suggestions only).
+  indexCsp: (cadence = "weekly") => request(`/api/index/csp?cadence=${encodeURIComponent(cadence)}`),
   // Schwab deposits -> one-tap contributions (paycheck / bonus / not one).
   indexDeposits: () => request("/api/index/deposits"),
   logDeposit: (transactionId, kind) =>

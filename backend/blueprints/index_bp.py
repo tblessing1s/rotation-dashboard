@@ -165,6 +165,96 @@ def api_index_deposit_dismiss():
         return _err(e)
 
 
+@index_bp.route("/api/index/csp")
+def api_index_csp():
+    """The CSP flywheel's suggestion for the next block's fund, plus the put
+    campaigns. ?cadence=weekly|monthly. Suggestions only — csp_flywheel.py."""
+    try:
+        import csp_flywheel
+        cadence = request.args.get("cadence", "weekly")
+        if cadence not in ("weekly", "monthly"):
+            raise ValueError("cadence must be weekly or monthly")
+        return jsonify(csp_flywheel.suggest(log.load_state(), cadence=cadence))
+    except ValueError as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+@index_bp.route("/api/index/csp/assignment", methods=["POST"])
+def api_index_csp_assignment():
+    """One tap: confirm an assignment Schwab reported ({transaction_id}) — books
+    put_assigned at the strike (csp_outcomes.adopt_assignment)."""
+    try:
+        import csp_outcomes
+        tid = (request.get_json(silent=True) or {}).get("transaction_id")
+        if not tid:
+            raise ValueError("transaction_id is required")
+        return jsonify(csp_outcomes.adopt_assignment(str(tid)))
+    except ValueError as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+@index_bp.route("/api/index/csp/shadow")
+def api_index_csp_shadow():
+    """Shadow check of the 80% roll point and the put ladder (csp_shadow.py) for
+    ?ticker= (default: the next block's fund). Zero authority — display only."""
+    try:
+        import csp_flywheel
+        import csp_shadow
+        import fund_deck
+        import index_metrics
+        st = log.load_state()
+        t = (request.args.get("ticker") or "").upper() or \
+            ((index_metrics.live(st).get("next_block") or {}).get("target"))
+        if not t:
+            raise ValueError("no fund to check — add funds to your deck")
+        deck = {f["ticker"] for g in fund_deck.fund_sets(st) for f in g["funds"]}
+        camps = csp_flywheel.campaigns(log.derived_executions(st), deck)
+        return jsonify(csp_shadow.check(t, campaigns=camps))
+    except ValueError as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+@index_bp.route("/api/index/csp/settings", methods=["POST"])
+def api_index_csp_settings():
+    """Flywheel settings: {max_contracts: 1–10} — the cap on contracts per put
+    (the suggestion sizes to what free cash secures, up to this)."""
+    try:
+        import csp_flywheel
+        body = request.get_json(silent=True) or {}
+        if "max_contracts" not in body:
+            raise ValueError("send {max_contracts: n}")
+        return jsonify({"max_contracts": csp_flywheel.set_max_contracts(body["max_contracts"])})
+    except (ValueError, TypeError) as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+@index_bp.route("/api/index/csp/autoroll", methods=["GET", "POST"])
+def api_index_csp_autoroll():
+    """The CSP auto-roll grant (POST {enabled: bool}) and its live status: what
+    would block it, and any order it is working. Turning it on lets the app place
+    real roll orders unattended (csp_autoroll.py)."""
+    try:
+        import csp_autoroll
+        if request.method == "POST":
+            body = request.get_json(silent=True) or {}
+            if "enabled" not in body:
+                raise ValueError("send {enabled: true|false}")
+            return jsonify(csp_autoroll.set_granted(bool(body["enabled"])))
+        return jsonify(csp_autoroll.status())
+    except ValueError as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
 @index_bp.route("/api/index/sync")
 def api_index_sync():
     """What the book knows vs what Schwab reports (cash, index-fund shares, trades

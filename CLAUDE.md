@@ -134,7 +134,56 @@ Match the surrounding style; don't introduce a linter unless asked.
   Settings switch). Schwab cash deposits on the transactions feed
   (`transaction_ingest.DEPOSIT_TYPES`) are only ever OFFERED as contributions in
   the Freedom inbox (`index_deposits.py`) — booked on the operator's tap, never
-  automatically. The Fund Deck (`fund_deck.py`,
+  automatically. The CSP flywheel (`csp_flywheel.py`, Freedom's Farm "Seed bed")
+  is index mode's put strategy — separate from the CSP-entry route and the
+  dry-powder sleeve: ENTRIES are suggestions only — sized to as many contracts as free cash
+  above the call reserve secures, capped by the operator's max
+  (`csp_flywheel.max_contracts`, default 2, Seed bed stepper), all on ONE put
+  that auto-roll moves together (the new strike's extra collateral must fit
+  n times) — on the put
+  LADDER by market light (green slightly ITM ≤3% above, |delta| ~0.60; yellow
+  at/just below ~0.45; red below ~0.35; never deep ITM). The strike is DRIVEN
+  by a recommended BUY price for the shares (`csp_flywheel.buy_price`: green ≈
+  today or its 10-day avg; yellow min(20-day avg, today − ½ ATR); red
+  min(50-day avg, today − 1 ATR)) — strike − premium closest to it without
+  going over — plus a recommended option limit (mid, floor, model fair value). It READS the existing put events (tagged
+  `strategy: "csp_flywheel"`) and shows an adjusted basis (strike − premiums) as
+  a display figure only — the log keeps assigned shares at the strike. EXITS
+  are automated by `csp_autoroll.py` — the one place this strategy places REAL
+  orders: at 80% captured (vs the ask) it rolls to next week's put in one
+  two-leg order, always for a ≥$0.05 credit (never a debit/defensive roll), or
+  closes only when the new strike won't fit free cash. Gated by its own grant
+  (`csp_autoroll_enabled`, default off) + the Autopilot master switch + live
+  trading + index mode + 9:45–15:45 ET; fills book via
+  `executor.book_flywheel_profit_take` (mode live). After an ASSIGNMENT the
+  index roll rules' call strike floor uses the ADJUSTED basis (lot cost −
+  assigned campaigns' put premium, `csp_flywheel.put_credit`), and every block
+  without a call gets a first-call suggestion (`index_roll_rules.first_call`:
+  the light's strike, floored at that basis) on its Farm plot plus a 📬 card for
+  two weeks after the assignment. OUTCOMES (`csp_outcomes.py`): a worthless
+  expiry is recorded automatically ONLY on Schwab evidence (post-expiry
+  holdings snapshot without the put, shares unchanged, nothing assignment-like
+  on the feed, close ≥ strike) via the booking-only
+  `executor.book_flywheel_put_expired`; an assignment Schwab reports is one tap
+  (`adopt_assignment`) — never auto-booked. Ingestion now persists
+  `assignment_proposals` / `unrecognized_put_activity` (the PUT_ASSIGNED alert
+  reads them). An EARLY-ASSIGNMENT WATCH (`csp_flywheel.early_assignment`,
+  pure; `csp_outcomes.early_watch` every 30 min in market hours) rates each open
+  put: ITM with time value ≤ the interest on the strike (strike × r × days/365)
+  = high, ≤ 2× = watch; an ex-dividend date before expiry holds it low (holders
+  wait until after it). Seed bed banner, 📬 card, one push per put when high —
+  warn only, never a trade or a defensive roll. The flywheel SCOREBOARD (`index_scoreboard.py`, Farm, zero
+  authority) numbers each fund's shares in arrival order into 100-share blocks
+  and attributes premium to them — an assigned campaign's net put premium to the
+  shares it delivered, each realized call split across the blocks held that day —
+  for % of each block paid by premium, weeks per block and "free shares"
+  (all premium ÷ today's price). The SHADOW CHECK (`csp_shadow.py`, Seed bed, zero
+  authority) replays the 80% roll point (vs 50/65/90/hold) and the light ladder
+  (vs flat 0.30/0.45/0.50) over the fund's last year: lights recomputed from
+  SPY via `regime_genius.compute_trace`, Black–Scholes prices (IV = realized ×
+  1.15), slippage + commission per leg, daily closes; ranked by the result vs
+  buying at the market (premium − what assignments paid above that day's
+  price). It never changes `CAPTURE_PCT` or `LADDER` — that is a reviewed change. The Fund Deck (`fund_deck.py`,
   `swap_opportunities.py`) is read-only with zero authority, like the shadow
   metrics. Plan + decisions: `docs/audit/index-accumulation-phase0.md`.
 - **Optional deps:** `pywebpush` (web-push) and `boto3` (S3 backup) are lazily

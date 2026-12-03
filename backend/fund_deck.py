@@ -505,6 +505,15 @@ def _warm(tickers: list[str]) -> None:
     threading.Thread(target=run, name="fund-deck-warm", daemon=True).start()
 
 
+def _buy_price(df, light):
+    """The recommended buy price for the shares at today's light (csp_flywheel)."""
+    try:
+        import csp_flywheel
+        return csp_flywheel.buy_price(df, None, light)
+    except Exception:  # noqa: BLE001 — display sugar on the card
+        return None
+
+
 def _chosen_fund(state: dict) -> str:
     try:
         import index_allocation
@@ -536,6 +545,7 @@ def deck(state: dict | None = None, *, warm: bool = True) -> dict:
     cold: list[str] = []
     sets = []
     groups = fund_sets(state)
+    regime_now = current_regime()
     for group in groups:
         deeds = []
         for fund in group["funds"]:
@@ -551,12 +561,13 @@ def deck(state: dict | None = None, *, warm: bool = True) -> dict:
                               settings=settings, weeklies=wk, weeklies_known=found,
                               div_history=hist)
             deed["role"] = fund["role"]
+            deed["buy_price"] = _buy_price(df, regime_now)
             deeds.append(deed)
         sets.append({"key": group["key"], "name": group["name"],
                      "color": group["color"], "deeds": deeds})
     if warm and cold:
         _warm(cold)
-    regime = current_regime()
+    regime = regime_now
     depth = regime if regime in DEPTHS else "yellow"
     try:
         import swap_opportunities

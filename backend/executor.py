@@ -3390,8 +3390,69 @@ def _commit_assignment(payload, ticker, strike, contracts, stock_price, mode, pr
 # route selector already calls. One definition, two callers — a second copy here
 # would be the first place the advisory number and the booked number could drift.
 # ---------------------------------------------------------------------------
+def _put_extras(payload: dict) -> dict:
+    """Optional put fields: the strategy tag and the commission paid."""
+    out = {}
+    strat = str(payload.get("strategy") or "").strip()
+    if strat:
+        out["strategy"] = strat[:40]
+    fee = payload.get("commission")
+    if fee not in (None, ""):
+        try:
+            fee = float(fee)
+        except (TypeError, ValueError):
+            raise ValueError("commission must be a number") from None
+        if fee < 0 or fee != fee:
+            raise ValueError("commission can't be negative")
+        out["commission"] = round(fee, 2)
+    for k in ("roll_id", "broker_order_id", "booked_by"):
+        v = str(payload.get(k) or "").strip()
+        if v:
+            out[k] = v[:80]
+    return out
+
+
+def book_flywheel_put_expired(ticker: str, strike: float, expiration: str, contracts: int,
+                              booked_by: str = "auto_expiry") -> dict:
+    """Record a flywheel put that EXPIRED WORTHLESS (csp_outcomes, on Schwab
+    evidence). Booking only — an expired option has nothing to trade, so this
+    never goes through the placement path even when put placement is enabled."""
+    stock_price, _src = _capture_price(ticker, None, at_order_time=False)
+    out = _put_closed({"reason": "expired_worthless", "expiration": expiration,
+                       "strategy": "csp_flywheel", "booked_by": booked_by},
+                      ticker, strike, contracts, stock_price)
+    _heal_positions([ticker])
+    return out
+
+
+def book_flywheel_profit_take(ticker: str, old_strike: float, old_expiration: str, contracts: int,
+                           debit_per_share: float, new: dict | None = None,
+                           premium_per_share: float | None = None, order_id: str | None = None,
+                           roll_id: str | None = None) -> dict:
+    """Book a FILLED profit roll (or close-only) that csp_autoroll placed for an
+    index-mode flywheel put: put_closed (reason closed_profit_take) and, for a roll,
+    put_opened for next week's put — both mode "live" (they WERE placed and filled
+    at Schwab, so reconciliation checks them), both tagged with the broker order id
+    and one roll id. Never places anything itself; the order already filled."""
+    stock_price, _src = _capture_price(ticker, None, at_order_time=False)
+    common = {"strategy": "csp_flywheel", "roll_id": roll_id, "broker_order_id": order_id}
+    closed = _put_closed({"reason": "closed_profit_take", "expiration": old_expiration,
+                          "debit_per_share": debit_per_share, **common},
+                         ticker, old_strike, contracts, stock_price, mode="live")
+    opened = None
+    if new:
+        opened = _put_opened({"expiration": new["expiration"], "premium_per_share": premium_per_share,
+                              "source": "csp_autoroll", **common},
+                             ticker, new["strike"], contracts, stock_price, mode="live")
+    _heal_positions([ticker])
+    return {"closed": closed, "opened": opened}
+
+
 _PUT_CLOSE_REASONS = ("expired_worthless", "closed_gate_failure",
-                      "closed_structural", "closed_manual")
+                      "closed_structural", "closed_manual",
+                      # The index-mode put flywheel's 80%-captured profit roll/close
+                      # (csp_autoroll) — always for a profit, never a defensive roll.
+                      "closed_profit_take")
 
 
 def _enforce_put_ticket_gates(payload, ticker, strike, expiration, contracts):
@@ -3539,6 +3600,10 @@ def _put_opened(payload, ticker, strike, contracts, stock_price, mode="logged"):
         # guessed (the provider does not expose it today).
         "collateral_venue": payload.get("collateral_venue"),
         "collateral_yield_pct": payload.get("collateral_yield_pct"),
+        # Which put strategy wrote it (e.g. the index-mode put flywheel, buying by
+        # puts) and the broker commission, when the operator supplies them.
+        # Additive, display-only: nothing here changes how the put is booked.
+        **_put_extras(payload),
     }
 
     def apply(position):
@@ -3605,6 +3670,7 @@ def _put_closed(payload, ticker, strike, contracts, stock_price, mode="logged"):
         "realized_premium": round(units.total_dollars(premium_ps - debit_ps, n), 2),
         "collateral": scan_verdict.put_collateral(strike_f, n),
         "stock_price": stock_price,
+        **_put_extras(payload),
     }
 
     def apply(pos):
@@ -3675,6 +3741,7 @@ def _put_assigned(payload, ticker, strike, contracts, stock_price, mode="logged"
         "realized_premium": round(
             units.total_dollars(float(leg.get("premium_per_share") or 0), n), 2),
         "stock_price": stock_price,
+        **_put_extras(payload),
     }
 
     def apply(pos):

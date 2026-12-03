@@ -220,3 +220,24 @@ def test_forecast_starts_on_your_pick(tmp_path, monkeypatch):
     index_allocation.set_settings({"chosen_fund": "SPY"}, {"SPY", "IWM"})
     d = fc.defaults_from_book()
     assert d["chosen_fund"] == "SPY" and d["fund"] == "SPY" and d["block_cost"] == 60000.0
+
+
+def test_buying_blocks_with_puts_earns_premium_and_gets_there_no_later():
+    plain = fc.forecast({}, BASE)
+    puts = fc.forecast({"use_csp": True, "put_weekly_pct": 0.5, "put_assign_pct": 50}, BASE)
+    e = puts["csp"]
+    assert plain["csp"] is None and e is not None
+    assert e["expected_weeks_per_block"] == 2.0
+    # Each block bought by a put collected block x 0.5% x 2 weeks = $220 pre-tax
+    # (no price growth in BASE, so every block costs $22,000).
+    blocks_by_puts = puts["with_reinvest"][-1]["blocks"] - BASE["start_blocks"]
+    assert e["put_premium_total"] == pytest.approx(blocks_by_puts * 22000 * 0.005 * 2, rel=1e-6)
+    assert e["freedom_with_puts"] <= e["freedom_buying_shares"]
+    assert e["freedom_buying_shares"] == plain["milestones"]["freedom"]["with_reinvest"]
+    assert e["blocks_end_with_puts"] >= e["blocks_end_buying_shares"]
+    # With puts no partial shares are bought on the way: shares move in whole blocks.
+    assert all(r["shares"] % 100 == 0 for r in puts["with_reinvest"])
+    # A zero rate leaves the put option off.
+    assert fc.forecast({"use_csp": True, "put_weekly_pct": 0}, BASE)["csp"] is None
+    with pytest.raises(ValueError):
+        fc.forecast({"use_csp": True, "put_assign_pct": 1}, BASE)

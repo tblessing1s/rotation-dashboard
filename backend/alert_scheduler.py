@@ -540,6 +540,8 @@ def _tick() -> None:
     _maybe_cancel_stale_orders(now)  # backstop when the placing tab never got to cancel
     _maybe_warm_scan(now)  # keep the full-universe scan cache warm between slots
     _maybe_dry_powder_scan(now)  # dry-powder CSP shadow sweep — logs only, never places an order
+    _maybe_csp_autoroll(now)  # index-mode put flywheel: roll at 80% captured (only when granted)
+    _maybe_csp_outcomes(now)  # flywheel puts provably expired worthless -> recorded (Schwab evidence)
     # Mandatory date-specific put expiry check. Runs every tick (its own date gate
     # decides), so it must sit BEFORE the slot-based early return below — a put
     # expiring today must be evaluated even on a day no recurring slot is due.
@@ -698,6 +700,59 @@ def _reconcile_window(now: datetime) -> bool:
     if now.weekday() >= 5:
         return False
     return "09:30" <= now.strftime("%H:%M") <= "16:30"
+
+
+_last_csp_outcomes: datetime | None = None
+CSP_OUTCOMES_EVERY_SECONDS = 1800
+
+
+def _maybe_csp_outcomes(now: datetime) -> None:
+    """Record flywheel puts that are provably expired worthless (csp_outcomes),
+    every 30 minutes, per account. Needs a post-expiry Schwab holdings snapshot,
+    so in practice it lands after the next reconciliation."""
+    global _last_csp_outcomes
+    if _last_csp_outcomes and (now - _last_csp_outcomes).total_seconds() < CSP_OUTCOMES_EVERY_SECONDS:
+        return
+    _last_csp_outcomes = now
+
+    def one(account_id):
+        try:
+            import csp_outcomes
+            for r in csp_outcomes.auto_expire(now.date()):
+                logger.info("csp outcomes (%s): %s", _account_label(account_id), r)
+            # Early-assignment watch: weekdays in market hours (it reads the chain).
+            if now.weekday() < 5 and "09:30" <= now.strftime("%H:%M") <= "16:15":
+                for r in csp_outcomes.early_watch(now.date()):
+                    logger.info("csp early watch (%s): %s", _account_label(account_id), r)
+        except Exception as e:  # noqa: BLE001 — never kill the scheduler thread
+            logger.error("csp outcomes failed for account %s: %s", _account_label(account_id), e)
+
+    for_each_account("csp outcomes", one)
+
+
+_last_csp_autoroll: datetime | None = None
+CSP_AUTOROLL_EVERY_SECONDS = 60
+
+
+def _maybe_csp_autoroll(now: datetime) -> None:
+    """Run the CSP flywheel auto-roll (csp_autoroll.run) for every account, at most
+    once a minute. It is a no-op unless that book granted it, Autopilot is on, live
+    trading is on, the book is in index mode and it's inside 9:45–15:45 ET — all
+    checked inside run(). Its failures are logged, never fatal to the thread."""
+    global _last_csp_autoroll
+    if _last_csp_autoroll and (now - _last_csp_autoroll).total_seconds() < CSP_AUTOROLL_EVERY_SECONDS:
+        return
+    _last_csp_autoroll = now
+
+    def one(account_id):
+        try:
+            import csp_autoroll
+            for r in csp_autoroll.run(now):
+                logger.info("csp auto-roll (%s): %s", _account_label(account_id), r)
+        except Exception as e:  # noqa: BLE001 — never kill the scheduler thread
+            logger.error("csp auto-roll failed for account %s: %s", _account_label(account_id), e)
+
+    for_each_account("csp auto-roll", one)
 
 
 def _maybe_interval_reconcile(now: datetime) -> None:

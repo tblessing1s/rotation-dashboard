@@ -201,7 +201,7 @@ def advise_leg(leg: dict, *, ticker: str, spot: float, atr: float, sigma: float,
         floored_target = min(k, max(floor, target))
         binds.append({"kind": "strike_floor", "light_target": target, "floor": floor,
                       "cost_basis": cost_basis})
-        flags.append(f"Strike floor: won't roll below cost basis {floor} — "
+        flags.append(f"Strike floor: won't roll below your (adjusted) cost basis {floor} — "
                      + (f"target {target} raised to {floored_target}" if floored_target > target and floored_target < k
                         else f"roll out in time at {k} instead of down to {target}"))
 
@@ -279,6 +279,59 @@ def _cost_basis(state: dict, ticker: str) -> float | None:
     return round(sum(l["qty"] * l["price"] for l in lots) / n, 4) if n else None
 
 
+def _adjusted_basis(state: dict, ticker: str) -> dict:
+    """The fund's cost basis for the strike floor: the log's weighted-average lot
+    cost, less the net premium of the put campaigns that bought blocks by
+    assignment (the CSP flywheel, 2026-12-02) — strike − premiums, spread over the
+    shares held. Without flywheel assignments it is the plain basis."""
+    basis = _cost_basis(state, ticker)
+    if basis is None:
+        return {"basis": None, "adjusted": None, "put_credit": 0.0}
+    try:
+        import csp_flywheel
+        import fund_deck
+        tickers = {f["ticker"] for g in fund_deck.fund_sets(state) for f in g["funds"]}
+        pc = csp_flywheel.put_credit(log.derived_executions(state), ticker, tickers)
+    except Exception:  # noqa: BLE001 — no credit known: the plain basis
+        pc = {"credit": 0.0}
+    held = sum(int(l["qty"]) for l in __import__("swap_opportunities").tax_lots(state).get(ticker, [])) or 0
+    credit = float(pc.get("credit") or 0)
+    adjusted = round(basis - credit / held, 4) if (held and credit > 0) else basis
+    return {"basis": basis, "adjusted": max(adjusted, 0.0), "put_credit": round(credit, 2)}
+
+
+def first_call(*, spot: float, atr: float, sigma: float, q: float, light: str | None,
+               adjusted_basis: float | None, cadence: str, today: date) -> dict:
+    """The first covered call for a block with none (e.g. fresh from a put
+    assignment): the light's strike (green OTM / yellow, red ITM), never below the
+    ADJUSTED basis — so a call can't lock in a loss on shares the puts bought at a
+    discount — on the next weekly (or monthly) expiration. Model premium. PURE."""
+    import market_calendar
+    target = light_target(spot, atr, light)
+    floor = strike_floor(adjusted_basis, atr)
+    strike = max(target, floor) if floor is not None else target
+    if cadence == "monthly":
+        # The next standard monthly (3rd Friday) at least a week out.
+        y, mth = today.year, today.month
+        while True:
+            exp = date(y, mth, 15)
+            while exp.weekday() != 4:
+                exp += timedelta(days=1)
+            if exp > today + timedelta(days=7):
+                break
+            y, mth = (y + 1, 1) if mth == 12 else (y, mth + 1)
+    else:
+        exp = market_calendar.weekly_expiration_on_or_after(today + timedelta(days=3))
+    dte = max(1, (exp - today).days)
+    prem = call_value(spot, strike, dte, sigma, q)
+    extrinsic = max(prem - max(spot - strike, 0.0), 0.0)
+    return {"strike": strike, "light_target": target, "floor": floor, "adjusted_basis": adjusted_basis,
+            "floor_binds": floor is not None and floor > target,
+            "expiration": exp.isoformat(), "dte": dte, "cadence": cadence,
+            "premium_per_share": round(prem, 2), "extrinsic_per_share": round(extrinsic, 2),
+            "premium_total": round(prem * LOT, 2), "estimate": True}
+
+
 def _spent_this_week(state: dict, today: date) -> float:
     import rollup_reserve
     wk = today.isocalendar()[:2]
@@ -309,11 +362,12 @@ def advise(state: dict, *, market: dict, light: str | None, today: date | None =
             covered_value[t] = blocks * LOT * market[t]["spot"]
     total_cov = sum(covered_value.values()) or 0.0
 
-    out, coverage = [], []
+    out, coverage, first_calls = [], [], {}
     for t, m in market.items():
         if not m.get("spot") or not m.get("atr") or not m.get("sigma"):
             continue
-        basis = _cost_basis(state, t)
+        ab = _adjusted_basis(state, t)
+        basis = ab["adjusted"]
         c_total = sum(int(l["contracts"]) for l in legs_by_t[t]) or 1
         for leg in legs_by_t[t]:
             share = (covered_value.get(t, 0.0) / total_cov * int(leg["contracts"]) / c_total
@@ -331,6 +385,12 @@ def advise(state: dict, *, market: dict, light: str | None, today: date | None =
         want = (math.floor(blocks * STRONG_TREND_COVERAGE_PCT / 100) if (strong and blocks >= 2)
                 else blocks)
         have = sum(int(l["contracts"]) for l in legs_by_t[t])
+        if blocks > have:
+            first_calls[t] = {**first_call(spot=m["spot"], atr=m["atr"], sigma=m["sigma"], q=m.get("q", 0.0),
+                                           light=light, adjusted_basis=basis, cadence=m.get("cadence", "weekly"),
+                                           today=today),
+                              "cost_basis": ab["basis"], "put_credit": ab["put_credit"],
+                              "uncovered_blocks": blocks - have, "suggested_calls": want}
         coverage.append({"ticker": t, "blocks": blocks, "calls_open": have,
                          "strong_uptrend": strong, "suggested_calls": want,
                          "note": ("strong GREEN uptrend: leave half the blocks free to run — "
@@ -338,7 +398,7 @@ def advise(state: dict, *, market: dict, light: str | None, today: date | None =
                                   if strong and blocks >= 2 and have > want else None)})
     return {"authority": "none", "shadow": True, "as_of": today.isoformat(), "light": light,
             "reserve": reserve, "spent_this_week": round(spent, 2),
-            "legs": out, "coverage": coverage,
+            "legs": out, "coverage": coverage, "first_calls": first_calls,
             "rules": {"depth_atr": config.INDEX_STRIKE_DEPTH_ATR, "deadband_atr": DEADBAND_ATR,
                       "floor_atr_offset": FLOOR_ATR_OFFSET, "payback_weeks": BUDGET_PAYBACK_WEEKS,
                       "weekly_budget_pct": BUDGET_WEEKLY_PCT, "max_roll_out_weeks": MAX_ROLL_OUT_WEEKS,

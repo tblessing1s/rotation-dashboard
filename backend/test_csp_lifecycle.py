@@ -638,10 +638,13 @@ def test_no_roll_path_exists_for_a_short_put():
     for name in dir(executor):
         low = name.lower()
         assert not ("roll" in low and "put" in low), name
-    # The close-reason enum offers no way to even SPELL a roll.
+    # The close-reason enum offers no way to even SPELL a roll. The one addition
+    # (Travis, 2026-12-02) is the index-mode put flywheel's PROFIT-TAKE close: at
+    # 80% captured, always for a net credit, a close plus a new entry — never a
+    # debit, never a defence of a losing put. Still no roll action here.
     assert set(executor._PUT_CLOSE_REASONS) == {
         "expired_worthless", "closed_gate_failure", "closed_structural",
-        "closed_manual"}
+        "closed_manual", "closed_profit_take"}
 
 
 def test_the_close_advice_never_offers_a_roll():

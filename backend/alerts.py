@@ -1297,12 +1297,28 @@ def check_put_expiry_day(state: dict) -> list[dict]:
     date-specific check in the scheduler (``alert_scheduler._maybe_expiry_check``),
     because "nobody looked" is itself the failure on expiry day."""
     import position_manager
+    import strategy_mode
     today = date.today().isoformat()
+    index = strategy_mode.is_index(state)
     out = []
     for p in _open_positions(state):
         t = p.get("ticker", "")
         for leg in p.get("short_puts") or []:
             if str(leg.get("expiration") or "")[:10] != today:
+                continue
+            if index:
+                # Index mode's put flywheel: assignment IS the goal (the block), and
+                # re-entry after a worthless expiry is the operator's (decision
+                # 2026-12-02) — so the expiry-day page says exactly that.
+                out.append(_alert(
+                    "PUT_EXPIRY_ACTION", t,
+                    f"{t} {leg.get('strike')}P expires TODAY.",
+                    f"If it finishes in the money you're assigned 100 shares — a new block, and the "
+                    f"calls take over. If it expires worthless, log it and sell next week's put on the "
+                    f"Farm (entering is manual).",
+                    {"strike": leg.get("strike"), "expiration": leg.get("expiration"),
+                     "contracts": leg.get("contracts"), "flywheel": True},
+                    key=f"expiry:{today}:{leg.get('strike')}"))
                 continue
             try:
                 advice = position_manager.put_regate(p)

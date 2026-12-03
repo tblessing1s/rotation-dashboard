@@ -9,6 +9,8 @@ import FundDeck from "./FundDeck.jsx";
 import IndexRollAdvice from "./IndexRollAdvice.jsx";
 import IndexShadow from "./IndexShadow.jsx";
 import { FundCardProvider, FundLink } from "./FundCard.jsx";
+import CspPanel from "./CspPanel.jsx";
+import Scoreboard from "./Scoreboard.jsx";
 
 // The Cashflow game (index accumulation, Step 7). Blocks are how you get out of
 // the Rat Race: this screen shows how far along you are, what each block pays,
@@ -23,6 +25,7 @@ const KIND = {
   swap: { icon: "⇄", tone: "border-violet-700/70" },
   light: { icon: "●", tone: "border-amber-700/70" },
   celebrate: { icon: "★", tone: "border-amber-500/70" },
+  csp: { icon: "🌱", tone: "border-emerald-500/70" },
 };
 
 function Gauge({ f }) {
@@ -76,7 +79,9 @@ function Gauge({ f }) {
   );
 }
 
-function DecisionCards({ cards, onOpenTicket, onRoll, onNavigate }) {
+function DecisionCards({ cards, onOpenTicket, onRoll, onNavigate, onScene, onAdopt }) {
+  const [busy, setBusy] = React.useState(null);
+  const [err, setErr] = React.useState(null);
   if (!cards.length) {
     return <div className="text-sm text-slate-500">Nothing needs you right now. The dashboard is watching.</div>;
   }
@@ -85,6 +90,13 @@ function DecisionCards({ cards, onOpenTicket, onRoll, onNavigate }) {
     if (cta.type === "ticket") onOpenTicket?.(cta.ticker);
     else if (cta.type === "roll") onRoll?.("roll", cta.ticker);
     else if (cta.type === "tab") onNavigate?.(cta.tab);
+    else if (cta.type === "scene") {
+      onScene?.(cta.scene);
+    } else if (cta.type === "adopt_assignment") {
+      setBusy(cta.transaction_id); setErr(null);
+      Promise.resolve(onAdopt?.(cta.transaction_id))
+        .catch((e) => setErr(e.message)).finally(() => setBusy(null));
+    }
   };
   return (
     <div className="grid gap-2 sm:grid-cols-2">
@@ -102,7 +114,7 @@ function DecisionCards({ cards, onOpenTicket, onRoll, onNavigate }) {
                 <div className="mt-1 text-xs text-slate-400">{c.body}</div>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   {c.cta && (
-                    <button type="button" onClick={() => go(c.cta)}
+                    <button type="button" onClick={() => go(c.cta)} disabled={busy === c.cta.transaction_id && !!busy}
                             className="rounded border border-slate-600 px-2 py-1 text-xs text-slate-200 hover:bg-slate-800">
                       {c.cta.label}
                     </button>
@@ -118,6 +130,7 @@ function DecisionCards({ cards, onOpenTicket, onRoll, onNavigate }) {
           </div>
         );
       })}
+      {err && <div className="text-sm text-rose-300 sm:col-span-2">{err}</div>}
     </div>
   );
 }
@@ -436,6 +449,10 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate, onOpen
         <SceneTitle icon="🌾" title="The Option Field"
                     sub="Each block is a plot; its weekly call is the crop. Harvest when it's ready." />
         <Panel><OptionField field={g.field} onRoll={leave(onAction)} onPlant={leave(onOpenTicket)} /></Panel>
+        <Panel title="🌱 Seed bed — cash-secured puts">
+          <CspPanel onOpenTicket={leave(onOpenTicket)} onChanged={reload} />
+        </Panel>
+        <Panel title="🏁 Flywheel scoreboard"><Scoreboard s={g.scoreboard} /></Panel>
       </div>
     ),
     quests: (
@@ -556,7 +573,8 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate, onOpen
         <DepositCards deposits={g.deposits} onChanged={reload} />
         {(g.cards.length > 0 || !g.deposits?.length) && (
           <DecisionCards cards={g.cards} onOpenTicket={leave(onOpenTicket)} onRoll={leave(onAction)}
-                         onNavigate={leave(onNavigate)} />
+                         onNavigate={leave(onNavigate)} onScene={(id) => { setInbox(false); setScene(id); }}
+                         onAdopt={async (tid) => { await api.adoptCspAssignment(tid); reload(); }} />
         )}
       </TurnSheet>
     </FundCardProvider>

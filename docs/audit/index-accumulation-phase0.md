@@ -1759,3 +1759,159 @@ rotation) until cleared ("Back to automatic"). Validated against the deck;
 advisory like the rest of allocation — it only names where new shares go. The
 compare table adds calls %/yr, dividends %/yr, income return %/yr and the 1-year
 price move, at each fund's tradeable cycle.
+
+## CSP flywheel (2026-12-02)
+
+Index mode's cash-secured-put strategy: get paid while waiting to buy an ETF;
+if assigned, own the block at a discount. `csp_flywheel.py`, SUGGESTIONS ONLY.
+
+Decisions (Travis, 2026-12-02): (1) the permanent log keeps assigned shares at
+the STRIKE and premium as income (HARD_CFM_RULE); "adjusted cost basis = strike −
+premiums (after commissions and buy-backs)" is a display figure per campaign;
+(2) one contract per suggestion; (3) warn below 100 open interest; (4) ETF
+ex-dates estimated from dividend history when the provider has none (labelled);
+(5) lives on the Farm ("Seed bed").
+
+Rules: next block's fund (⭐ pick or automatic); next weekly (1–10 DTE) by
+default, monthly (3rd Friday, 14–45 DTE) optional, monthly-only funds use
+monthly; strike at/below the price within 3%, |delta| closest to 0.45 inside
+0.40–0.50, never above the price; cash required strike × 100 must fit above the
+call reserve; light RED/YELLOW → sell a put, GREEN with no put open → buy shares;
+spread warning over $0.10 or 10% of the premium; ex-dividend days with the
+"assigned after the ex-date" note.
+
+Tracking: campaigns = puts on one fund up to an assignment (flywheel-tagged, or
+untagged puts on deck funds — Schwab adoptions carry no tag); per put premium,
+commission, outcome; per campaign premium, fees, net, adjusted basis. Put events
+gain optional `strategy` and `commission` fields (additive).
+
+Forecast: "Buy blocks with puts" — cash builds to one contract, premium at the
+fund's typical near-the-money weekly rate (yellow-light call yield at its
+shortest cycle) for 100/assign% weeks (default 45% → ~2.2 weeks), then the block.
+Compared against buying shares directly. The green-light rule is not modelled.
+
+### CSP flywheel — the ladder, the price, and auto-roll (2026-12-02)
+
+Decisions (Travis): entering stays manual; EXITS are automated. (1) at 80%
+captured, roll to next week's put even on green ("roll anyway"); (2) re-entry
+after a worthless expiry is manual, with a notification (index-mode wording on
+the PUT_EXPIRY_ACTION page); (3) strike moved → the highest strike whose extra
+collateral fits free cash inside today's ladder window, else close only;
+(4) straight to automatic, no notify-first phase; (5) captured is measured
+against the ASK. "We know we want the shares — get them at a discount with
+CSPs": CSPs in every light, on a ladder that mirrors the covered calls (green
+slightly ITM ≤3% above ~0.60 delta, yellow at/just below ~0.45, red below ≤5%
+~0.35; never more than 3% above the price).
+
+Recommended price: entry target = the mid (tick-rounded; $0.01 for SPY/QQQ/IWM
+and under $3, else $0.05), floor = mid − ¼ spread (never below the bid), model
+fair value from the chain's IV with a warning past 15%. Roll target = new mid −
+old mid, floor = target − ½ the combined spread, never below a $0.05 credit.
+
+Auto-roll (`csp_autoroll.py`, scheduler every minute, per account): gated by its
+own grant (default off, confirm to enable) + Autopilot + live trading + index
+mode + 9:45–15:45 ET. One order per put; durable record before the broker call;
+step one tick toward the floor every 2 minutes, at most 3 steps, then cancel,
+notify, cool down 15 minutes. A mid more than 15% from the model waits a cycle.
+Fills book `put_closed` (reason `closed_profit_take`) + `put_opened` (mode live,
+one roll id, the broker order id) via `executor.book_flywheel_profit_take`.
+
+**Recommended buy price for the shares (2026-12-02).** "A price I'm happy to
+pay", per fund, by the market light (`csp_flywheel.buy_price`): green ≈ today's
+price (its 10-day average if lower); yellow = the lower of the 20-day average and
+today − ½ ATR; red = the lower of the 50-day average and today − 1 ATR. It
+DRIVES the put strike (decision 2): the put whose strike − premium (the cost if
+assigned) is closest to the buy price without going over — inside the light's
+delta band when possible, else anywhere in its window; if nothing gets under it,
+the cheapest in the band, flagged. Auto-roll uses the day's buy price for the new
+put (decision 3). Shown on the Seed bed, the Fund Deck card and the Forecast.
+
+**Flywheel handoff: assignment → first covered call (2026-12-02).** When a put is
+assigned the block joins the calls side with its put premium attached: the index
+roll rules' strike floor now uses the ADJUSTED basis (weighted lot cost − the net
+premium of the fund's assigned put campaigns, spread over the shares held), so a
+call can never lock in a loss on shares the puts bought at a discount. Every block
+without a call gets a FIRST-CALL suggestion (`index_roll_rules.first_call`): the
+light's strike (green spot + ½ ATR, yellow − ½, red − 1 ATR), raised to the
+adjusted-basis floor when it would sit below it, on the next weekly (monthly for
+funds without weeklies) — model premium, advisory. Shown on the Farm's empty plot
+("Plant: 504 call · 12-18 ≈ $252") and as a 📬 card for 14 days after the
+assignment ("plant its first call", opening the ticket).
+
+**Flywheel outcomes with fewer taps (2026-12-02).** `csp_outcomes.py`.
+*Expired worthless* — recorded automatically (scheduler, every 30 min, per account)
+only when every piece of evidence holds: the expiration has passed; a Schwab
+holdings snapshot taken after that day's close (reconciliation, broker_ok) no
+longer shows the put; Schwab's share count still matches the log; nothing
+assignment-like on the transaction feed; the fund closed at/above the strike on
+expiry. Otherwise the operator's "how did it end?" card stays. Booked through
+`executor.book_flywheel_put_expired` (booking only — never the placement path,
+even with put placement enabled), tagged `booked_by: auto_expiry`, and pushed.
+Never in demo. *Assigned* — one tap: the Seed bed and the inbox show "Schwab shows
+your IWM 498 put was assigned → Confirm"; `adopt_assignment` books put_assigned
+and marks the transaction ingested (NO_AUTO_REMEDIATION kept: a human tap).
+
+BUG FIXED: transaction ingestion recognized assignments and unrecognized put
+activity but stored only counts in `ingestion.last`, so the PUT_ASSIGNED /
+PUT_ACTIVITY_UNRECOGNIZED alerts never saw them. Both are now persisted
+(assignments kept until adopted, like deposits).
+
+**Flywheel scoreboard (2026-12-02).** `index_scoreboard.py`, the Farm's 🏁 panel —
+display only, zero authority (in test_game's import guard). Each fund's shares are
+numbered in arrival order (buys and assignments by date); every 100 is a BLOCK,
+costed at what those shares cost (assigned at the strike) and complete on the day
+its 100th share arrived; shares out (sold / called away) leave first-in-first-out.
+Premium per block: an assigned campaign's net put premium rides on the shares it
+delivered; each realized call (`close_short`, net of intrinsic covered — the
+income statement's line) is split evenly across the fund's blocks held that day; a
+still-running campaign is the next block's "head start". Shows % of each block
+paid by premium, weeks to fill (first put → assignment), weeks between blocks
+(average of the last 4 gaps), and FREE SHARES = all premium ÷ today's price.
+Dividends are listed beside it, not counted as premium.
+
+**Flywheel: more than one contract (2026-12-02).** Travis: "cash fits, with a
+cap" and "one put, N contracts". The suggestion sizes to as many contracts as free
+cash above the call reserve secures (strike × 100 each), capped by the operator's
+max (`metadata.csp_flywheel_settings.max_contracts`, default 2, 1–10; the Seed
+bed's − / + stepper, `POST /api/index/csp/settings`). All contracts sit on ONE put
+— same strike and week, one order, one campaign. Auto-roll moves every contract
+in one two-leg order (quantity n) and books both legs with n; a higher new strike
+must fit free cash n times (extra strike ≤ free cash / (100 × n)), else the
+lower-strike / close-only rules apply as before. "Log this put" takes the
+contract count (defaults to the suggestion's). The first-call card asks for one
+call per uncovered block. The forecast's CSP simulation already sold as many
+contracts as the simulated cash covered.
+
+**Flywheel shadow check (2026-12-02).** `csp_shadow.py`, `GET /api/index/csp/shadow`,
+the Seed bed's 🔬 panel (violet NO AUTHORITY). Replays the fund's cached daily
+history (~1 year; 60-bar warm-up, so ~40 weeks): the light for each past day is
+recomputed from SPY with the app's own four-light rules + dwell; a put is sold
+each week at the close on the next Friday expiration, strike by the variant's
+target |delta| for that light (grid strikes, never > 3% ITM); prices are
+Black–Scholes with IV = 20-day realized × 1.15 (no historical chains exist); every
+leg pays $0.02/share slippage + $0.65/contract; capture is checked at daily
+closes; rolls go to the week after the old expiration only for a ≥ $0.05 credit;
+a close under the strike at expiry is an assignment. Variants: roll at 50/65/80
+(live)/90 % or hold, on the light ladder; and the ladder vs flat 0.30/0.45/0.50 at
+80%. RANKED by the result vs buying at the market — net premium minus what each
+assignment paid above that day's price — because an ITM put's premium includes
+intrinsic that comes back as a higher purchase price (ranking on premium alone
+would always favour deeper strikes). Also shows the real puts' outcomes from the
+log. Display only: CAPTURE_PCT and LADDER are untouched (a test pins them equal to
+the shadow's "live" row); graduating a different rule is a reviewed change.
+Caveats shown in the panel: small sample, model prices, daily vs per-minute checks.
+
+**Flywheel early-assignment watch (2026-12-03).** `csp_flywheel.early_assignment`
+(pure) + `csp_outcomes.early_watch` (scheduler, with the outcomes tick, weekdays
+09:30–16:15 ET, per account). A put holder gains by exercising early when the put
+is in the money and its remaining time value is worth less than the interest on
+the strike cash received now: carry = strike × RISK_FREE_RATE × days left / 365.
+Levels: time value ≤ max(carry, $0.05) → HIGH; ≤ max(2 × carry, $0.15) → WATCH;
+else low. An ex-dividend date between today and expiration holds it LOW — the
+dividend drop on the ex-date helps the holder's put, so they wait until after it
+(this is the "puts are assigned after the ex-date" note, made concrete). Shown on
+the open put in the Seed bed (live quote), as a 📬 card (urgent when high) from
+the last scheduled read (`metadata.csp_early_watch`), and pushed ONCE per put when
+it turns high. Warn only: early assignment still delivers the block with every
+dollar of premium kept, and the no-defensive-put-roll rule stands — the message
+is "the cash is set aside; confirm the assignment; plant the first call".

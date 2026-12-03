@@ -38,7 +38,9 @@ def status(state: dict | None = None) -> dict:
     state = state if state is not None else log.load_state()
     exits = circuit_breaker.get_auto_exit_permissions(state)
     rolls = auto_exec.get_permissions(state)
+    csp = bool((state.get("metadata") or {}).get("csp_autoroll_enabled"))
     return {"enabled": enabled(state),
             "granted": sorted([f"exit:{k}" for k, v in exits.items() if v]
-                              + [f"roll:{k}" for k, v in rolls.items() if v]),
+                              + [f"roll:{k}" for k, v in rolls.items() if v]
+                              + (["roll:csp_puts_80pct"] if csp else [])),
             "circuit_breaker_auto_exit": exits, "roll_defend_auto_execute": rolls}

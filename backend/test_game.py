@@ -191,8 +191,13 @@ def test_game_modules_are_never_imported_by_the_decision_path():
                 "recommendation_auto_execute.py", "autopilot.py", "alerts.py"):
         with open(os.path.join(here, mod)) as f:
             src = f.read()
-        for name in ("import game", "index_achievements", "index_income", "index_sync", "index_forecast"):
-            assert name not in src, (mod, name)
+        # An IMPORT is what would give a display module a say in a decision — match
+        # import statements (a strategy tag string like "csp_flywheel" is fine).
+        import re
+        for name in ("game", "index_achievements", "index_income", "index_sync", "index_forecast",
+                     "csp_flywheel", "csp_autoroll", "csp_outcomes", "index_scoreboard", "csp_shadow"):
+            assert not re.search(rf"^\s*(import|from)\s+{name}\b", src, re.M), (mod, name)
+            assert not re.search(rf"^\s*import\s+[\w ,]*\b{name}\b", src, re.M), (mod, name)
 
 
 # --- the board path ---------------------------------------------------------------------
