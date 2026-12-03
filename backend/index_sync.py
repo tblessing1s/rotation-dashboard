@@ -19,6 +19,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 import config
+import logging_handler as log
 
 
 def deck_tickers(state: dict) -> list[str]:
@@ -64,7 +65,33 @@ def status(state: dict, cash: dict | None = None, now: datetime | None = None) -
     connected = (not demo) and bool(schwab_api.configured())
     reserve = float(strategy_mode.position_management_reserve(state))
     amount = cash.get("amount")
-    spendable = max(0.0, float(amount) - reserve) if amount is not None else None
+    # The same picture as the Farm's Cash card: the cash securing open puts (and
+    # working put entries) is set aside too, not just the call reserve.
+    pic = None
+    try:
+        import csp_flywheel as cf
+        import fund_deck
+        camps = cf.campaigns(log.derived_executions(state),
+                             {f["ticker"] for g in fund_deck.fund_sets(state) for f in g["funds"]})
+        working = list(((state.get("metadata") or {}).get("csp_entry_orders") or {}).values())
+        fields = {}
+        if cash.get("source") == "schwab":
+            try:
+                import data_handler
+                fields = data_handler.broker_client().cash_fields()
+            except Exception:  # noqa: BLE001
+                fields = {}
+        pic = cf.cash_picture(amount=float(amount) if amount is not None else None, source=cash.get("source"),
+                              reserve=reserve, aside=cf.set_aside(camps, working), fields=fields,
+                              error=cash.get("error"))
+    except Exception:  # noqa: BLE001 — the Bank never fails on the put picture
+        pic = None
+    if pic and amount is not None:
+        spendable = pic["spendable"]
+        put_aside = 0.0 if pic["held_by_broker"] else pic["set_aside"]
+    else:
+        spendable = max(0.0, float(amount) - reserve) if amount is not None else None
+        put_aside = 0.0
 
     tickers = deck_tickers(state)
     book = index_ledger.owned_shares(state)
@@ -92,6 +119,10 @@ def status(state: dict, cash: dict | None = None, now: datetime | None = None) -
         "connected": connected,
         "cash": {"amount": amount, "source": cash.get("source"), "error": cash.get("error"),
                  "reserve": round(reserve, 2),
+                 "put_set_aside": round(put_aside, 2),
+                 "put_set_aside_total": (pic or {}).get("set_aside") or 0.0,
+                 "held_by_broker": bool((pic or {}).get("held_by_broker")),
+                 "pending_deposits": (pic or {}).get("pending_deposits"),
                  "spendable": round(spendable, 2) if spendable is not None else None},
         "holdings": rows,
         "holdings_as_of": snap["as_of"],

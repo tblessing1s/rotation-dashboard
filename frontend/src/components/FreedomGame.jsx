@@ -173,6 +173,7 @@ function NextBlock({ nb }) {
 function Statement({ s }) {
   const rows = [
     ["Call income", s.calls_monthly],
+    ["Put income (CSPs, 8-wk avg)", s.puts_monthly || 0],
     ["Dividends", s.dividends_monthly],
   ];
   return (

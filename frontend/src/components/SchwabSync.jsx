@@ -33,11 +33,17 @@ export default function SchwabSync({ onNavigate }) {
         <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${badge[1]}`}>{badge[0]}</span>
       </div>
 
-      <div className="mt-2 grid grid-cols-3 gap-2 text-center">
+      <div className={`mt-2 grid ${c.put_set_aside > 0 ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-3"} gap-2 text-center`}>
         <div className="rounded-xl bg-slate-950/60 p-2">
           <div className="text-[10px] text-slate-500">Cash</div>
           <div className="text-base font-black text-slate-100">{c.amount != null ? money(c.amount) : "—"}</div>
         </div>
+        {c.put_set_aside > 0 && (
+          <div className="rounded-xl bg-slate-950/60 p-2">
+            <div className="text-[10px] text-slate-500">🔒 For your puts</div>
+            <div className="text-base font-black text-amber-200">−{money(c.put_set_aside)}</div>
+          </div>
+        )}
         <div className="rounded-xl bg-slate-950/60 p-2">
           <div className="text-[10px] text-slate-500">Call reserve</div>
           <div className="text-base font-black text-slate-100">{money(c.reserve || 0)}</div>
@@ -47,6 +53,12 @@ export default function SchwabSync({ onNavigate }) {
           <div className="text-base font-black text-emerald-300">{c.spendable != null ? money(c.spendable) : "—"}</div>
         </div>
       </div>
+      {c.held_by_broker && c.put_set_aside_total > 0 && (
+        <div className="mt-1 text-[11px] text-slate-400">Schwab already holds {money(c.put_set_aside_total)} back for your puts — it's not in the cash above.</div>
+      )}
+      {c.pending_deposits > 0 && (
+        <div className="mt-1 text-[11px] text-sky-300">⏳ {money(c.pending_deposits)} deposit pending at Schwab — counts once Schwab releases it for trading.</div>
+      )}
       {c.error && !s.demo && (
         <div className="mt-1 text-[11px] text-amber-300">Couldn't reach Schwab just now ({c.error}) — showing the last known cash.</div>
       )}

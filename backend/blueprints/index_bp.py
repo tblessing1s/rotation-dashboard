@@ -174,7 +174,29 @@ def api_index_csp():
         cadence = request.args.get("cadence", "weekly")
         if cadence not in ("weekly", "monthly"):
             raise ValueError("cadence must be weekly or monthly")
-        return jsonify(csp_flywheel.suggest(log.load_state(), cadence=cadence))
+        out = csp_flywheel.suggest(log.load_state(), cadence=cadence)
+        try:
+            import csp_entry
+            out["duplicates"] = csp_entry.find_duplicates()
+        except Exception:  # noqa: BLE001 — the check never breaks the Seed bed
+            out["duplicates"] = []
+        return jsonify(out)
+    except ValueError as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+@index_bp.route("/api/index/csp/duplicates/remove", methods=["POST"])
+def api_index_csp_duplicate_remove():
+    """Void the extra entries of a one-tap put order that was booked twice
+    ({order_id}). Soft delete: restorable from History."""
+    try:
+        import csp_entry
+        oid = (request.get_json(silent=True) or {}).get("order_id")
+        if not oid:
+            raise ValueError("send {order_id}")
+        return jsonify(csp_entry.remove_duplicate(str(oid)))
     except ValueError as e:
         return _err(e, 400)
     except Exception as e:  # noqa: BLE001

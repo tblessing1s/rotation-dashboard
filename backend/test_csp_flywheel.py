@@ -536,3 +536,28 @@ def test_leftover_cash_reaches_any_number_of_funds(monkeypatch):
                "funds": {t: {"price": p, "cadence": "weekly"} for t, p in prices.items()}}
     out = cf.more_puts({"metadata": {}}, metrics, [], [], "yellow", TODAY, 7500.0, fetch_chain=chain)
     assert [(p["ticker"], p["contracts"]) for p in out] == [("A", 1), ("B", 1), ("C", 1), ("D", 1)]
+
+
+# --- why new money may not show up yet -------------------------------------------------
+def test_cash_picture_explains_pending_deposits_and_read_failures():
+    aside = cf.set_aside([], [])
+    f = {"cashBalance": 10000.0, "cashAvailableForTrading": 10000.0, "pendingDeposits": 5000.0,
+         "unsettledCash": 0.0, "account": "…1234"}
+    p = cf.cash_picture(amount=10000.0, source="schwab", reserve=0.0, aside=aside, fields=f)
+    # The pending $5,000 isn't spendable yet — Schwab hasn't released it — but it's shown.
+    assert p["spendable"] == 10000.0 and p["pending_deposits"] == 5000.0
+    assert p["unsettled"] is None and p["account"] == "…1234" and p["error"] is None
+    m = cf.cash_picture(amount=8000.0, source="manual", reserve=0.0, aside=aside, error="token expired")
+    assert m["error"] == "token expired" and m["pending_deposits"] is None
+
+
+def test_cash_fields_reads_pending_deposits_and_the_account(monkeypatch):
+    import schwab_api
+    c = schwab_api.SchwabClient("test-conn")
+    node = {"securitiesAccount": {"accountNumber": "99991234", "currentBalances": {
+        "cashBalance": 15000, "cashAvailableForTrading": 10000, "pendingDeposits": 5000, "unsettledCash": 0}}}
+    monkeypatch.setitem(schwab_api._accounts_cache, "test-conn", (0, [node]))
+    monkeypatch.setattr(schwab_api, "select_account_node", lambda nodes, n: nodes[0])
+    f = c.cash_fields()
+    assert f["pendingDeposits"] == 5000.0 and f["cashAvailableForTrading"] == 10000.0
+    assert f["account"] == "…1234"

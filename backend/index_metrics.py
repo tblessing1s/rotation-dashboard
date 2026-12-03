@@ -20,7 +20,10 @@ Per fund:
 
 Book-wide:
 * conservative_monthly_passive = sum over funds of blocks x monthly per block
-  (whole blocks only — the conservative reading).
+  (whole blocks only — the conservative reading) + PUT INCOME: the flywheel's
+  cash-secured put premium (net of commissions and buy-backs), the trailing
+  ``INFLOW_WEEKS`` average x weeks per month (Travis 2026-12-03: "can this entire
+  freedom include CSP"). It needs no blocks, so it counts from the first put.
 * weekly realized extrinsic (this week, trailing average, per block).
 * weekly_inflow = trailing ``INFLOW_WEEKS`` average of realized extrinsic +
   dividends + contributions (the cash that can build blocks).
@@ -129,6 +132,25 @@ def weekly_dividends(state: dict) -> tuple[dict[str, float], dict[str, list[dict
 # ---------------------------------------------------------------------------
 # Per-fund figures
 # ---------------------------------------------------------------------------
+def weekly_put_income(executions: list[dict], tickers) -> dict[str, float]:
+    """{ISO week: net put premium $} for the CSP flywheel's puts. PURE. Premium
+    less commission lands in the week the put was sold; a buy-back's debit in the
+    week it was closed (an expiry or assignment costs nothing more)."""
+    import csp_flywheel
+    out: dict[str, float] = {}
+    for c in csp_flywheel.campaigns(executions, set(tickers)):
+        for p in c["puts"]:
+            d = _day(p.get("opened"))
+            if d:
+                k = _week_key(d)
+                out[k] = out.get(k, 0.0) + float(p["premium"]) - float(p.get("commission") or 0)
+            dc = _day(p.get("closed"))
+            if dc and p.get("debit"):
+                k = _week_key(dc)
+                out[k] = out.get(k, 0.0) - float(p["debit"])
+    return {k: round(v, 2) for k, v in out.items()}
+
+
 def first_call_dates(state: dict) -> dict[str, date]:
     """The first day a call was sold on each ticker — when its blocks joined the
     call program."""
@@ -263,7 +285,7 @@ def compute(state: dict, *, deeds: dict[str, dict], prices: dict[str, tuple[floa
                                 first_call=first_calls.get(t))
 
     owned = [f for f in funds.values() if f["blocks_owned"] > 0]
-    passive = sum(f["monthly_passive"] or 0.0 for f in owned)
+    passive_blocks = sum(f["monthly_passive"] or 0.0 for f in owned)
     incomplete = [f["ticker"] for f in owned if f["monthly_passive"] is None]
 
     # Weekly realized extrinsic and the inflow that builds blocks.
@@ -291,15 +313,19 @@ def compute(state: dict, *, deeds: dict[str, dict], prices: dict[str, tuple[floa
             wk = _week_key(_day(m["date"]))
             book = topup_by_week[kind_of.get(m.get("id"), "paycheck")]
             book[wk] = book.get(wk, 0.0) + m["amount"]
+    put_by_week = weekly_put_income(log.derived_executions(state), tickers)
+    put_win = sum(put_by_week.get(w, 0.0) for w in window)
+    put_monthly = max(0.0, put_win / INFLOW_WEEKS * config.WEEKS_PER_MONTH)
+    passive = passive_blocks + put_monthly
     ext_win = sum(ext_by_week.get(w, 0.0) for w in window)
     div_win = sum(div_by_week.get(w, 0.0) for w in window)
     con_win = sum(pay_by_week.get(w, 0.0) for w in window)
     top_win = sum(topup_by_week["paycheck"].get(w, 0.0) for w in window)
     bonus_win = sum(bonus_by_week.get(w, 0.0) for w in window)
     bonus_top_win = sum(topup_by_week["bonus"].get(w, 0.0) for w in window)
-    # The REGULAR run-rate: call income + dividends + paychecks (after their
-    # reserve top-ups). Bonuses are lumps — shown beside it, never averaged in.
-    inflow = (ext_win + div_win + con_win - top_win) / INFLOW_WEEKS
+    # The REGULAR run-rate: call income + put income + dividends + paychecks (after
+    # their reserve top-ups). Bonuses are lumps — shown beside it, never averaged in.
+    inflow = (ext_win + put_win + div_win + con_win - top_win) / INFLOW_WEEKS
     total_blocks = sum(f["blocks_owned"] for f in funds.values())
 
     # Next block: the Step 6 allocation picker (starter -> core -> rotation, one
@@ -334,6 +360,10 @@ def compute(state: dict, *, deeds: dict[str, dict], prices: dict[str, tuple[floa
         "other_holdings": others,
         "blocks_owned_total": total_blocks,
         "conservative_monthly_passive": round(passive, 2),
+        "passive_from_blocks": round(passive_blocks, 2),
+        "put_income": {"monthly": round(put_monthly, 2), "weeks": INFLOW_WEEKS,
+                       "window_total": round(put_win, 2), "this_week": round(put_by_week.get(this_wk, 0.0), 2),
+                       "note": f"Cash-secured put premium, net — the trailing {INFLOW_WEEKS}-week average."},
         "passive_incomplete_for": incomplete,
         "weekly_extrinsic_realized": {
             "this_week": round(ext_by_week.get(this_wk, 0.0), 2),
@@ -343,14 +373,14 @@ def compute(state: dict, *, deeds: dict[str, dict], prices: dict[str, tuple[floa
         },
         "weekly_inflow": {
             "average": round(inflow, 2), "weeks": INFLOW_WEEKS,
-            "extrinsic": round(ext_win, 2), "dividends": round(div_win, 2),
+            "extrinsic": round(ext_win, 2), "puts": round(put_win, 2), "dividends": round(div_win, 2),
             "contributions": round(con_win, 2),
             "reserve_topups": round(top_win, 2),
             "bonuses": round(bonus_win, 2),
             "bonus_reserve_topups": round(bonus_top_win, 2),
             "bonuses_left_for_shares": round(max(0.0, bonus_win - bonus_top_win), 2),
             "planned_with_bonuses": round(planned_inflow, 2) if bonus_weekly else None,
-            "note": "Paychecks, call income and dividends only — bonuses are extra, never averaged in.",
+            "note": "Paychecks, call and put income and dividends only — bonuses are extra, never averaged in.",
         },
         "reserve": {k: reserve[k] for k in ("balance", "target", "target_pct", "shortfall",
                                             "exposure", "exposure_by_ticker", "coverage_pct",

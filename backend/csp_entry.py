@@ -29,6 +29,7 @@ carrying that order id is never booked twice.
 from __future__ import annotations
 
 import logging
+import threading
 import uuid
 from datetime import datetime
 
@@ -39,6 +40,10 @@ logger = logging.getLogger("cfm.alerts")
 ORDERS_KEY = "csp_entry_orders"
 STEP_SECONDS = 120
 MAX_STEPS = 3
+# The scheduler's minute tick and the Seed bed's poll both run ``run`` and can land
+# together (gunicorn threads): the already-booked check and the booking must be one
+# step, or both see "not booked yet" and the fill is logged twice.
+_BOOK_LOCK = threading.Lock()
 
 
 class EntryRefused(ValueError):
@@ -249,12 +254,13 @@ def _already_booked(order_id: str) -> int:
 def _book(rec: dict, n: int, px: float) -> dict | None:
     """Book n newly filled contracts of the working order (never twice)."""
     import executor
-    have = _already_booked(rec["order_id"])
-    new = n - have
-    if new <= 0:
-        return None
-    res = executor.book_flywheel_put_opened(rec["ticker"], rec["strike"], rec["expiration"], new, px,
-                                            order_id=rec["order_id"], entry_id=rec["entry_id"])
+    with _BOOK_LOCK:
+        have = _already_booked(rec["order_id"])
+        new = n - have
+        if new <= 0:
+            return None
+        res = executor.book_flywheel_put_opened(rec["ticker"], rec["strike"], rec["expiration"], new, px,
+                                                order_id=rec["order_id"], entry_id=rec["entry_id"])
     log.append_order_journal({"kind": "csp_entry_fill", "order_id": rec["order_id"], "ticker": rec["ticker"],
                               "entry_id": rec["entry_id"], "contracts": new, "premium_per_share": px})
     return {"contracts": new, "premium_per_share": px, "execution_id": res.get("execution_id")}
@@ -375,3 +381,61 @@ def run(now: datetime | None = None, client=None) -> list[dict]:
             _save(key, rec)
         done.append({"key": key, "result": "working", "filled": rec["filled"]})
     return done
+
+
+# ---------------------------------------------------------------------------
+# Fills booked twice (the race fixed by _BOOK_LOCK): find and remove the extra
+# ---------------------------------------------------------------------------
+def duplicate_fills(executions: list[dict], journal: list[dict]) -> list[dict]:
+    """One-tap entries booked for MORE contracts than their Schwab order was for.
+    PURE. The order size comes from the order journal (each placement and price
+    step records its order id and contracts); an order the journal doesn't know is
+    never flagged. ``extra_ids`` are the newest entries covering the surplus —
+    voiding them leaves exactly what filled."""
+    ordered = {}
+    for j in journal or []:
+        if j.get("kind") in ("csp_entry_place", "csp_entry_step") and j.get("order_id"):
+            ordered[str(j["order_id"])] = int(j.get("contracts") or 0)
+    by_order: dict[str, list[dict]] = {}
+    for e in executions or []:
+        oid = str(e.get("broker_order_id") or "")
+        if e.get("action") == "put_opened" and oid and not e.get("excluded") and oid in ordered:
+            by_order.setdefault(oid, []).append(e)
+    out = []
+    for oid, rows in by_order.items():
+        booked = sum(int(e.get("contracts") or 0) for e in rows)
+        surplus = booked - ordered[oid]
+        if surplus <= 0:
+            continue
+        extra = []
+        for e in sorted(rows, key=lambda e: (str(e.get("date") or ""), str(e.get("id") or "")), reverse=True):
+            n = int(e.get("contracts") or 0)
+            if n <= surplus:
+                extra.append(e["id"])
+                surplus -= n
+            if surplus <= 0:
+                break
+        if not extra:
+            continue
+        r0 = rows[0]
+        out.append({"order_id": oid, "ticker": r0.get("ticker"), "strike": r0.get("strike"),
+                    "expiration": r0.get("expiration"), "ordered": ordered[oid], "booked": booked,
+                    "extra_ids": extra})
+    return out
+
+
+def find_duplicates(state: dict | None = None) -> list[dict]:
+    state = state if state is not None else log.load_state()
+    return duplicate_fills(state.get("executions") or [], log.order_journal_entries())
+
+
+def remove_duplicate(order_id: str) -> dict:
+    """Void the extra entries of one order booked twice (soft delete — the record
+    stays for audit and can be restored from History)."""
+    import executor
+    hit = next((d for d in find_duplicates() if d["order_id"] == str(order_id)), None)
+    if not hit:
+        raise EntryRefused("That order isn't booked more than once (anymore).")
+    return executor.void_executions(hit["extra_ids"],
+                                    f"duplicate booking of Schwab order {order_id} "
+                                    f"({hit['booked']} booked, {hit['ordered']} ordered)")

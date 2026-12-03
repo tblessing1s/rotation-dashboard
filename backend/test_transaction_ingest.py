@@ -717,3 +717,36 @@ def test_ingestion_route_pulls_a_deeper_window_and_finds_an_old_out_of_band_trad
     assert seen["lookback_days"] == 30
     assert len(body["proposals"]) == 1
     assert body["proposals"][0]["transaction_ids"] == ["OLD1"]
+
+
+def test_a_booked_flywheel_put_sale_is_matched_not_offered(store):
+    """A put the app booked (put_opened) must match its broker fill — it used to be
+    keyed as a short CALL, never matched, and was offered for adoption again."""
+    state = log.load_state()
+    state["executions"].append({
+        "id": "p1", "ticker": "EEM", "action": "put_opened", "strike": 59.5, "contracts": 1,
+        "expiration": "2026-12-11", "premium_per_share": 0.64, "mode": "live",
+        "strategy": "csp_flywheel", "broker_order_id": "O1"})
+    log.save_state(state)
+    sold = lambda tid, oid, k=59.5: _txn(tid, oid, [_opt_item("EEM", "2026-12-11", k, -1, 0.64, "OPENING", call=False)])
+    # The booked sale matches; an unbooked put sale (another strike) is still
+    # surfaced — but can't be adopted as a call.
+    report = ingest.run_ingestion(feed=[sold("T1", "O1"), sold("T2", "O2", 58.0)])
+    assert len(report["matched"]) == 1 and report["matched"][0]["order_id"] == "O1"
+    (p,) = report["proposals"]
+    with pytest.raises(ValueError, match="PUT trade"):
+        executor.adopt_broker_trade(p["proposal_id"])
+    assert not [e for e in log.load_state()["executions"] if e["action"] == "sell_short"]
+
+
+def test_a_voided_duplicate_put_no_longer_counts_as_booked():
+    import reconcile as rc
+    rows = [{"id": "a", "ticker": "EEM", "action": "put_opened", "strike": 59.5, "contracts": 1,
+             "expiration": "2026-12-11"},
+            {"id": "b", "ticker": "EEM", "action": "put_opened", "strike": 59.5, "contracts": 1,
+             "expiration": "2026-12-11", "excluded": True}]
+    keys = ingest.existing_execution_keys({"executions": rows})
+    leg = {"asset_type": "OPTION", "amount": -1, "strike": 59.5, "expiry": "2026-12-11",
+           "position_effect": "OPENING", "underlying": "EEM", "put_call": rc.PUT}
+    assert ingest._group_already_booked([leg], keys) is True
+    assert ingest._group_already_booked([leg, dict(leg)], keys) is False

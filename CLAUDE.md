@@ -145,7 +145,7 @@ Match the surrounding style; don't introduce a linter unless asked.
   `csp_flywheel.cash_for` / `cash_picture` set aside strike × 100 × contracts for
   every open flywheel put and working one-tap entry, unless Schwab's
   cashBalance − cashAvailableForTrading shows it already holds that cash back —
-  never subtracted twice; the Farm Cash card shows the breakdown) — NO cap on
+  never subtracted twice; the Farm Cash card shows the breakdown, the Schwab account it read, and why new money may not count yet: a pending deposit / unsettled cash from `cash_fields`, or a failed Schwab read falling back to the last saved cash) — NO cap on
   contracts or blocks (the old max-contracts setting is gone; a saved value is
   ignored): a fund with a put open is offered another put ("Add") whenever free cash
   secures one (`open_legs` / `open_contracts`; every open leg is set aside, watched
@@ -175,8 +175,10 @@ Match the surrounding style; don't introduce a linter unless asked.
   fund is already working; then SELL_TO_OPEN at the mid, one tick toward the
   floor every 2 min (3 steps), then cancel. Every fill (partial too) is booked
   automatically — `executor.book_flywheel_put_opened` (mode live, csp_flywheel,
-  broker_order_id; never twice per order id) — by the scheduler's minute tick
-  and the UI's poll. After an ASSIGNMENT the
+  broker_order_id; never twice per order id — the check and the booking run under
+  `csp_entry._BOOK_LOCK`, since the two pollers can land together) — by the scheduler's minute tick
+  and the UI's poll. A fill booked for more contracts than its order (from before the lock) shows in the
+  Seed bed (`csp_entry.duplicate_fills`, order size from the order journal) with one tap to void the extra. Ingestion matches booked puts (`put_opened`/`put_closed` in `existing_execution_keys`), and `executor.adopt_broker_trade` refuses any PUT leg (it would book a call). The Bank's Free to build uses the same `cash_picture` (`index_sync.status`), and Freedom's passive income counts put premium as a trailing 8-week average (`index_metrics.weekly_put_income`, `put_income`). After an ASSIGNMENT the
   index roll rules' call strike floor uses the ADJUSTED basis (lot cost −
   assigned campaigns' put premium, `csp_flywheel.put_credit`), and every block
   without a call gets a first-call suggestion (`index_roll_rules.first_call`:

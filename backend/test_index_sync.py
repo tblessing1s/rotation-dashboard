@@ -40,8 +40,10 @@ def test_in_sync_book_and_schwab(monkeypatch):
     assert out["connected"] and out["in_sync"] and out["holdings_fresh"]
     assert out["holdings"] == [{"ticker": "SPY", "book_shares": 200, "schwab_shares": 200,
                                 "difference": 0, "pending_trades": 0}]     # NVDA is not a deck fund
-    assert out["cash"] == {"amount": 12500.0, "source": "schwab", "error": None,
-                           "reserve": 500.0, "spendable": 12000.0}
+    c = out["cash"]
+    assert {k: c[k] for k in ("amount", "source", "error", "reserve", "spendable", "put_set_aside")} == \
+        {"amount": 12500.0, "source": "schwab", "error": None, "reserve": 500.0, "spendable": 12000.0,
+         "put_set_aside": 0.0}
 
 
 def test_shares_at_schwab_the_book_has_not_booked(monkeypatch):
@@ -75,3 +77,18 @@ def test_sync_api(tmp_path, monkeypatch):
     r = app_module.app.test_client().get("/api/index/sync")
     body = r.get_json()
     assert r.status_code == 200 and body["authority"] == "none" and "cash" in body
+
+
+
+def test_free_cash_sets_aside_the_puts_like_the_farm(monkeypatch):
+    """The Bank's "Free to build" used to subtract only the call reserve, showing
+    the cash securing open puts as free."""
+    import fund_deck
+    _patch(monkeypatch, {}, reserve=0.0)
+    monkeypatch.setattr(fund_deck, "fund_sets", lambda st=None: [{"funds": [{"ticker": "EEM"}]}])
+    st = _state([])
+    st["executions"] = [{"id": f"p{i}", "action": "put_opened", "ticker": "EEM", "strike": 59.5,
+                         "expiration": "2026-12-11", "contracts": 1, "premium_total": 60.0,
+                         "strategy": "csp_flywheel", "date": f"2026-12-0{i}T15:00:00Z"} for i in (1, 2, 3)]
+    out = index_sync.status(st, cash={"amount": 23640.0, "source": "manual"}, now=NOW)
+    assert out["cash"]["put_set_aside"] == 17850.0 and out["cash"]["spendable"] == 5790.0

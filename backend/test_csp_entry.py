@@ -257,3 +257,65 @@ def test_refused_cancel_is_queued_and_retried_by_the_watcher(live_book, monkeypa
     assert ce.status()["orders"][0]["canceling"] and b.cancelled == ["OID1"]
     ce.run(now=NOW.replace(minute=12), client=b)
     assert ce.status()["orders"] == [] and not b.placed
+
+
+def test_two_checks_at_once_book_a_fill_only_once(live_book, monkeypatch):
+    """The scheduler's tick and the Seed bed's poll landing together used to both
+    see "not booked yet" and log the fill twice."""
+    import threading
+    import time
+    import executor
+    broker = FakeBroker()
+    rec = ce.place("IWM", 220, EXP, 1, now=NOW, client=broker)
+    broker.fill(rec["order_id"], 1, 2.11)
+    real = executor.book_flywheel_put_opened
+
+    def slow(*a, **k):                       # widen the window between check and write
+        time.sleep(0.2)
+        return real(*a, **k)
+    monkeypatch.setattr(executor, "book_flywheel_put_opened", slow)
+    go = threading.Barrier(2)
+
+    def tick():
+        go.wait()
+        ce.run(NOW.replace(minute=1), client=broker)
+    threads = [threading.Thread(target=tick) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert [p["contracts"] for p in _puts()] == [1]
+
+
+def test_a_fill_booked_twice_is_found_and_removed(live_book):
+    import logging_handler as log
+    broker = FakeBroker()
+    rec = ce.place("IWM", 220, EXP, 1, now=NOW, client=broker)
+    oid = rec["order_id"]
+    broker.fill(oid, 1, 2.11)
+    ce.run(NOW.replace(minute=1), client=broker)
+    assert ce.find_duplicates() == []
+    # Simulate the old race: the same fill booked a second time.
+    import executor
+    executor.book_flywheel_put_opened("IWM", 220, EXP, 1, 2.11, order_id=oid, entry_id=rec["entry_id"])
+    (d,) = ce.find_duplicates()
+    assert (d["order_id"], d["ordered"], d["booked"], len(d["extra_ids"])) == (oid, 1, 2, 1)
+    keep = [p["id"] for p in _puts() if p["id"] not in d["extra_ids"]]
+    ce.remove_duplicate(oid)
+    live = [e for e in log.load_state()["executions"] if e["action"] == "put_opened" and not e.get("excluded")]
+    assert [e["id"] for e in live] == keep and ce.find_duplicates() == []
+    camp = cf.campaigns(log.derived_executions(log.load_state()), {"IWM"})[0]
+    assert cf.open_contracts(camp) == 1
+    with pytest.raises(ce.EntryRefused):
+        ce.remove_duplicate(oid)
+
+
+def test_partial_fills_are_not_duplicates():
+    journal = [{"kind": "csp_entry_place", "order_id": "O1", "contracts": 2}]
+    rows = [{"id": "a", "action": "put_opened", "broker_order_id": "O1", "contracts": 1, "date": "2026-12-03T15:00"},
+            {"id": "b", "action": "put_opened", "broker_order_id": "O1", "contracts": 1, "date": "2026-12-03T15:01"}]
+    assert ce.duplicate_fills(rows, journal) == []                      # 1 + 1 of an order for 2
+    rows.append({"id": "c", "action": "put_opened", "broker_order_id": "O1", "contracts": 1,
+                 "date": "2026-12-03T15:02"})
+    assert ce.duplicate_fills(rows, journal)[0]["extra_ids"] == ["c"]
+    assert ce.duplicate_fills(rows, []) == []                           # order size unknown: never flagged

@@ -244,3 +244,38 @@ def test_bonuses_stay_out_of_the_regular_pace_and_feed_a_planned_eta(isolated_st
     # No typical bonus entered -> no planned line at all.
     out2 = _compute(st, deeds, {"IWM": (220.0, "quote")})
     assert out2["next_block"]["eta_weeks_with_bonuses"] is None
+
+
+# --- CSP flywheel puts count toward Freedom ----------------------------------------
+def test_weekly_put_income_is_net_premium_in_the_opened_week():
+    execs = [{"action": "put_opened", "ticker": "IWM", "id": "p1", "date": "2026-11-16T15:00:00Z",
+              "strike": 200, "expiration": "2026-11-20", "contracts": 2,
+              "premium_total": 300.0, "commission": 1.3, "strategy": "csp_flywheel"},
+             {"action": "put_opened", "ticker": "NVDA", "id": "p2", "date": "2026-11-16T15:00:00Z",
+              "strike": 100, "expiration": "2026-11-20", "contracts": 1,
+              "premium_total": 999.0}]                                   # not a deck fund
+    out = im.weekly_put_income(execs, {"IWM"})
+    assert out == {im._week_key(date(2026, 11, 16)): 298.7}
+
+
+def test_put_premium_raises_passive_income_and_weekly_inflow(isolated_state):
+    wk0 = TODAY - timedelta(days=TODAY.weekday())
+    execs = [_buy("IWM", 100, TODAY - timedelta(days=60), 220)]
+    base = _compute(_state(list(execs)), {"IWM": _deed("IWM", 220.0, 100.0, 22.0)},
+                    {"IWM": (220.0, "quote")})
+    for i in range(4):
+        d = wk0 - timedelta(weeks=i) + timedelta(days=1)
+        execs.append({"action": "put_opened", "ticker": "IWM", "id": f"p{i}",
+                      "date": f"{d.isoformat()}T15:00:00Z", "strike": 210.0,
+                      "expiration": (d + timedelta(days=3)).isoformat(), "contracts": 1,
+                      "premium_total": 200.0, "strategy": "csp_flywheel"})
+    out = _compute(_state(execs), {"IWM": _deed("IWM", 220.0, 100.0, 22.0)},
+                   {"IWM": (220.0, "quote")})
+    put_mo = 800.0 / 8 * config.WEEKS_PER_MONTH
+    assert out["put_income"]["window_total"] == 800.0
+    assert out["put_income"]["monthly"] == pytest.approx(put_mo, abs=0.02)
+    assert out["conservative_monthly_passive"] == pytest.approx(
+        base["conservative_monthly_passive"] + put_mo, abs=0.02)
+    assert out["weekly_inflow"]["puts"] == 800.0                    # window total, like extrinsic
+    assert out["weekly_inflow"]["average"] == pytest.approx(
+        base["weekly_inflow"]["average"] + 100.0, abs=0.01)

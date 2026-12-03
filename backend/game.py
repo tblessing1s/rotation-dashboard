@@ -452,6 +452,10 @@ def flywheel_stages(*, cash: float | None, reserve: float | None, spendable: flo
                   "set_aside": (cash_pic or {}).get("set_aside") or 0.0,
                   "set_aside_items": (cash_pic or {}).get("set_aside_items") or [],
                   "held_by_broker": bool((cash_pic or {}).get("held_by_broker")),
+                  "source": (cash_pic or {}).get("source"), "error": (cash_pic or {}).get("error"),
+                  "account": (cash_pic or {}).get("account"),
+                  "pending_deposits": (cash_pic or {}).get("pending_deposits"),
+                  "unsettled": (cash_pic or {}).get("unsettled"),
                   "action": None}
     # Cash left after the next block's put goes to the other deck funds.
     left = (spendable or 0) - secured * (per or 0)
@@ -801,6 +805,7 @@ def view(state: dict | None = None, today: date | None = None) -> dict:
                                        for f in funds.values()), 2),
             "dividends_monthly": round(sum((f.get("monthly_dividend_per_block") or 0) * f["blocks_owned"]
                                            for f in funds.values()), 2),
+            "puts_monthly": (metrics.get("put_income") or {}).get("monthly", 0.0),
             "target_monthly": fr.get("gross_monthly_target"),
             "gap_monthly": fr.get("gap_monthly"),
             "blocks": [{"ticker": t, "blocks": f["blocks_owned"], "monthly_per_block": f["monthly_per_block"]}

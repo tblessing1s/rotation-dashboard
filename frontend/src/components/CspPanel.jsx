@@ -322,6 +322,33 @@ function EarlyWatch({ r }) {
   );
 }
 
+// A one-tap put order booked more times than it filled (two checks raced to book
+// the same fill). One tap voids the extra entry — restorable from History.
+function Duplicates({ items, onDone }) {
+  const [busy, setBusy] = React.useState(null);
+  const [err, setErr] = React.useState(null);
+  if (!items?.length) return null;
+  const fix = async (oid) => {
+    setBusy(oid); setErr(null);
+    try { await api.removeCspDuplicate(oid); onDone(); } catch (e) { setErr(e.message); } finally { setBusy(null); }
+  };
+  return (
+    <div className="rounded-xl border border-amber-500/50 bg-amber-900/15 p-3 text-[13px] text-amber-100">
+      {items.map((d) => (
+        <div key={d.order_id} className="mb-1">
+          ⚠️ Your {d.ticker} {fmt(d.strike, 2)} put ({d.expiration}) was logged twice: {d.booked} contract{d.booked > 1 ? "s" : ""} booked,
+          but Schwab order {d.order_id} was for {d.ordered}.
+          <button type="button" disabled={busy === d.order_id} onClick={() => fix(d.order_id)}
+                  className="ml-2 rounded-full bg-amber-400 px-3 py-1 text-xs font-bold text-slate-950 disabled:opacity-50">
+            {busy === d.order_id ? "Removing…" : "Remove the extra entry"}
+          </button>
+        </div>
+      ))}
+      {err && <div className="text-rose-300">{err}</div>}
+    </div>
+  );
+}
+
 // How many contracts this put is sized to: as many as free cash secures, no cap.
 function Sizing({ sizing }) {
   return (
@@ -388,6 +415,7 @@ export default function CspPanel({ onOpenTicket, onChanged, onFirstCall }) {
   return (
     <div className="space-y-3">
       <AutoRoll />
+      <Duplicates items={data.duplicates} onDone={refresh} />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="text-sm text-slate-200">
           {LIGHT_DOT[data.light] || "●"} Next block: <b><FundLink ticker={data.fund} /></b>{data.chosen ? " ⭐" : ""}
