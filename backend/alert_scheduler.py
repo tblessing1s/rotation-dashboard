@@ -540,6 +540,7 @@ def _tick() -> None:
     _maybe_cancel_stale_orders(now)  # backstop when the placing tab never got to cancel
     _maybe_warm_scan(now)  # keep the full-universe scan cache warm between slots
     _maybe_dry_powder_scan(now)  # dry-powder CSP shadow sweep — logs only, never places an order
+    _maybe_weekly_recap(now)  # Saturday: the flywheel's week, one push + a 📬 card
     _maybe_csp_autoroll(now)  # index-mode put flywheel: roll at 80% captured (only when granted)
     _maybe_csp_outcomes(now)  # flywheel puts provably expired worthless -> recorded (Schwab evidence)
     # Mandatory date-specific put expiry check. Runs every tick (its own date gate
@@ -728,6 +729,27 @@ def _maybe_csp_outcomes(now: datetime) -> None:
             logger.error("csp outcomes failed for account %s: %s", _account_label(account_id), e)
 
     for_each_account("csp outcomes", one)
+
+
+def _maybe_weekly_recap(now: datetime) -> None:
+    """Saturday from 9:00 ET: the flywheel's weekly recap (index_recap), once per
+    account per week (the stored recap's week guards repeats). Display only."""
+    if now.weekday() != 5 or now.hour < 9:
+        return
+
+    def one(account_id):
+        try:
+            import index_recap
+            import logging_handler as log
+            import strategy_mode
+            if strategy_mode.is_index(log.load_state()):
+                r = index_recap.send_if_due(now)
+                if r:
+                    logger.info("weekly recap (%s): %s", _account_label(account_id), r["lines"][0])
+        except Exception as e:  # noqa: BLE001 — never kill the scheduler thread
+            logger.error("weekly recap failed for account %s: %s", _account_label(account_id), e)
+
+    for_each_account("weekly recap", one)
 
 
 _last_csp_autoroll: datetime | None = None

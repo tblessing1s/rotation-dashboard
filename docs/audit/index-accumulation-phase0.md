@@ -2004,3 +2004,14 @@ offer no order. On confirm the payload goes through /api/execute like any call
 `order_status` / `settle_pending_orders` machinery books the fill — nothing to log by
 hand. Growing and stormy plots still open the full ticket.
 
+**Saturday recap (2026-12-03, flywheel next #2).** `index_recap.py`, display only.
+Saturday from 9:00 ET (scheduler, per account, index mode, once per week — the stored
+recap's week guards repeats) it pushes "Your week: $X premium, +N blocks" and keeps
+the recap in metadata for a 📬 card through Monday. The week is the scoreboard cut at
+the Friday that closed it minus the scoreboard cut at the Friday before (cut by the
+scoreboard's own dates — an assignment on its assignment date): premium (puts net,
+calls realized), blocks gained, % of each fund's held blocks paid by premium and the
+change in points, free shares, and Monday's move (the flywheel Cash stage: sell N
+puts, or how much more cash one contract needs). GET /api/index/recap (?fresh=1
+builds it now).
+

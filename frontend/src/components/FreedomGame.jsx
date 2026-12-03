@@ -31,6 +31,7 @@ const KIND = {
   light: { icon: "●", tone: "border-amber-700/70" },
   celebrate: { icon: "★", tone: "border-amber-500/70" },
   csp: { icon: "🌱", tone: "border-emerald-500/70" },
+  recap: { icon: "🗞️", tone: "border-sky-500/70" },
 };
 
 function Gauge({ f }) {
@@ -116,7 +117,9 @@ function DecisionCards({ cards, onOpenTicket, onRoll, onNavigate, onScene, onAdo
                   {c.title}
                   {c.urgent && <span className="ml-2 rounded bg-rose-500/20 px-1.5 text-[10px] uppercase text-rose-300">urgent</span>}
                 </div>
-                <div className="mt-1 text-xs text-slate-400">{c.body}</div>
+                {c.lines ? (
+                  <ul className="mt-1 space-y-0.5 text-xs text-slate-300">{c.lines.map((l) => <li key={l}>{l}</li>)}</ul>
+                ) : <div className="mt-1 text-xs text-slate-400">{c.body}</div>}
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   {c.cta && (
                     <button type="button" onClick={() => go(c.cta)} disabled={busy === c.cta.transaction_id && !!busy}

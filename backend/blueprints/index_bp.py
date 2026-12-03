@@ -319,6 +319,21 @@ def api_index_call_ticket():
         return _err(e)
 
 
+@index_bp.route("/api/index/recap")
+def api_index_recap():
+    """The flywheel's weekly recap (index_recap.py): the one sent on Saturday, or
+    ?fresh=1 to build the latest full week now. Display only."""
+    try:
+        import index_recap
+        st = log.load_state()
+        stored = (st.get("metadata") or {}).get(index_recap.KEY)
+        if request.args.get("fresh") or not stored:
+            return jsonify(index_recap.build(st))
+        return jsonify(stored)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
 @index_bp.route("/api/index/sync")
 def api_index_sync():
     """What the book knows vs what Schwab reports (cash, index-fund shares, trades

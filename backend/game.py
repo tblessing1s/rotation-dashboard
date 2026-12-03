@@ -570,6 +570,15 @@ def _stages(state, metrics, funds, field, light, cash, reserve, spendable) -> di
         return {"error": str(e)}
 
 
+def _recap_card(state, today) -> list[dict]:
+    try:
+        import index_recap
+        c = index_recap.card(state, today)
+        return [c] if c else []
+    except Exception:  # noqa: BLE001 — the inbox never fails on the recap
+        return []
+
+
 def _scoreboard(state, tickers, funds, today) -> dict | None:
     """The flywheel scoreboard (display only); a failure never takes the game down."""
     import index_scoreboard
@@ -673,7 +682,7 @@ def view(state: dict | None = None, today: date | None = None) -> dict:
         # Schwab deposits waiting for a tap (paycheck / bonus / not a contribution).
         "deposits": _deposits(state),
         "csp": _csp_brief(state, metrics, deck.get("regime"), spendable, today),
-        "cards": _first_call_cards(state, advice, today) + _csp_cards(
+        "cards": _recap_card(state, today) + _first_call_cards(state, advice, today) + _csp_cards(
             state, metrics, deck.get("regime"), spendable, today) + decision_cards(metrics=metrics, advice=advice, swaps=deck.get("swaps") or {},
                                 achievements=ach, spendable=spendable,
                                 light_change=recent_light_change(today), today=today,

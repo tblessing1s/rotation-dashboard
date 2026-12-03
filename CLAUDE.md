@@ -201,7 +201,11 @@ Match the surrounding style; don't introduce a linter unless asked.
   snapped to the live chain (read-only) — and the operator's confirm sends its
   payload through the ordinary `/api/execute` path (roll_short / sell_short; live
   re-pricing, every gate), whose `order_status` / `settle_pending_orders` books the
-  fill automatically. The flywheel SCOREBOARD (`index_scoreboard.py`, Farm, zero
+  fill automatically. SATURDAY RECAP (`index_recap.py`, zero authority):
+  from 9:00 ET each Saturday, once per account per week, one push + a 📬 card
+  (Sat–Mon) — the scoreboard cut at this Friday minus the one cut at last Friday
+  (premium puts/calls, blocks gained, % paid per fund, free shares) plus Monday's
+  move from the Cash stage; GET /api/index/recap. The flywheel SCOREBOARD (`index_scoreboard.py`, Farm, zero
   authority) numbers each fund's shares in arrival order into 100-share blocks
   and attributes premium to them — an assigned campaign's net put premium to the
   shares it delivered, each realized call split across the blocks held that day —
