@@ -2029,3 +2029,14 @@ for it. The suggestion carries them as `more`; the Seed bed shows a "Cash left o
 card with a Place at Schwab button per fund, and `csp_entry.validate` accepts any of
 them (matched by ticker; still re-read and refused if moved). The flywheel Cash stage
 estimates the same spread at today's prices ("then 1 XLF, 1 XLV with what's left").
+
+**Real prices in the shadow check (2026-12-03, flywheel next #4).** Schwab serves no
+historical chains, so the replay prices puts with Black–Scholes at realized vol ×
+1.15. `csp_shadow.real_prices` checks that guess against the puts the flywheel really
+sold on the fund: each fill is priced by the same model on its open day (that day's
+close, the same vol) and set against the premium it got, and the vol the real
+premium implies (bisection) over realized gives that fill's iv/realized ratio. The
+Seed bed shows avg paid vs model, the median ratio and a per-fill table. With at
+least 3 fills (`MIN_REAL_FILLS`) the whole replay runs again at the median real ratio
+("calibrated", cached per fund/day/ratio) with its own verdict. Still zero authority:
+neither run changes `CAPTURE_PCT` or `LADDER`.

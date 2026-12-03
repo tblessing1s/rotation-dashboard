@@ -78,3 +78,43 @@ def test_live_rules_are_untouched_by_the_shadow():
     assert csp_autoroll.CAPTURE_PCT == sh.LIVE_THRESHOLD == 80
     for light in ("green", "yellow", "red"):
         assert csp_flywheel.LADDER[light]["target"] == pytest.approx(sh.LADDERS["ladder"][light])
+
+
+def test_real_prices_recover_the_iv_ratio_the_market_paid():
+    dates, closes, lights, vols = _flat_series(price=100.0, vol=0.23)       # model vol = 0.20 realized × 1.15
+    puts = []
+    for i, d in enumerate(dates[70:100:7]):
+        exp = d + timedelta(days=7)
+        # The market paid at 1.40 × realized (0.28), not the model's 1.15.
+        paid = sh._bs(100.0, 99.0, 7 / 365, 0.20 * 1.40)
+        puts.append({"opened": d.isoformat(), "strike": 99.0, "expiration": exp.isoformat(), "contracts": 2,
+                     "premium": round(paid * 200, 2), "outcome": "closed"})
+    camps = [{"ticker": "IWM", "puts": puts}, {"ticker": "SPY", "puts": puts[:1]}]
+    rp = sh.real_prices(camps, "IWM", dates, closes, vols)
+    assert rp["n"] == 5 and rp["enough"]
+    assert rp["iv_vs_realized"] == pytest.approx(1.40, abs=0.02)
+    assert rp["model_vs_real_pct"] < 0                    # the model under-priced what was really paid
+    assert all(f["diff"] > 0 for f in rp["fills"])
+    assert sh.real_prices(camps[:1], "QQQ", dates, closes, vols) == {"fills": [], "n": 0, "enough": False}
+    assert sh.implied_vol(0.0, 100, 99, 7 / 365) is None
+
+
+def test_check_runs_a_calibrated_replay_on_enough_real_fills():
+    sh._cache.clear()
+    df = _frame()
+    dates = [x.date() for x in df.index]
+    closes = list(df["Close"])
+    puts = [{"opened": dates[i].isoformat(), "strike": round(closes[i] - 1), "contracts": 1,
+             "expiration": (dates[i] + timedelta(days=7)).isoformat(),
+             "premium": round(sh._bs(closes[i], round(closes[i] - 1), 7 / 365, 0.25) * 100, 2), "outcome": "expired"}
+            for i in (150, 160, 170, 180)]
+    camps = [{"ticker": "IWM", "status": "open", "puts": puts}]
+    out = sh.check("IWM", df_fund=df, df_spy=_frame(seed=3), today=date(2026, 12, 2), campaigns=camps)
+    assert out["real_prices"]["n"] == 4 and out["real_prices"]["enough"]
+    cal = out["calibrated"]
+    assert cal["iv_vs_realized"] == out["real_prices"]["iv_vs_realized"]
+    assert {r["id"] for r in cal["thresholds"]} == {r["id"] for r in out["thresholds"]}
+    assert "verdict" in cal and out["authority"] == "none"
+    few = sh.check("IWM", df_fund=df, df_spy=_frame(seed=3), today=date(2026, 12, 2), campaigns=[
+        {"ticker": "IWM", "puts": puts[:2]}])
+    assert few["real_prices"]["n"] == 2 and "calibrated" not in few
