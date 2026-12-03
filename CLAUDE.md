@@ -136,7 +136,8 @@ Match the surrounding style; don't introduce a linter unless asked.
   the Freedom inbox (`index_deposits.py`) — booked on the operator's tap, never
   automatically. The CSP flywheel (`csp_flywheel.py`, Freedom's Farm "Seed bed")
   is index mode's put strategy — separate from the CSP-entry route and the
-  dry-powder sleeve: ENTRIES are suggestions only — on the ENTRY WEEK
+  dry-powder sleeve: ENTRIES are suggestions — placed only on the operator's
+  confirmed tap ("Place at Schwab", `csp_entry.py`, below) — on the ENTRY WEEK
   (`market_calendar.entry_weekly_expiration`: Mon–Wed this week's weekly,
   Thursday or later next week's; also the first-call suggestion and, in index
   mode, the call ticket's default week; rolls are not entries) — sized to as many contracts as free cash
@@ -153,12 +154,20 @@ Match the surrounding style; don't introduce a linter unless asked.
   `strategy: "csp_flywheel"`) and shows an adjusted basis (strike − premiums) as
   a display figure only — the log keeps assigned shares at the strike. EXITS
   are automated by `csp_autoroll.py` — the one place this strategy places REAL
-  orders: at 80% captured (vs the ask) it rolls to next week's put in one
+  orders UNATTENDED: at 80% captured (vs the ask) it rolls to next week's put in one
   two-leg order, always for a ≥$0.05 credit (never a debit/defensive roll), or
   closes only when the new strike won't fit free cash. Gated by its own grant
   (`csp_autoroll_enabled`, default off) + the Autopilot master switch + live
   trading + index mode + 9:45–15:45 ET; fills book via
-  `executor.book_flywheel_profit_take` (mode live). After an ASSIGNMENT the
+  `executor.book_flywheel_profit_take` (mode live). ONE-TAP ENTRY
+  (`csp_entry.py`, POST /api/index/csp/entry): the confirmed tap re-reads the
+  suggestion and refuses if it moved (409), the cash no longer secures it, the
+  quote is stale, it's outside 9:45–15:45 ET, not live/index, or an entry for the
+  fund is already working; then SELL_TO_OPEN at the mid, one tick toward the
+  floor every 2 min (3 steps), then cancel. Every fill (partial too) is booked
+  automatically — `executor.book_flywheel_put_opened` (mode live, csp_flywheel,
+  broker_order_id; never twice per order id) — by the scheduler's minute tick
+  and the UI's poll. After an ASSIGNMENT the
   index roll rules' call strike floor uses the ADJUSTED basis (lot cost −
   assigned campaigns' put premium, `csp_flywheel.put_credit`), and every block
   without a call gets a first-call suggestion (`index_roll_rules.first_call`:

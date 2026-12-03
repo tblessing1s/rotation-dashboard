@@ -3405,7 +3405,7 @@ def _put_extras(payload: dict) -> dict:
         if fee < 0 or fee != fee:
             raise ValueError("commission can't be negative")
         out["commission"] = round(fee, 2)
-    for k in ("roll_id", "broker_order_id", "booked_by"):
+    for k in ("roll_id", "broker_order_id", "booked_by", "entry_id"):
         v = str(payload.get(k) or "").strip()
         if v:
             out[k] = v[:80]
@@ -3446,6 +3446,22 @@ def book_flywheel_profit_take(ticker: str, old_strike: float, old_expiration: st
                              ticker, new["strike"], contracts, stock_price, mode="live")
     _heal_positions([ticker])
     return {"closed": closed, "opened": opened}
+
+
+def book_flywheel_put_opened(ticker: str, strike: float, expiration: str, contracts: int,
+                             premium_per_share: float, order_id: str | None = None,
+                             entry_id: str | None = None) -> dict:
+    """Book a FILLED one-tap flywheel put entry (csp_entry placed it after the
+    operator confirmed): put_opened, mode "live" (it WAS placed and filled at
+    Schwab, so reconciliation checks it), tagged csp_flywheel with the broker
+    order id. Never places anything itself; the order already filled."""
+    stock_price, _src = _capture_price(ticker, None, at_order_time=False)
+    out = _put_opened({"expiration": expiration, "premium_per_share": premium_per_share,
+                       "strategy": "csp_flywheel", "source": "csp_entry",
+                       "broker_order_id": order_id, "entry_id": entry_id},
+                      ticker, strike, contracts, stock_price, mode="live")
+    _heal_positions([ticker])
+    return out
 
 
 _PUT_CLOSE_REASONS = ("expired_worthless", "closed_gate_failure",

@@ -593,6 +593,10 @@ export const api = {
   setCspMaxContracts: (n) =>
     request("/api/index/csp/settings", { method: "POST", body: JSON.stringify({ max_contracts: n }) }),
   cspShadow: (ticker) => request(`/api/index/csp/shadow${ticker ? `?ticker=${encodeURIComponent(ticker)}` : ""}`),
+  cspEntry: () => request("/api/index/csp/entry"),
+  placeCspEntry: (t) => request("/api/index/csp/entry", { method: "POST", body: JSON.stringify(t) }),
+  cancelCspEntry: (entryId) =>
+    request("/api/index/csp/entry/cancel", { method: "POST", body: JSON.stringify({ entry_id: entryId }) }),
   cspAutoroll: () => request("/api/index/csp/autoroll"),
   setCspAutoroll: (enabled) =>
     request("/api/index/csp/autoroll", { method: "POST", body: JSON.stringify({ enabled }) }),

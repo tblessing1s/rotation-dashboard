@@ -1949,3 +1949,30 @@ left < dividend → roll due, INDEX_EXDIV_RISK). Three gaps fixed:
 Also: `first_call` flags `ex_dividend_risk` when the suggested (in-the-money) first
 call spans an ex-date with too little time value on the eve; the card and plot say
 so. Advisory only, like the rest of the roll rules — nothing trades.
+
+**One-tap put entry (2026-12-03, flywheel next #2).** Travis: "let's do a one tap
+put entry … make sure that the entry gets logged automatically when the trade is
+successful." The Seed bed's suggested put now has **Place at Schwab** (with a
+contracts stepper up to what the suggestion sized). The tap is the authority —
+nothing places on its own:
+* `csp_entry.place` re-reads the suggestion (fresh chain) and refuses unless it is
+  still "sell a put" on the SAME fund/strike/week (else 409 "the suggestion
+  moved"), contracts ≤ the sized count, cash still secures it, the quote has a
+  bid/ask and is within 15% of the model, the book is index mode + live + Schwab
+  connected, it's 9:45–15:45 ET on a trading day, and no entry for that fund is
+  already working. The record is saved before the broker call.
+* Price: SELL_TO_OPEN limit at the mid; every 2 minutes unfilled it is cancelled
+  and re-placed one tick lower, never below the floor (mid − ¼ spread, not under
+  the bid), 3 steps at most; then cancelled with a push ("tap again to retry").
+* **Logged automatically:** `csp_entry.run` (scheduler, every minute, every
+  account; and each GET of /api/index/csp/entry from the open Seed bed) books
+  every fill — whole or partial — at Schwab's execution price via
+  `executor.book_flywheel_put_opened`: put_opened, mode live, strategy
+  csp_flywheel, source csp_entry, broker_order_id + entry_id. A fill already
+  booked under that order id is never booked again. A push confirms it.
+* Cancel (operator): the part that filled first is still booked; nothing is
+  re-placed. While an entry is working the manual "Log this put" form is hidden so
+  the same put can't be booked twice. Doing it at Schwab by hand + logging stays
+  available.
+* Separate from the executor's CSP-entry route (and its
+  CSP_ORDER_PLACEMENT_ENABLED flag), like auto-roll.

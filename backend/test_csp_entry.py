@@ -1,0 +1,201 @@
+"""csp_entry — one-tap flywheel put entry, booked automatically on the fill."""
+import os
+import sys
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+sys.path.insert(0, os.path.dirname(__file__))
+
+import pytest  # noqa: E402
+
+import config  # noqa: E402
+import csp_entry as ce  # noqa: E402
+import csp_flywheel as cf  # noqa: E402
+
+ET = ZoneInfo("America/New_York")
+NOW = datetime(2026, 12, 3, 11, 0, tzinfo=ET)          # Thursday
+EXP = "2026-12-11"
+SPOT = 220.5
+
+
+def _sug(**put_kw):
+    put = {"ticker": "IWM", "strike": 220.0, "expiration": EXP, "contracts": 2, "cash_ok": True,
+           "symbol": "IWM   261211P00220000", "spot": SPOT, "rung": "at",
+           "price": {"target": 2.10, "floor": 2.07, "tick": 0.01, "model_warning": None},
+           "checks": {"bid": 2.05, "ask": 2.15}}
+    put.update(put_kw)
+    return {"action": "sell_put", "light": "yellow", "put": put, "why": "sell"}
+
+
+class FakeBroker:
+    def __init__(self):
+        self.placed, self.cancelled, self.status = [], [], {}
+
+    def place_order(self, account_hash, order):
+        oid = f"OID{len(self.placed) + 1}"
+        self.placed.append((oid, order))
+        self.status[oid] = {"status": "WORKING", "price": order.get("price"),
+                            "quantity": order["orderLegCollection"][0]["quantity"], "filledQuantity": 0}
+        return {"orderId": oid}
+
+    def get_order(self, account_hash, oid):
+        return self.status[oid]
+
+    def cancel_order(self, account_hash, oid):
+        self.cancelled.append(oid)
+        self.status[oid]["status"] = "CANCELED"
+        return {}
+
+    def fill(self, oid, qty, px):
+        s = self.status[oid]
+        s["filledQuantity"] = qty
+        s["orderActivityCollection"] = [{"executionLegs": [{"quantity": qty, "price": px}]}]
+        if qty == s["quantity"]:
+            s["status"] = "FILLED"
+
+
+@pytest.fixture
+def live_book(tmp_path, monkeypatch):
+    import accounts
+    import executor
+    import schwab_api
+    monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(config, "STATE_PATH", str(tmp_path / "state.json"))
+    monkeypatch.setattr(config, "_demo_mode", False)
+    monkeypatch.setattr(config, "DEFAULT_STRATEGY_MODE", "INDEX_ACCUMULATION")
+    monkeypatch.setattr(executor, "_capture_price", lambda t, s, at_order_time=False: (SPOT, "test"))
+    monkeypatch.setattr(executor, "_heal_positions", lambda tickers: None)
+    monkeypatch.setattr(executor, "live_transmit", lambda: True)
+    monkeypatch.setattr(schwab_api, "configured", lambda: True)
+    monkeypatch.setattr(accounts, "broker_hash", lambda client: "HASH")
+    sug = {"v": _sug()}
+    monkeypatch.setattr(cf, "suggest", lambda state=None, today=None, fetch_chain=None, **k: sug["v"])
+    return sug
+
+
+def _puts():
+    import logging_handler as log
+    return [e for e in log.load_state().get("executions") or [] if e["action"] == "put_opened"]
+
+
+def test_validate_refuses_a_moved_or_oversized_ticket():
+    put = ce.validate(_sug(), "iwm", 220, EXP, 2)
+    assert put["strike"] == 220
+    with pytest.raises(ce.SuggestionMoved):
+        ce.validate(_sug(), "IWM", 221, EXP, 1)
+    with pytest.raises(ce.SuggestionMoved):
+        ce.validate(_sug(), "IWM", 220, "2026-12-04", 1)
+    with pytest.raises(ce.EntryRefused, match="1–2"):
+        ce.validate(_sug(), "IWM", 220, EXP, 3)
+    with pytest.raises(ce.EntryRefused, match="cash"):
+        ce.validate(_sug(cash_ok=False), "IWM", 220, EXP, 1)
+    with pytest.raises(ce.EntryRefused, match="stale"):
+        ce.validate(_sug(price={"target": 2.1, "floor": 2.0, "tick": 0.01,
+                                "model_warning": "the quote may be stale"}), "IWM", 220, EXP, 1)
+    with pytest.raises(ce.EntryRefused, match="open until"):
+        ce.validate({"action": "wait", "why": "Your 220 put is open until 12-11."}, "IWM", 220, EXP, 1)
+
+
+def test_tap_places_and_the_fill_books_itself(live_book):
+    broker = FakeBroker()
+    rec = ce.place("IWM", 220, EXP, 2, now=NOW, client=broker)
+    oid, order = broker.placed[0]
+    leg = order["orderLegCollection"][0]
+    assert leg["instruction"] == "SELL_TO_OPEN" and leg["quantity"] == 2
+    assert float(order["price"]) == 2.10 and rec["order_id"] == oid
+    assert _puts() == []                                       # nothing booked while working
+    assert ce.run(NOW.replace(minute=1), client=broker)[0]["result"] == "working"
+    broker.fill(oid, 2, 2.11)
+    out = ce.run(NOW.replace(minute=1, second=30), client=broker)
+    assert out[0]["result"] == "filled" and out[0]["contracts"] == 2
+    (p,) = _puts()
+    assert (p["strike"], p["expiration"], p["contracts"], p["premium_per_share"]) == (220.0, EXP, 2, 2.11)
+    assert p["mode"] == "live" and p["strategy"] == "csp_flywheel" and p["broker_order_id"] == oid
+    assert p["entry_id"] == rec["entry_id"]
+    assert ce.status(now=NOW)["orders"] == []
+    # It shows up as the flywheel's open put.
+    import logging_handler as log
+    camp = cf.campaigns(log.derived_executions(log.load_state()), {"IWM"})[0]
+    assert camp["open_put"]["strike"] == 220 and camp["open_put"]["contracts"] == 2
+
+
+def test_steps_toward_the_floor_then_gives_up(live_book):
+    broker = FakeBroker()
+    ce.place("IWM", 220, EXP, 1, now=NOW, client=broker)
+    limits = [float(broker.placed[0][1]["price"])]
+    m = 0
+    for _ in range(3):
+        m += 3
+        ce.run(NOW.replace(minute=m), client=broker)            # cancel (2 min old)
+        out = ce.run(NOW.replace(minute=m, second=30), client=broker)  # re-place one tick lower
+        assert out[0]["result"] == "stepped"
+        limits.append(float(broker.placed[-1][1]["price"]))
+    assert limits == [2.10, 2.09, 2.08, 2.07]                    # floor 2.07
+    ce.run(NOW.replace(minute=m + 3), client=broker)
+    out = ce.run(NOW.replace(minute=m + 3, second=30), client=broker)
+    assert out[0]["result"] == "gave_up" and ce.status(now=NOW)["orders"] == []
+    assert len(broker.placed) == 4 and _puts() == []
+
+
+def test_partial_fill_is_booked_once_and_the_rest_steps(live_book):
+    broker = FakeBroker()
+    ce.place("IWM", 220, EXP, 2, now=NOW, client=broker)
+    oid = broker.placed[0][0]
+    broker.fill(oid, 1, 2.10)
+    ce.run(NOW.replace(minute=1), client=broker)
+    ce.run(NOW.replace(minute=1, second=20), client=broker)     # same fill seen again
+    assert [p["contracts"] for p in _puts()] == [1]
+    ce.run(NOW.replace(minute=2), client=broker)                 # cancel the rest
+    ce.run(NOW.replace(minute=2, second=30), client=broker)      # re-place 1 at 2.09
+    oid2, order2 = broker.placed[1]
+    assert order2["orderLegCollection"][0]["quantity"] == 1 and float(order2["price"]) == 2.09
+    broker.fill(oid2, 1, 2.09)
+    out = ce.run(NOW.replace(minute=3), client=broker)
+    assert out[0]["result"] == "filled" and out[0]["contracts"] == 2
+    assert [(p["contracts"], p["broker_order_id"]) for p in _puts()] == [(1, oid), (1, oid2)]
+
+
+def test_operator_cancel_books_any_part_and_never_replaces(live_book):
+    broker = FakeBroker()
+    rec = ce.place("IWM", 220, EXP, 2, now=NOW, client=broker)
+    broker.fill(rec["order_id"], 1, 2.10)
+    ce.cancel(rec["entry_id"], client=broker)
+    out = ce.run(NOW.replace(minute=1), client=broker)
+    assert out[0]["result"] == "canceled" and out[0]["filled"] == 1
+    assert len(broker.placed) == 1 and [p["contracts"] for p in _puts()] == [1]
+
+
+def test_refused_when_not_live_outside_hours_or_already_working(live_book, monkeypatch):
+    import executor
+    broker = FakeBroker()
+    with pytest.raises(ce.EntryRefused, match="9:45"):
+        ce.place("IWM", 220, EXP, 1, now=NOW.replace(hour=9, minute=35), client=broker)
+    ce.place("IWM", 220, EXP, 1, now=NOW, client=broker)
+    with pytest.raises(ce.EntryRefused, match="already working"):
+        ce.place("IWM", 220, EXP, 1, now=NOW, client=broker)
+    monkeypatch.setattr(executor, "live_transmit", lambda: False)
+    assert "Live trading is off" in " ".join(ce.status(now=NOW)["blockers"])
+    with pytest.raises(ce.EntryRefused, match="Live trading"):
+        ce.place("QQQ", 220, EXP, 1, now=NOW, client=broker)
+    assert len(broker.placed) == 1
+
+
+def test_broker_error_leaves_nothing_working(live_book):
+    class Down(FakeBroker):
+        def place_order(self, *a):
+            raise RuntimeError("503")
+    with pytest.raises(ce.EntryRefused, match="503"):
+        ce.place("IWM", 220, EXP, 1, now=NOW, client=Down())
+    assert ce.status(now=NOW)["orders"] == []
+
+
+def test_entry_api_rejects_a_moved_suggestion(live_book, monkeypatch):
+    import app as app_module
+    import csp_autoroll
+    monkeypatch.setattr(csp_autoroll, "in_window", lambda now: True)
+    c = app_module.app.test_client()
+    r = c.post("/api/index/csp/entry", json={"ticker": "IWM", "strike": 219, "expiration": EXP, "contracts": 1})
+    assert r.status_code == 409 and "moved" in r.get_json()["error"]
+    assert c.post("/api/index/csp/entry", json={"ticker": "IWM"}).status_code == 400
+    body = c.get("/api/index/csp/entry").get_json()
+    assert body["ready"] is True and body["orders"] == []

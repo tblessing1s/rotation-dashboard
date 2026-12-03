@@ -735,8 +735,9 @@ CSP_AUTOROLL_EVERY_SECONDS = 60
 
 
 def _maybe_csp_autoroll(now: datetime) -> None:
-    """Run the CSP flywheel auto-roll (csp_autoroll.run) for every account, at most
-    once a minute. It is a no-op unless that book granted it, Autopilot is on, live
+    """Run the CSP flywheel auto-roll (csp_autoroll.run) — and the one-tap entry
+    watcher (csp_entry.run: books fills of puts the operator placed) — for every
+    account, at most once a minute. It is a no-op unless that book granted it, Autopilot is on, live
     trading is on, the book is in index mode and it's inside 9:45–15:45 ET — all
     checked inside run(). Its failures are logged, never fatal to the thread."""
     global _last_csp_autoroll
@@ -751,6 +752,13 @@ def _maybe_csp_autoroll(now: datetime) -> None:
                 logger.info("csp auto-roll (%s): %s", _account_label(account_id), r)
         except Exception as e:  # noqa: BLE001 — never kill the scheduler thread
             logger.error("csp auto-roll failed for account %s: %s", _account_label(account_id), e)
+        try:
+            # One-tap put entries the operator placed: book fills, walk the price.
+            import csp_entry
+            for r in csp_entry.run(now):
+                logger.info("csp entry (%s): %s", _account_label(account_id), r)
+        except Exception as e:  # noqa: BLE001
+            logger.error("csp entry watch failed for account %s: %s", _account_label(account_id), e)
 
     for_each_account("csp auto-roll", one)
 
