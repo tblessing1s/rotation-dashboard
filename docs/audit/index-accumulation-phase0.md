@@ -1928,3 +1928,24 @@ previously jumped to next week), and, in index mode, the call ticket's default
 week (`option_chain` flags `is_entry`; the full-week "juice comparison" week still
 feeds the juice figures). Rolls (auto-roll, index roll advice) are not entries and
 are unchanged. Single-stock mode keeps its own 5-session full-week rule.
+
+**Calls: early assignment before an ex-dividend date (2026-12-03, flywheel next #1).**
+The index roll rules already had an ex-dividend guard (≤ 3 trading days, time value
+left < dividend → roll due, INDEX_EXDIV_RISK). Three gaps fixed:
+1. It never saw index ETFs' dividends — `dividends.cached_dividend` is empty for
+   IWM/SPY/QQQ. `index_roll_rules.dividend_for` now uses the provider's future
+   ex-date when it has one, else the ex-date estimated from the fund's payout
+   history (`csp_flywheel.estimate_next_ex_date`), with the last payment as the
+   amount.
+2. It compared TODAY's time value; the holder exercises on the EVE of the ex-date
+   (`ex_eve`), so `exdiv_risk` projects the time value left then (`extrinsic_at`:
+   the live time value scaled by the model's decay; only in-the-money calls whose
+   ex-date falls inside their life). Due at ≤ 3 trading days (unchanged); a new
+   WATCH stage at ≤ 7 trading days — INDEX_EXDIV_WATCH (MEDIUM), a non-urgent 📬
+   card and "❄️ ex-div MM-DD ahead" on the Farm plot — so the roll can be planned.
+3. The suggested roll is checked: `best_roll(ex_guard=(days to eve, dividend))`
+   keeps only candidates still worth more than the dividend on the eve when any fit
+   the budget; if none do, a flag says even the roll stays at risk (your call).
+Also: `first_call` flags `ex_dividend_risk` when the suggested (in-the-money) first
+call spans an ex-date with too little time value on the eve; the card and plot say
+so. Advisory only, like the rest of the roll rules — nothing trades.

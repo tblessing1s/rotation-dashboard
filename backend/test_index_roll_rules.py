@@ -290,3 +290,70 @@ def test_adjusted_basis_subtracts_assigned_put_premium(monkeypatch):
     assert ab["adjusted"] == pytest.approx(500 - 3.287, abs=1e-4)
     monkeypatch.setattr(log, "derived_executions", lambda st: [])
     assert irr._adjusted_basis({}, "IWM")["adjusted"] == 500.0
+
+
+# --- ex-dividend early assignment on calls (flywheel #1, 2026-12-03) ------------------------
+DIV = 0.80
+
+
+def _div(ex):
+    return {"ex_date": ex, "amount": DIV, "source": "estimated"}
+
+
+def test_exdiv_high_three_trading_days_out_rolls_past_the_dividend():
+    # Monday; ex-date Thursday 12-03 (eve Wednesday), call expires Friday 12-04, $10 ITM.
+    a = _advise(_leg(210.0, exp_days=4, entry_ext=None), dividend=_div("2026-12-03"))
+    x = a["ex_dividend"]
+    assert x["level"] == "high" and x["eve"] == "2026-12-02" and x["trading_days"] == 3
+    assert x["extrinsic_at_eve"] < DIV and a["due"] and "ex-dividend assignment risk" in a["due_reasons"]
+    # The roll it suggests is still worth more than the dividend on the eve.
+    assert a["choice"]["clears_exdiv"] is True
+    assert a["ex_dividend_watch"] is None
+
+
+def test_exdiv_watch_a_week_out_is_a_heads_up_not_due():
+    # Ex-date Tuesday 12-08 (6 trading days), call to 12-11, deep ITM.
+    a = _advise(_leg(200.0, exp_days=11, entry_ext=None), dividend=_div("2026-12-08"))
+    w = a["ex_dividend_watch"]
+    assert w["level"] == "watch" and w["eve"] == "2026-12-07" and a["ex_dividend"] is None
+    assert not a["due"] and any("Plan to roll before 2026-12-07" in f for f in a["flags"])
+
+
+def test_no_exdiv_risk_when_out_of_the_money_after_expiry_or_rich_in_time_value():
+    assert _advise(_leg(230.0, exp_days=4), dividend=_div("2026-12-03"))["ex_dividend"] is None
+    assert _advise(_leg(210.0, exp_days=4, entry_ext=None),
+                   dividend=_div("2026-12-10"))["ex_dividend"] is None          # ex after expiry
+    rich = _advise(_leg(219.0, exp_days=4, entry_ext=None), mark=3.5, dividend=_div("2026-12-03"))
+    assert rich["ex_dividend"] is None                                         # $2.50 time value
+    assert _advise(_leg(210.0, exp_days=4), dividend={"ex_date": "2026-12-03", "amount": None})["ex_dividend"] is None
+
+
+def test_eve_projection_decays_todays_time_value():
+    now = irr.extrinsic_at(spot=220, strike=219, sigma=0.2, q=0, days_left=10, now_days_left=10, now_extrinsic=1.0)
+    eve = irr.extrinsic_at(spot=220, strike=219, sigma=0.2, q=0, days_left=2, now_days_left=10, now_extrinsic=1.0)
+    assert now == pytest.approx(1.0) and 0 < eve < 0.6
+    assert irr.ex_eve(date(2026, 12, 7)) == date(2026, 12, 4)                 # Monday ex -> Friday eve
+
+
+def test_dividend_for_estimates_etf_ex_dates_from_history(monkeypatch):
+    import dividend_history
+    import dividends
+    monkeypatch.setattr(dividends, "cached_dividend", lambda t: {"ex_date": None, "amount": None})
+    hist = {"IWM": {"events": [{"ex_date": d, "amount": a} for d, a in (
+        ("2025-12-15", 0.70), ("2026-03-16", 0.55), ("2026-06-15", 0.60), ("2026-09-14", 0.65))]}}
+    monkeypatch.setattr(dividend_history, "_read", lambda: hist)
+    d = irr.dividend_for("IWM", date(2026, 12, 1))
+    assert d["source"] == "estimated" and d["amount"] == 0.65 and d["ex_date"].startswith("2026-12")
+    # The provider wins when it has a future ex-date; history fills a missing amount.
+    monkeypatch.setattr(dividends, "cached_dividend", lambda t: {"ex_date": "2026-12-14", "amount": None,
+                                                                 "source": "provider"})
+    assert irr.dividend_for("IWM", date(2026, 12, 1)) == {"ex_date": "2026-12-14", "amount": 0.65,
+                                                          "source": "provider"}
+
+
+def test_first_call_warns_when_an_itm_call_spans_the_ex_date():
+    kw = dict(spot=500.0, atr=8.0, sigma=0.18, q=0.012, adjusted_basis=None, cadence="weekly",
+              today=date(2026, 12, 2), dividend={"ex_date": "2026-12-04", "amount": 1.6})
+    red = irr.first_call(light="red", **kw)                                   # 492, in the money
+    assert red["ex_dividend_risk"]["eve"] == "2026-12-03"
+    assert irr.first_call(light="green", **kw)["ex_dividend_risk"] is None   # 504, out of the money

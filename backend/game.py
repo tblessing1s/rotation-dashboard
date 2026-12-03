@@ -100,6 +100,18 @@ def decision_cards(*, metrics: dict, advice: dict, swaps: dict, achievements: di
                       "body": "A cheaper block than usual. Buying is still your call.",
                       "cta": {"type": "ticket", "ticker": d["ticker"], "label": "Open ticket"}})
     for a in advice.get("legs", []):
+        w = a.get("ex_dividend_watch")
+        if w and not a.get("due"):
+            # Heads-up a week out: an in-the-money call over an ex-date (not due yet).
+            cards.append({"id": f"exdiv-watch-{a['ticker']}-{a['strike']}-{a['expiration']}", "kind": "roll",
+                          "title": f"{a['ticker']} {a['strike']} call: ex-dividend {w['ex_date']} ahead",
+                          "body": (f"In the money by ${w['intrinsic']:.2f}. About ${w['extrinsic_at_eve']:.2f} of time "
+                                   f"value is expected on {w['eve']} vs a ${w['dividend']:.2f} dividend"
+                                   + (" (estimated from its history)" if w.get("source") == "estimated" else "")
+                                   + " — its holder could call the shares away that day. Plan to roll it "
+                                   f"before {w['eve']}; the roll advice turns due 3 trading days out."),
+                          "urgent": False,
+                          "cta": {"type": "roll", "ticker": a["ticker"], "label": "Manage on Positions"}})
         if not a.get("due"):
             continue
         what = {"roll": "Roll it", "pause": "Let it go — don't re-write",
@@ -191,6 +203,7 @@ def option_field(*, funds: dict[str, dict], legs_by_ticker: dict[str, list], adv
                 "crop_value": crop_value,
                 "grown": round(crop_value * max(0.0, min(100.0, captured or 0.0)) / 100, 2),
                 "advice": a.get("action"), "reasons": a.get("due_reasons") or [],
+                "exdiv_ahead": (a.get("ex_dividend_watch") or {}).get("ex_date"),
                 "flags": a.get("flags") or [],
             })
             plots.append(plot)
@@ -392,7 +405,11 @@ def _first_call_cards(state, advice, today) -> list[dict]:
                      f"(strike − ${pc['credit']:,.0f} of put premium). Sell "
                      f"{'the' if n == 1 else f'{n} ×'} {fc['strike']:g} call "
                      f"expiring {fc['expiration']} — about ${fc['premium_per_share']:.2f}/share "
-                     f"(${fc['premium_total'] * n:,.0f}) by the model{floor_note}."),
+                     f"(${fc['premium_total'] * n:,.0f}) by the model{floor_note}."
+                     + (f" ⚠️ Ex-dividend {fc['ex_dividend_risk']['ex_date']} falls inside this call and it "
+                        f"would be in the money with little time value left — it could be called away on "
+                        f"{fc['ex_dividend_risk']['eve']}. Pick a strike above the price or the week after "
+                        "the ex-date." if fc.get("ex_dividend_risk") else "")),
             "cta": {"type": "ticket", "ticker": t, "label": f"Open the {t} ticket"}})
     return cards
 

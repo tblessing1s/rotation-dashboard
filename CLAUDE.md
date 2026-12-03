@@ -175,7 +175,14 @@ Match the surrounding style; don't introduce a linter unless asked.
   put: ITM with time value ≤ the interest on the strike (strike × r × days/365)
   = high, ≤ 2× = watch; an ex-dividend date before expiry holds it low (holders
   wait until after it). Seed bed banner, 📬 card, one push per put when high —
-  warn only, never a trade or a defensive roll. The flywheel SCOREBOARD (`index_scoreboard.py`, Farm, zero
+  warn only, never a trade or a defensive roll. CALLS get the mirror-image
+  guard in `index_roll_rules` (`exdiv_risk`): an ITM call whose time value
+  expected on the ex-date's EVE (`extrinsic_at`, decayed from today's) is below
+  the dividend is "watch" ≤ 7 trading days out (INDEX_EXDIV_WATCH, card, ❄️ on
+  the plot) and due ≤ 3 (INDEX_EXDIV_RISK); the suggested roll must still beat
+  the dividend on the eve (`best_roll(ex_guard=…)`); a first call spanning an
+  ex-date warns; ETF ex-dates come from `dividend_for` (provider, else estimated
+  from payout history). The flywheel SCOREBOARD (`index_scoreboard.py`, Farm, zero
   authority) numbers each fund's shares in arrival order into 100-share blocks
   and attributes premium to them — an assigned campaign's net put premium to the
   shares it delivered, each realized call split across the blocks held that day —

@@ -50,7 +50,8 @@ BUDGET_WEEKLY_PCT = 25.0               # accepted 2026-11-30: % of the reserve p
 MAX_ROLL_OUT_WEEKS = 6                 # accepted 2026-11-30
 PREMIUM_FLOOR_WK_PCT = 0.10            # accepted 2026-11-30: % of block value per week
 STRONG_TREND_COVERAGE_PCT = 50.0       # accepted 2026-11-30 (shadow)
-EX_DIV_WINDOW_TRADING_DAYS = 3         # spec
+EX_DIV_WINDOW_TRADING_DAYS = 3         # spec: roll it (due)
+EX_DIV_WATCH_TRADING_DAYS = 7          # Travis 2026-12-03: an earlier heads-up (not due yet)
 _lock = threading.Lock()
 
 
@@ -115,7 +116,7 @@ def budget(*, reserve: float, block_share: float, weekly_premium_block: float | 
 
 def best_roll(*, spot: float, sigma: float, q: float, current_strike: float, buyback: float,
               contracts: int, target: float, floor: float | None, budget_amt: float,
-              cadence_days: int) -> dict:
+              cadence_days: int, ex_guard: tuple[int, float] | None = None) -> dict:
     """Search strikes between the current strike and the light's target (never
     below the floor) and expirations of 1..MAX_ROLL_OUT_WEEKS cycles. Returns the
     choice by the ladder and every candidate considered."""
@@ -140,12 +141,20 @@ def best_roll(*, spot: float, sigma: float, q: float, current_strike: float, buy
             prem = call_value(spot, k, dte, sigma, q)
             intrinsic = max(spot - k, 0.0)
             net = (prem - buyback) * LOT * contracts
-            cands.append({"strike": k, "dte": dte, "premium_ps": round(prem, 3),
+            clears = None
+            if ex_guard:
+                # The new call must still be worth more than the dividend on the eve.
+                eve_off, div = ex_guard
+                left = call_value(spot, k, max(dte - eve_off, 0), sigma, q) - intrinsic
+                clears = left >= div
+            cands.append({"strike": k, "dte": dte, "premium_ps": round(prem, 3), "clears_exdiv": clears,
                           "extrinsic_ps": round(max(prem - intrinsic, 0.0), 3),
                           "net": round(net, 2),
                           "extrinsic_per_week": round(max(prem - intrinsic, 0.0) * LOT * contracts
                                                       * 7 / dte, 2)})
     fits = [c for c in cands if c["net"] >= -budget_amt - 1e-9]
+    if ex_guard and any(c["clears_exdiv"] for c in fits):
+        fits = [c for c in fits if c["clears_exdiv"]]
     want_up = target > current_strike
     if fits:
         key = ((lambda c: (c["strike"], c["net"] >= 0, c["extrinsic_per_week"])) if want_up
@@ -157,6 +166,96 @@ def best_roll(*, spot: float, sigma: float, q: float, current_strike: float, buy
     fallback = min(cands, key=lambda c: (-c["net"], -c["strike"])) if cands else None
     return {"choice": choice, "branch": branch, "fallback": fallback,
             "candidates": len(cands)}
+
+
+# ---------------------------------------------------------------------------
+# Ex-dividend early assignment on CALLS (Travis, 2026-12-03, flywheel #1)
+# ---------------------------------------------------------------------------
+def ex_eve(ex: date) -> date:
+    """The last weekday before the ex-date — the day an in-the-money call's holder
+    exercises to own the shares (and the dividend) on the ex-date."""
+    d = ex - timedelta(days=1)
+    while d.weekday() >= 5:
+        d -= timedelta(days=1)
+    return d
+
+
+def extrinsic_at(*, spot: float, strike: float, sigma: float, q: float, days_left: int,
+                 now_days_left: int, now_extrinsic: float | None = None) -> float:
+    """Time value the call is expected to have with ``days_left`` to go, same spot.
+    With a live time value, the model's decay ratio scales it (keeps the market's
+    level); otherwise the model's own figure. PURE."""
+    intrinsic = max(spot - strike, 0.0)
+    later = max(call_value(spot, strike, max(days_left, 0), sigma, q) - intrinsic, 0.0)
+    if now_extrinsic is None:
+        return later
+    now = max(call_value(spot, strike, max(now_days_left, 0), sigma, q) - intrinsic, 0.0)
+    return now_extrinsic * (later / now) if now > 1e-9 else min(now_extrinsic, later)
+
+
+def exdiv_risk(*, spot: float, strike: float, expiration: date | None, sigma: float, q: float,
+               dividend: dict | None, today: date, extrinsic_now: float | None = None) -> dict | None:
+    """Early-assignment risk of an in-the-money CALL from an upcoming dividend. PURE.
+
+    A call holder exercises on the EVE of the ex-date when the time value they'd
+    give up is less than the dividend they'd collect. So the test is the time value
+    expected on the eve (decayed from today's) against the dividend. Levels by
+    trading days to the ex-date: ≤ EX_DIV_WINDOW → "high" (roll it now);
+    ≤ EX_DIV_WATCH → "watch" (plan the roll). None when there is no risk."""
+    if not (dividend and dividend.get("ex_date") and dividend.get("amount") and expiration):
+        return None
+    ex = _day(dividend["ex_date"])
+    div = float(dividend["amount"])
+    if not ex or not (today < ex <= expiration) or spot <= strike or div <= 0:
+        return None
+    eve = ex_eve(ex)
+    if eve < today:
+        return None
+    dte = (expiration - today).days
+    at_eve = extrinsic_at(spot=spot, strike=strike, sigma=sigma, q=q,
+                          days_left=(expiration - eve).days, now_days_left=dte, now_extrinsic=extrinsic_now)
+    if at_eve >= div:
+        return None
+    td = trading_days_until(ex, today)
+    level = "high" if td <= EX_DIV_WINDOW_TRADING_DAYS else "watch" if td <= EX_DIV_WATCH_TRADING_DAYS else None
+    if level is None:
+        return None
+    return {"level": level, "ex_date": ex.isoformat(), "eve": eve.isoformat(), "trading_days": td,
+            "dividend": round(div, 4), "source": dividend.get("source"),
+            "extrinsic_left": round(extrinsic_now, 3) if extrinsic_now is not None else None,
+            "extrinsic_at_eve": round(at_eve, 3), "intrinsic": round(spot - strike, 2)}
+
+
+def dividend_for(ticker: str, today: date | None = None) -> dict:
+    """The next dividend for a call's ex-date guard: the provider's when it has a
+    future ex-date, else the ex-date estimated from the fund's payout history (ETF
+    ex-dates are often missing from providers) with its last payment as the
+    amount. Cache-only reads."""
+    today = today or _today()
+    out = {"ex_date": None, "amount": None, "source": "none"}
+    try:
+        import dividends
+        d = dividends.cached_dividend(ticker) or {}
+        if d.get("ex_date") and str(d["ex_date"])[:10] > today.isoformat():
+            out = {"ex_date": str(d["ex_date"])[:10], "amount": d.get("amount"), "source": d.get("source")}
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        import csp_flywheel
+        import dividend_history
+        with dividend_history._lock:
+            events = (dividend_history._read().get(ticker.upper()) or {}).get("events") or []
+        past = sorted((e for e in events if e.get("ex_date") and e.get("amount")),
+                      key=lambda e: str(e["ex_date"]))
+        if not out["ex_date"]:
+            ex = csp_flywheel.estimate_next_ex_date([e["ex_date"] for e in past], today)
+            if ex:
+                out = {"ex_date": ex, "amount": None, "source": "estimated"}
+        if out["ex_date"] and not out.get("amount") and past:
+            out["amount"] = float(past[-1]["amount"])
+    except Exception:  # noqa: BLE001
+        pass
+    return out
 
 
 def strong_uptrend(df, atr: float | None, light: str | None) -> bool:
@@ -212,30 +311,37 @@ def advise_leg(leg: dict, *, ticker: str, spot: float, atr: float, sigma: float,
     if dte is not None and dte <= config.EXPIRY_WARN_DTE:
         due_reasons.append(f"{dte} day(s) to expiry")
 
-    exdiv = None
-    if dividend and dividend.get("ex_date") and dividend.get("amount"):
-        ex = _day(dividend["ex_date"])
-        if ex and ex >= today and (exp is None or ex <= exp):
-            td = trading_days_until(ex, today)
-            if td <= EX_DIV_WINDOW_TRADING_DAYS and extrinsic_left < float(dividend["amount"]):
-                exdiv = {"ex_date": ex.isoformat(), "trading_days": td,
-                         "dividend": float(dividend["amount"]),
-                         "extrinsic_left": round(extrinsic_left, 3)}
-                due_reasons.append("ex-dividend assignment risk")
-                flags.append(f"Ex-dividend {ex.isoformat()}: time value left ${extrinsic_left:.2f} "
-                             f"< dividend ${float(dividend['amount']):.2f} — roll before it")
+    exdiv = exdiv_watch = None
+    risk = exdiv_risk(spot=spot, strike=k, expiration=exp, sigma=sigma, q=q, dividend=dividend,
+                      today=today, extrinsic_now=extrinsic_left)
+    ex_guard = None
+    if risk and risk["level"] == "high":
+        exdiv = risk
+        ex_guard = ((_day(risk["eve"]) - today).days, risk["dividend"])
+        due_reasons.append("ex-dividend assignment risk")
+        flags.append(f"Ex-dividend {risk['ex_date']}: about ${risk['extrinsic_at_eve']:.2f} of time value "
+                     f"left on the eve vs a ${risk['dividend']:.2f} dividend — roll before "
+                     f"{risk['eve']} or the shares may be called away")
+    elif risk:
+        exdiv_watch = risk
+        flags.append(f"Heads-up: ex-dividend {risk['ex_date']} in {risk['trading_days']} trading days — "
+                     f"about ${risk['extrinsic_at_eve']:.2f} of time value expected on the eve vs a "
+                     f"${risk['dividend']:.2f} dividend. Plan to roll before {risk['eve']}.")
 
     b = budget(reserve=reserve, block_share=block_share, weekly_premium_block=weekly_premium_block,
                spent_this_week=spent_this_week, contracts=contracts)
     cadence_days = config.FUND_DECK_CADENCE_DAYS.get(cadence, 7)
     plan = best_roll(spot=spot, sigma=sigma, q=q, current_strike=k, buyback=buyback,
                      contracts=contracts, target=floored_target if not within_deadband else k,
-                     floor=floor, budget_amt=b["amount"], cadence_days=cadence_days)
+                     floor=floor, budget_amt=b["amount"], cadence_days=cadence_days, ex_guard=ex_guard)
 
     block_value = spot * LOT * contracts
     premium_floor = PREMIUM_FLOOR_WK_PCT / 100.0 * block_value
     action = "hold"
     choice = plan["choice"]
+    if exdiv and choice is not None and choice.get("clears_exdiv") is False:
+        flags.append("No roll within the budget gets past the dividend — even rolled, an early "
+                     "assignment stays possible. Your call: roll anyway, or accept it.")
     if due_reasons:
         if choice is None:
             action = "escalate"
@@ -262,7 +368,7 @@ def advise_leg(leg: dict, *, ticker: str, spot: float, atr: float, sigma: float,
         "action": action, "branch": plan["branch"] if due_reasons else None,
         "choice": choice if due_reasons else None,
         "fallback": plan["fallback"] if action == "escalate" else None,
-        "budget": b, "ex_dividend": exdiv, "flags": flags, "binds": binds,
+        "budget": b, "ex_dividend": exdiv, "ex_dividend_watch": exdiv_watch, "flags": flags, "binds": binds,
         "premium_floor_week": round(premium_floor, 2),
     }
 
@@ -301,7 +407,8 @@ def _adjusted_basis(state: dict, ticker: str) -> dict:
 
 
 def first_call(*, spot: float, atr: float, sigma: float, q: float, light: str | None,
-               adjusted_basis: float | None, cadence: str, today: date) -> dict:
+               adjusted_basis: float | None, cadence: str, today: date,
+               dividend: dict | None = None) -> dict:
     """The first covered call for a block with none (e.g. fresh from a put
     assignment): the light's strike (green OTM / yellow, red ITM), never below the
     ADJUSTED basis — so a call can't lock in a loss on shares the puts bought at a
@@ -325,7 +432,19 @@ def first_call(*, spot: float, atr: float, sigma: float, q: float, light: str | 
     dte = max(1, (exp - today).days)
     prem = call_value(spot, strike, dte, sigma, q)
     extrinsic = max(prem - max(spot - strike, 0.0), 0.0)
+    # An in-the-money first call over an ex-date: warn before it's sold (any level).
+    risk = None
+    if dividend and dividend.get("ex_date") and dividend.get("amount"):
+        ex = _day(dividend["ex_date"])
+        if ex and today < ex <= exp and spot > strike:
+            eve = ex_eve(ex)
+            at_eve = extrinsic_at(spot=spot, strike=strike, sigma=sigma, q=q,
+                                  days_left=(exp - eve).days, now_days_left=dte)
+            if at_eve < float(dividend["amount"]):
+                risk = {"ex_date": ex.isoformat(), "eve": eve.isoformat(),
+                        "dividend": float(dividend["amount"]), "extrinsic_at_eve": round(at_eve, 3)}
     return {"strike": strike, "light_target": target, "floor": floor, "adjusted_basis": adjusted_basis,
+            "ex_dividend_risk": risk,
             "floor_binds": floor is not None and floor > target,
             "expiration": exp.isoformat(), "dte": dte, "cadence": cadence,
             "premium_per_share": round(prem, 2), "extrinsic_per_share": round(extrinsic, 2),
@@ -388,7 +507,7 @@ def advise(state: dict, *, market: dict, light: str | None, today: date | None =
         if blocks > have:
             first_calls[t] = {**first_call(spot=m["spot"], atr=m["atr"], sigma=m["sigma"], q=m.get("q", 0.0),
                                            light=light, adjusted_basis=basis, cadence=m.get("cadence", "weekly"),
-                                           today=today),
+                                           today=today, dividend=m.get("dividend")),
                               "cost_basis": ab["basis"], "put_credit": ab["put_credit"],
                               "uncovered_blocks": blocks - have, "suggested_calls": want}
         coverage.append({"ticker": t, "blocks": blocks, "calls_open": have,
@@ -524,7 +643,7 @@ def live(state: dict | None = None, deck: dict | None = None, metrics: dict | No
         yld = dividends.cached_annual_yield_pct(t, state)
         market[t] = {"spot": spot, "atr": indicators.atr(df), "sigma": (hv or 0) / 100.0,
                      "q": (yld or 0) / 100.0, "df": df, "mark_by_strike": marks,
-                     "dividend": dividends.cached_dividend(t),
+                     "dividend": dividend_for(t),
                      "cadence": "weekly" if deed.get("weeklies") else "monthly",
                      "weekly_premium_block": (metrics["funds"].get(t) or {}).get(
                          "conservative_weekly_juice_per_block")}

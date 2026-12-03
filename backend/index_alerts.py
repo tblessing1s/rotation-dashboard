@@ -11,7 +11,8 @@ executor, the recommendation engine or autopilot.
 
 Alerts (index mode only — alerts.check_index_game skips legacy books):
 * INDEX_ROLL_DUE         — a call is due under the index rules (roll / let it go)
-* INDEX_EXDIV_RISK       — the ex-dividend guard flagged a call
+* INDEX_EXDIV_RISK       — the ex-dividend guard flagged a call (≤ 3 trading days: roll it)
+* INDEX_EXDIV_WATCH      — the same risk a week out (≤ 7 trading days: plan the roll)
 * INDEX_STRIKE_FLOOR     — the cost-basis floor stopped a roll-down
 * INDEX_ROLL_ESCALATION  — nothing fits the budget: your call
 * INDEX_BLOCK_COMPLETE   — a new 100-share block (within the last 7 days)
@@ -52,15 +53,24 @@ def leg_alerts(advice: dict, make) -> list[dict]:
                     "Nothing was traded.",
                     {"leg": {k: a.get(k) for k in ("strike", "expiration", "light_target", "floor")}},
                     key=key))
+        w = a.get("ex_dividend_watch")
+        if w:
+            out.append(make(
+                "INDEX_EXDIV_WATCH", t,
+                f"{call}: ex-dividend {w['ex_date']} in {w['trading_days']} trading days — about "
+                f"${w['extrinsic_at_eve']:.2f} of time value expected on the eve vs a ${w['dividend']:.2f} "
+                "dividend. It could be called away.",
+                f"Plan to roll it before {w['eve']}. Nothing was traded.",
+                {"ex_dividend_watch": w}, key=key))
         if not a.get("due"):
             continue
         if a.get("ex_dividend"):
             x = a["ex_dividend"]
             out.append(make(
                 "INDEX_EXDIV_RISK", t,
-                f"{call}: ex-dividend {x['ex_date']} — only ${x['extrinsic_left']:.2f} of time value "
-                f"left vs a ${x['dividend']:.2f} dividend. Early-assignment risk.",
-                "Roll it before the ex-date. Nothing was traded.",
+                f"{call}: ex-dividend {x['ex_date']} — about ${x.get('extrinsic_at_eve', x.get('extrinsic_left') or 0):.2f} of time value "
+                f"left on the eve vs a ${x['dividend']:.2f} dividend. Early-assignment risk.",
+                f"Roll it before {x.get('eve') or 'the ex-date'} or the shares may be called away. Nothing was traded.",
                 {"ex_dividend": x}, key=key))
         if a["action"] == "escalate":
             fb = a.get("fallback") or {}

@@ -176,6 +176,9 @@ export function OptionField({ field, onRoll, onPlant }) {
                     <div className="h-full bg-emerald-400" style={{ width: `${Math.min(100, p.captured_pct || 0)}%` }} />
                   </div>
                   <span className="mt-0.5 text-[10px] text-slate-400">{money(p.grown)} of {money(p.crop_value)} grown</span>
+                  {p.exdiv_ahead && p.status !== "frost" && (
+                    <span className="mt-0.5 text-[10px] font-semibold text-sky-300">❄️ ex-div {p.exdiv_ahead.slice(5)} ahead</span>
+                  )}
                 </>
               ) : p.first_call ? (
                 <>
@@ -183,6 +186,9 @@ export function OptionField({ field, onRoll, onPlant }) {
                     Plant: {p.first_call.strike} call · {p.first_call.expiration.slice(5)}
                   </span>
                   <span className="text-[10px] text-slate-400">≈ {money(p.first_call.premium_total)} (model)</span>
+                  {p.first_call.ex_dividend_risk && (
+                    <span className="text-[10px] text-sky-300">❄️ ex-div {p.first_call.ex_dividend_risk.ex_date.slice(5)} inside — could be called away</span>
+                  )}
                   {p.first_call.floor_binds && (
                     <span className="text-[10px] text-amber-300">raised to your basis ${Number(p.first_call.adjusted_basis).toFixed(2)}</span>
                   )}

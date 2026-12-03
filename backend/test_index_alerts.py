@@ -52,13 +52,24 @@ def test_pause_is_a_roll_due_with_let_it_go():
 
 def test_ex_dividend_escalation_and_floor_alerts():
     leg = _leg(action="escalate", choice=None,
-               ex_dividend={"ex_date": "2026-12-02", "dividend": 0.8, "extrinsic_left": 0.05},
+               ex_dividend={"ex_date": "2026-12-02", "eve": "2026-12-01", "dividend": 0.8,
+                            "extrinsic_left": 0.09, "extrinsic_at_eve": 0.05},
                fallback={"strike": 600.0, "dte": 7, "net": 12.0},
                binds=[{"kind": "strike_floor", "floor": 610.0}])
     types = [a["type"] for a in ia.leg_alerts({"legs": [leg]}, alerts._alert)]
     assert types == ["INDEX_STRIKE_FLOOR", "INDEX_EXDIV_RISK", "INDEX_ROLL_ESCALATION"]
     esc = ia.leg_alerts({"legs": [leg]}, alerts._alert)[-1]
     assert "your call" in esc["message"] and "cheapest roll" in esc["action"]
+    ex = ia.leg_alerts({"legs": [leg]}, alerts._alert)[1]
+    assert "$0.05 of time value left on the eve" in ex["message"] and "2026-12-01" in ex["action"]
+
+
+def test_ex_dividend_watch_alerts_a_week_out_even_when_not_due():
+    w = {"level": "watch", "ex_date": "2026-12-11", "eve": "2026-12-10", "trading_days": 6,
+         "dividend": 0.8, "extrinsic_at_eve": 0.3, "intrinsic": 4.0}
+    out = ia.leg_alerts({"legs": [_leg(due=False, ex_dividend_watch=w)]}, alerts._alert)
+    assert [a["type"] for a in out] == ["INDEX_EXDIV_WATCH"]
+    assert "Plan to roll it before 2026-12-10" in out[0]["action"]
 
 
 def test_not_due_legs_only_report_floor_binds():

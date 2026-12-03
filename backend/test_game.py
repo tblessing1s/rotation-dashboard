@@ -140,6 +140,20 @@ def _metrics(price=75.0, shares_to_go=60):
             "allocation": {"deals": [{"ticker": "IWM", "pct_off": 12.0, "text": "IWM deal: block is 12% off"}]}}
 
 
+def test_exdiv_watch_card_a_week_out():
+    w = {"level": "watch", "ex_date": "2026-12-11", "eve": "2026-12-10", "trading_days": 6,
+         "dividend": 0.8, "extrinsic_at_eve": 0.3, "intrinsic": 4.0, "source": "estimated"}
+    leg = {"ticker": "IWM", "strike": 210.0, "expiration": "2026-12-18", "due": False, "action": "hold",
+           "due_reasons": [], "flags": [], "ex_dividend": None, "ex_dividend_watch": w}
+    cards = game.decision_cards(metrics=_metrics(), advice={"legs": [leg]}, swaps={"opportunities": []},
+                                achievements={"achievements": []}, spendable=0.0, light_change=None,
+                                today=TODAY)
+    c = next(c for c in cards if c["id"].startswith("exdiv-watch-"))
+    assert c["title"] == "IWM 210.0 call: ex-dividend 2026-12-11 ahead" and not c["urgent"]
+    assert "before 2026-12-10" in c["body"] and "estimated from its history" in c["body"]
+    assert c["cta"]["type"] == "roll"
+
+
 def test_cards_never_act_and_size_the_buy_to_cash_and_the_block():
     leg = {"ticker": "QQQ", "strike": 600.0, "expiration": "2026-12-01", "due": True, "action": "roll",
            "due_reasons": ["1 day(s) to expiry"], "flags": [], "ex_dividend": None,
