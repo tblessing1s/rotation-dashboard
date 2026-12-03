@@ -413,7 +413,12 @@ def test_flywheel_stages_open_put_short_cash_and_assignment():
             "open_put": {"strike": 220.0, "expiration": "2026-12-11", "contracts": 1, "premium": 210.0}}
     f = _stages(camps=[camp], pending_assignments=[{"ticker": "IWM"}])
     c, p = f["stages"]["cash"], f["stages"]["puts"]
-    assert c["action"] is None and "already working" in c["note"]
+    # Max 2 per fund, 1 open: the cash card offers one MORE IWM put first.
+    assert c["action"] == {"label": "Add 1 IWM put", "target": "seedbed"}
+    assert (c["held"], c["room"], c["contracts"]) == (1, 1, 1) and "max is 2" in c["note"]
+    full = _stages(camps=[camp], max_contracts=1)["stages"]["cash"]
+    assert full["action"] is None and full["room"] == 0 and "at your max of 1" in full["note"]
+    assert full["short_by"] is None
     assert (p["contracts"], p["collateral"], p["premium"]) == (1, 22000.0, 210.0)
     assert p["action"]["label"] == "Confirm IWM assignment"
     short = _stages(spendable=5000.0)["stages"]["cash"]
@@ -431,8 +436,23 @@ def test_flywheel_cash_stage_spreads_leftover_cash_across_funds():
     camp = {"ticker": "IWM", "status": "open",
             "open_put": {"strike": 220.0, "expiration": "2026-12-11", "contracts": 1, "premium": 210.0}}
     w = _stages(spendable=12000.0, camps=[camp], funds=funds, order=["IWM", "DIA", "XLF"])["stages"]["cash"]
-    assert "already working" in w["note"] and w["action"]["label"] == "Sell 1 DIA put"
+    assert "more adds another contract" in w["note"] and w["action"]["label"] == "Sell 1 DIA put"
+    # Room on IWM and the cash for it: IWM's second contract comes before the spread.
+    a = _stages(spendable=40000.0, camps=[camp], funds=funds, order=["IWM", "DIA", "XLF"])["stages"]["cash"]
+    assert a["action"]["label"] == "Add 1 IWM + 1 DIA + 1 XLF puts"
+    assert [(s["fund"], s["contracts"]) for s in a["spread"]] == [("DIA", 1), ("XLF", 1)]
     assert _stages(spendable=5000.0, funds=funds, order=["XLF"])["stages"]["cash"]["spread"] == []
+
+
+def test_flywheel_stages_count_every_open_put_on_a_fund():
+    camp = {"ticker": "IWM", "status": "open",
+            "open_put": {"strike": 220.0, "expiration": "2026-12-11", "contracts": 1, "premium": 210.0},
+            "open_puts": [{"strike": 220.0, "expiration": "2026-12-11", "contracts": 1, "premium": 210.0},
+                          {"strike": 218.0, "expiration": "2026-12-18", "contracts": 1, "premium": 190.0}]}
+    f = _stages(camps=[camp])
+    c, p = f["stages"]["cash"], f["stages"]["puts"]
+    assert (c["held"], c["room"], c["action"]) == (2, 0, None)
+    assert (p["contracts"], p["collateral"], p["premium"]) == (2, 43800.0, 400.0)
 
 
 def test_idle_cash_nudge_projects_the_next_put():

@@ -341,6 +341,7 @@ function MaxContracts({ sizing, limit, onDone }) {
       <button type="button" aria-label="More" className={btn} disabled={busy || cap >= (limit || 10)} onClick={() => set(cap + 1)}>+</button>
       <span className="text-slate-400">
         {sizing?.fits == null ? "cash unknown"
+          : sizing.held ? `${sizing.held} already working · room for ${sizing.room ?? 0}${sizing.fits != null ? ` · cash secures ${sizing.fits}` : ""}`
           : sizing.limited_by === "cap" ? `cash would secure ${sizing.fits} — capped at ${cap}`
           : `cash secures ${sizing.fits}`}
       </span>
@@ -442,10 +443,11 @@ export default function CspPanel({ onOpenTicket, onChanged, onFirstCall }) {
         {(data.action === "sell_put" || data.action === "need_cash") && put && (
           <div className="mt-2">
             <div className="text-lg font-black text-slate-100">
-              Sell {put.contracts || 1} {put.ticker} {fmt(put.strike, 2)} put{(put.contracts || 1) > 1 ? "s" : ""} · {put.expiration}
+              {data.adding ? "Add" : "Sell"} {put.contracts || 1} {data.adding ? "more " : ""}{put.ticker} {fmt(put.strike, 2)} put{(put.contracts || 1) > 1 ? "s" : ""} · {put.expiration}
             </div>
             <div className="text-[12px] text-slate-400">
               {(put.contracts || 1) > 1 ? `One order, ${put.contracts} contracts = ${put.contracts * 100} shares if assigned · they roll together` : "1 contract = 100 shares if assigned"}
+              {data.adding && ` · a separate put next to your open ${fmt(op?.strike, 2)}; each rolls on its own`}
             </div>
             <MaxContracts sizing={put.sizing} limit={data.rules?.max_contracts_limit} onDone={refresh} />
             {data.buy_price && (

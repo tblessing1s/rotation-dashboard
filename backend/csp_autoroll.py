@@ -355,10 +355,7 @@ def run(now: datetime | None = None, client=None) -> list[dict]:
     # put's cash, so only the new strike's EXTRA has to fit this.
     spendable = cf.cash_for(state, camps)["spendable"]
     chains = {}
-    for c in camps:
-        put = c.get("open_put")
-        if c["status"] != "open" or not put:
-            continue
+    for c, put in ((c, p) for c in camps for p in cf.open_legs(c)):
         key = f"{c['ticker']}|{put['strike']:g}|{put['expiration']}"
         if key in working or _cooling(state, key, now):
             continue
@@ -398,6 +395,9 @@ def run(now: datetime | None = None, client=None) -> list[dict]:
             continue
         rec["order_id"] = oid
         _save_order(key, rec if oid else None)
+        if oid and p.get("new") and spendable is not None:   # a second leg's roll must fit what's left
+            extra = (float(p["new"]["strike"]) - float(put["strike"])) * cf.LOT * rec["contracts"]
+            spendable -= max(0.0, extra)
         log.append_order_journal({"kind": "csp_autoroll_place", "order_id": oid, "ticker": t,
                                   "action": rec["kind"], "limit": rec["limit"], "roll_id": rec["roll_id"],
                                   "old": rec["old"], "new": rec["new"]})

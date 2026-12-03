@@ -483,3 +483,46 @@ def test_cash_picture_subtracts_the_collateral_once():
     # Short after the set-aside: never negative.
     assert cf.cash_picture(amount=40000.0, source="manual", reserve=0.0, aside=aside)["spendable"] == 0.0
     assert cf.cash_picture(amount=None, source="manual", reserve=0.0, aside=aside)["spendable"] is None
+
+
+# --- more than one put on the same fund, up to the max contracts --------------------------
+def test_open_put_leaves_room_to_add_another_on_the_same_fund(tmp_path, monkeypatch):
+    import account_gate
+    import config
+    import fund_deck
+    import index_metrics
+    import strategy_mode
+    monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(config, "STATE_PATH", str(tmp_path / "state.json"))
+    monkeypatch.setattr(config, "_demo_mode", False)
+    monkeypatch.setattr(index_metrics, "live", lambda st, deck=None: {
+        "next_block": {"target": "IWM", "stage": "chosen"},
+        "funds": {"IWM": {"price": 220.5, "cadence": "weekly"}}})
+    monkeypatch.setattr(account_gate, "resolve_operating_cash", lambda st: {"amount": 60000.0})
+    monkeypatch.setattr(strategy_mode, "position_management_reserve", lambda st: 0.0)
+    monkeypatch.setattr(cf, "ex_dividend", lambda t, today=None: {"ex_date": None, "days": None})
+    monkeypatch.setattr(cf, "dividend_amount", lambda t: None)
+    monkeypatch.setattr(fund_deck, "current_regime", lambda: "yellow")
+    opened = {"id": "p1", "action": "put_opened", "ticker": "IWM", "strike": 218, "expiration": "2026-12-11",
+              "contracts": 1, "premium_total": 150.0, "strategy": "csp_flywheel", "date": "2026-12-01T15:00:00Z"}
+    st = {"metadata": {}, "executions": [opened]}
+    out = cf.suggest(st, today=TODAY, fetch_chain=lambda t: (SPOT, CHAIN))
+    # Max 2 (default), 1 open, $38,200 free after its set-aside: one more IWM put.
+    assert out["action"] == "sell_put" and out["adding"] is True
+    assert (out["open_contracts"], out["room"]) == (1, 1)
+    assert out["put"]["contracts"] == 1 and out["put"]["cash_ok"] is True
+    assert out["put"]["sizing"]["cap"] == 2 and out["put"]["sizing"]["held"] == 1
+    assert "early_assignment" in out and out["current_campaign"]["open_put"]["strike"] == 218
+    # At the max: back to waiting on the open put.
+    st["metadata"][cf.SETTINGS_KEY] = {"max_contracts": 1}
+    out = cf.suggest(st, today=TODAY, fetch_chain=lambda t: (SPOT, CHAIN))
+    assert out["action"] == "wait" and out["adding"] is False and out["room"] == 0
+    # Both legs open: both are set aside and both count toward the max.
+    second = dict(opened, id="p2", strike=220, expiration=WEEKLY, date="2026-12-02T15:00:00Z")
+    camps = cf.campaigns([opened, second], {"IWM"})
+    assert len(camps) == 1 and [p["strike"] for p in camps[0]["open_puts"]] == [218.0, 220.0]
+    assert cf.open_contracts(camps[0]) == 2
+    assert cf.set_aside(camps)["total"] == 43800.0
+    st = {"metadata": {}, "executions": [opened, second]}
+    out = cf.suggest(st, today=TODAY, fetch_chain=lambda t: (SPOT, CHAIN))
+    assert out["action"] == "wait" and out["open_contracts"] == 2

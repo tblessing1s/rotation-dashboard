@@ -57,10 +57,11 @@ def check_cash_ready(today: date | None = None) -> dict | None:
     pic = cf.cash_for(state, camps)
     free = pic.get("spendable")
     per = price * LOT if price else None
-    secured = min(int(free // per), cf.max_contracts(state)) if (per and free is not None) else 0
+    cur = next((c for c in camps if c["ticker"] == fund and c.get("status") == "open"), None)
+    room = max(0, cf.max_contracts(state) - cf.open_contracts(cur))
+    secured = min(int(free // per), room) if (per and free is not None) else 0
     working = ((state.get("metadata") or {}).get("csp_entry_orders") or {}).values()
-    busy = any(c["ticker"] == fund and c.get("status") == "open" and c.get("open_put") for c in camps) \
-        or any(w.get("ticker") == fund for w in working)
+    busy = room == 0 or any(w.get("ticker") == fund for w in working)
     prev = (state.get("metadata") or {}).get(KEY)
     rec, push = cash_ready_step(prev, fund=fund, secured=secured, busy=busy, today=today)
     if rec != prev:
@@ -91,11 +92,9 @@ def _in_window(today: date, exp: date) -> bool:
 def expiry_plan(*, camps: list[dict], prices: dict[str, float | None], blocks_owned: dict[str, int],
                 today: date) -> list[dict]:
     """One plan per flywheel put in its last two days. PURE, advisory."""
+    import csp_flywheel as cf
     out = []
-    for c in camps:
-        p = c.get("open_put") if c.get("status") == "open" else None
-        if not p:
-            continue
+    for c, p in ((c, p) for c in camps for p in cf.open_legs(c)):
         try:
             exp = date.fromisoformat(str(p.get("expiration"))[:10])
         except ValueError:

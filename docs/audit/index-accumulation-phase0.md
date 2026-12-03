@@ -2100,3 +2100,13 @@ completed that week. `PremiumChart.jsx` under the Farm scoreboard: stacked bars 
 #338ced, calls #e76624 — validated on the dark surface), a dashed 4-week average, 🧱
 over weeks a block completed (not a second line — that would need a second axis), a
 tap tooltip and a table view.
+
+**More than one put per fund (2026-12-03).** Travis: "I am wanting to be able to add
+another put to EEM, but this is trying to have me do IEMG." The max-contracts setting
+is now per FUND: with a put open, the next block's fund is offered one more put (the
+Seed bed's "Add N more", the Cash card's "Add N FUND put") until its open contracts
+reach the max; only then does leftover cash spread to other funds. `campaigns` carries
+every open leg (`open_puts`; `open_put` stays the first), and the set-aside, put
+auto-roll, worthless-expiry recording, early-assignment watch and expiry-day plan walk
+all of them. A Schwab assignment row takes its contract count from the shares it
+reports, not from the fund's first open put.

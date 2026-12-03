@@ -549,7 +549,8 @@ def _finish(c: dict) -> dict:
     net = round(prem - fees - debit, 2)
     c.update({"premium_total": round(prem, 2), "commission_total": round(fees, 2),
               "debit_total": round(debit, 2), "net_premium": net,
-              "open_put": next((p for p in c["puts"] if p["outcome"] == "open"), None)})
+              "open_put": next((p for p in c["puts"] if p["outcome"] == "open"), None),
+              "open_puts": [p for p in c["puts"] if p["outcome"] == "open"]})
     if c["status"] == "assigned":
         shares = c.get("shares") or LOT
         c["adjusted_cost_basis"] = round(c["assigned_strike"] - net / shares, 4)
@@ -634,19 +635,29 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
     spendable = out["cash"]["spendable"]
     price = deed.get("price")
     est_cash_ok = (spendable >= price * LOT) if (spendable is not None and price) else None
-    action, why = decide_action(light, open_put, est_cash_ok)
-    out.update(action=action, why=why, current_campaign=current)
+    cap = max_contracts(state)
+    held = open_contracts(current)
+    room = max(0, cap - held)
+    # A put already open on the fund leaves room for more up to the operator's max
+    # contracts (on the fund): the suggestion is then one MORE put on the same fund.
+    adding = bool(open_put) and room > 0 and est_cash_ok is not False
+    action, why = decide_action(light, None if adding else open_put, est_cash_ok)
+    if adding:
+        why = (f"You have {held} {fund} contract{'s' if held != 1 else ''} working; your max is {cap}. "
+               + why)
+    out.update(action=action, why=why, current_campaign=current, adding=adding,
+               open_contracts=held, room=room)
+    if open_put:
+        try:
+            spot0, chain0 = (fetch_chain or _fetch_chain)(fund)
+            mid = quote_for(chain0, open_put["strike"], open_put["expiration"])
+        except Exception:  # noqa: BLE001 — the watch is best-effort
+            spot0, mid = price, None
+        out["early_assignment"] = early_assignment(
+            strike=open_put["strike"], expiration=open_put["expiration"], spot=spot0 or price, mid=mid,
+            today=today, ex_date=(out.get("ex_dividend") or {}).get("ex_date"),
+            dividend=dividend_amount(fund))
     if action == "wait":
-        if open_put:
-            try:
-                spot, chain = (fetch_chain or _fetch_chain)(fund)
-                mid = quote_for(chain, open_put["strike"], open_put["expiration"])
-            except Exception:  # noqa: BLE001 — the watch is best-effort
-                spot, mid = price, None
-            out["early_assignment"] = early_assignment(
-                strike=open_put["strike"], expiration=open_put["expiration"], spot=spot or price, mid=mid,
-                today=today, ex_date=(out.get("ex_dividend") or {}).get("ex_date"),
-                dividend=dividend_amount(fund))
         # spendable already has every open put's collateral set aside.
         out["more"] = more_puts(state, m, camps, pending, light, today, spendable, skip={fund},
                                 fetch_chain=fetch_chain)
@@ -659,13 +670,15 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
         out["chain_error"] = str(e)
         return out
     put, bp, err = build_put(fund, spot or price, contracts, use_cad, light, today, spendable,
-                             max_contracts(state), current)
+                             room if open_put else cap, current)
     out["buy_price"] = bp
     if not put:
         out["put"] = None
         out["chain_error"] = err
         return out
     out["put"] = put
+    if open_put:   # sized to the room left; the stepper still shows the fund's max
+        put["sizing"] = {**put["sizing"], "cap": cap, "held": held, "room": room}
     if put["cash_ok"] is False:
         out["action"], out["why"] = "need_cash", (
             f"One contract needs ${put['cash_per_contract']:,.0f} of cash; you have "
@@ -702,7 +715,7 @@ def more_puts(state: dict, metrics: dict, camps: list[dict], pending: list[dict]
     if free is None or free <= 0:
         return []
     deck = {f["ticker"] for g in fund_deck.fund_sets(state) for f in g["funds"]}
-    busy = {c["ticker"] for c in camps if c.get("status") == "open" and c.get("open_put")}
+    busy = {c["ticker"] for c in camps if open_legs(c)}
     busy |= {str(a.get("ticker") or "").upper() for a in pending or []}
     cap = max_contracts(state)
     out: list[dict] = []
@@ -783,13 +796,27 @@ CHAIN_TTL_SECONDS = 30
 _chain_cache: dict[str, tuple[float, tuple]] = {}
 
 
+def open_legs(camp: dict) -> list[dict]:
+    """Every open put of an open campaign (a fund can carry more than one, up to
+    the operator's max contracts). PURE."""
+    if camp.get("status") != "open":
+        return []
+    legs = camp.get("open_puts")
+    if legs is None:
+        legs = [camp["open_put"]] if camp.get("open_put") else []
+    return list(legs)
+
+
+def open_contracts(camp: dict | None) -> int:
+    return sum(int(p.get("contracts") or 0) for p in open_legs(camp or {}))
+
+
 def set_aside(camps: list[dict], working: list[dict] | None = None) -> dict:
     """Cash securing the flywheel's puts: each open put (strike × 100 × contracts)
     plus each one-tap entry still working at Schwab (its unfilled contracts). PURE."""
     items = []
     for c in camps:
-        p = c.get("open_put") if c.get("status") == "open" else None
-        if p:
+        for p in open_legs(c):
             n = int(p.get("contracts") or 0)
             items.append({"ticker": c["ticker"], "strike": float(p["strike"]), "contracts": n,
                           "expiration": p.get("expiration"), "kind": "open",
@@ -879,7 +906,7 @@ def _fetch_chain(ticker: str, fresh: bool = False):
 def flywheel_stage(camps: list[dict], fund: str | None, blocks_owned: int) -> str:
     """Where the wheel is for display: cash → put → shares → calls."""
     cur = next((c for c in camps if c["ticker"] == fund and c["status"] == "open"), None)
-    if cur and cur.get("open_put"):
+    if cur and open_legs(cur):
         return "put"
     if blocks_owned:
         return "calls"
