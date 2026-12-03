@@ -368,3 +368,20 @@ def test_validate_roll_quotes_reasons():
     assert r and "A" in r[0]
     r = op.validate_roll_quotes(None, good, close_symbol="A", new_symbol="B")
     assert r and "no quote" in r[0]
+
+
+def test_min_net_credit_floor_refuses_a_thin_credit(store, monkeypatch):
+    """An unattended roll (call_autoroll) carries min_net_credit: live mids paying
+    less than the floor refuse construction — nothing is sent."""
+    _seed()
+    fake = FakeClient(quotes={"ON_OLD": _q(2.50), "ON_NEW": _q(2.53)})
+    _go_live(monkeypatch, fake)
+    with pytest.raises(ValueError, match="credit floor"):
+        executor.execute(_payload(ref="cor_floor", close_price_per_share=2.50, premium_per_share=2.53,
+                                  min_net_credit=0.05))
+    assert fake.sent == []
+    ok = FakeClient(quotes={"ON_OLD": _q(2.50), "ON_NEW": _q(2.80)})
+    _go_live(monkeypatch, ok)
+    executor.execute(_payload(ref="cor_floor_ok", close_price_per_share=2.50, premium_per_share=2.80,
+                              min_net_credit=0.05))
+    assert len(ok.sent) == 1

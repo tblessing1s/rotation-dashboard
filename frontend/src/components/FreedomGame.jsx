@@ -15,6 +15,7 @@ import IndexRollAdvice from "./IndexRollAdvice.jsx";
 import IndexShadow from "./IndexShadow.jsx";
 import { FundCardProvider, FundLink } from "./FundCard.jsx";
 import CspPanel from "./CspPanel.jsx";
+import CallAutoRoll from "./CallAutoRoll.jsx";
 import Scoreboard from "./Scoreboard.jsx";
 
 // The Cashflow game (index accumulation, Step 7). Blocks are how you get out of
@@ -467,6 +468,7 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate, onOpen
           <CspPanel onOpenTicket={leave(onOpenTicket)} onChanged={reload} onFirstCall={(ticker) => setCallReq({ kind: "first", ticker })} />
         </Panel>
         <Panel id="farm-field" title="🌾 The Option Field — blocks & covered calls">
+          <CallAutoRoll />
           <OptionField field={g.field}
                        onRoll={(action, ticker, p) => (ONE_TAP.has(p?.status)
                          ? setCallReq({ kind: "roll", ticker, strike: p.strike, expiration: p.expiration })

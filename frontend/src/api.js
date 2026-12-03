@@ -603,6 +603,10 @@ export const api = {
   placeCspEntry: (t) => request("/api/index/csp/entry", { method: "POST", body: JSON.stringify(t) }),
   cancelCspEntry: (entryId) =>
     request("/api/index/csp/entry/cancel", { method: "POST", body: JSON.stringify({ entry_id: entryId }) }),
+  // Covered-call auto-roll at capture: its grant + status (real orders when on).
+  callAutoroll: () => request("/api/index/calls/autoroll"),
+  setCallAutoroll: (enabled) =>
+    request("/api/index/calls/autoroll", { method: "POST", body: JSON.stringify({ enabled }) }),
   cspAutoroll: () => request("/api/index/csp/autoroll"),
   setCspAutoroll: (enabled) =>
     request("/api/index/csp/autoroll", { method: "POST", body: JSON.stringify({ enabled }) }),

@@ -2077,3 +2077,17 @@ next round #1–#3).** `flywheel_nudges.py`, zero authority.
   shares, blocks after, adjusted basis, Monday's first calls); more than 1% above:
   likely expires (premium kept, cash freed, next week's put); within 1%: too close to
   call (both). A 📅 card per put and a badge on the Farm's Puts stage.
+
+**Covered-call auto-roll (2026-12-03, flywheel next round #4).** `call_autoroll.py` —
+the second place the flywheel places REAL orders unattended, behind its OWN grant
+(`call_autoroll_enabled`, default off, Option Field switch) + the Autopilot master
+switch + live trading + index mode + 9:45–15:45 ET. It rolls only calls the index
+roll rules call DUE because their time value is captured (never scheduled,
+ex-dividend, defensive, hold/pause/escalate — those stay one-tap). The order is the
+one-tap ticket (`call_ticket.ticket`) sent through the ordinary `executor.execute`
+roll path (one two-leg order at the live mids, every gate) with `min_net_credit`
+$0.05: `_place_live_roll` refuses if the live mids pay less, and still refuses a
+credit→debit flip. One attempt per call per 30 min; never while the fund has an
+order working; the stale-order sweep cancels an unfilled one and
+`settle_pending_orders` books a fill. Each placement is pushed; the last ten
+attempts show under the switch.

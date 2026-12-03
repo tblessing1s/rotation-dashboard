@@ -6220,6 +6220,11 @@ def _place_live_roll(payload, ticker, contracts, stock_price, price_source):
         _, staged_dir = order_pricing.net_credit_debit(staged_close, staged_open)
         order_pricing.assert_direction(order_type, staged_dir)
     signed_net = float(abs_net) if order_type == order_pricing.NET_CREDIT else -float(abs_net)
+    # An unattended roll (call_autoroll) carries a credit floor: the live mids
+    # must still pay at least that, else nothing is sent.
+    if payload.get("min_net_credit") is not None and signed_net < float(payload["min_net_credit"]):
+        raise ValueError(f"Refusing the roll — live net {signed_net:+.2f}/share is under the "
+                         f"${float(payload['min_net_credit']):.2f} credit floor")
     order = schwab_api.build_roll_order(
         contracts, close_symbol, open_symbol, signed_net, order_type=order_type)
 

@@ -806,6 +806,14 @@ def _maybe_csp_autoroll(now: datetime) -> None:
         except Exception as e:  # noqa: BLE001 — never kill the scheduler thread
             logger.error("csp auto-roll failed for account %s: %s", _account_label(account_id), e)
         try:
+            # Covered calls due at their capture point: credit rolls (only when granted).
+            import call_autoroll
+            for r in call_autoroll.run(now):
+                if r.get("result") != "skip":
+                    logger.info("call auto-roll (%s): %s", _account_label(account_id), r)
+        except Exception as e:  # noqa: BLE001
+            logger.error("call auto-roll failed for account %s: %s", _account_label(account_id), e)
+        try:
             # One-tap put entries the operator placed: book fills, walk the price.
             import csp_entry
             for r in csp_entry.run(now):
