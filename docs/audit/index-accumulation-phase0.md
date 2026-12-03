@@ -2124,3 +2124,35 @@ funds, and the 18-block plan is a goal, not a limit.
 stops at three: leftover cash reaches every deck fund it secures a contract of, in
 allocation order. Each fund still gets one put (its contracts on one order); a
 fund with a put open is skipped in the spread (the next block's fund gets "Add").
+
+**Why new money may not count yet (2026-12-03).** Travis: "I moved money to my
+schwab account it didn't update my cash to be able to use." The Farm's Cash card now
+shows the Schwab account it read (last four digits), a pending deposit
+(`pendingDeposits`) and unsettled cash (`unsettledCash`) from `cash_fields`, and a
+warning when the Schwab read failed and the last saved cash was used instead
+(`cash_picture(error=…)`). Free cash still counts only what Schwab says is available
+to trade.
+
+**One put booked twice (2026-12-03).** Travis: "This is saying that I have 4 CSPs
+but I only did 3." The scheduler's minute tick and the UI's poll could both book the
+same one-tap fill. The already-booked check and the booking now run under
+`csp_entry._BOOK_LOCK` (one gunicorn process, threads). A fill already booked twice
+shows in the Seed bed (`duplicate_fills`: booked contracts above the order's size in
+the order journal; an order the journal doesn't know is never flagged) with one tap
+to void the newest extra (POST /api/index/csp/duplicates/remove, a soft void
+that can be restored from History).
+
+**The Bank and Freedom count the puts (2026-12-03).** Travis: "I have this in the bank,
+also can this entire freedom include CSP." Three fixes:
+- Ingestion keyed a put sale as a call sale, so booked flywheel puts showed as "index
+  trades the game hasn't counted". `_leg_action` is now put-aware and
+  `existing_execution_keys` includes `put_opened`/`put_closed`. `adopt_broker_trade`
+  refuses any PUT leg, because it would have booked a short call.
+- The Bank's Free to build (`index_sync.status`) uses the Farm's `cash_picture`, so the
+  put collateral is set aside there too, unless Schwab already holds it back. The Bank
+  shows it as a "🔒 For your puts" tile.
+- Freedom's passive income adds put premium (`index_metrics.weekly_put_income`: net
+  premium in the week sold, a buy-back's debit in the week closed) as a trailing
+  8-week average, `put_income.monthly`; the weekly inflow counts it too. Because it is
+  a trailing average, it ramps up over the first 8 weeks. The Statement shows it as
+  "Put income (CSPs, 8-wk avg)".

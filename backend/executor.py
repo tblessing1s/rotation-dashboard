@@ -1335,6 +1335,14 @@ def adopt_broker_trade(proposal_id: str, stock_price=None) -> dict:
         raise ValueError(
             f"proposal {proposal_id} is already booked in state — refusing to duplicate it. "
             "Run reconciliation to verify against the broker.")
+    # Put legs are the CSP flywheel's and are booked by its own lifecycle; this
+    # path only knows calls, LEAPs and shares, and used to book a sold put as a
+    # short CALL. Refuse rather than mislabel it.
+    if any(l.get("asset_type") == "OPTION" and l.get("put_call") == ingest.reconcile.PUT for l in legs):
+        raise ValueError(
+            f"proposal {proposal_id} is a PUT trade — puts aren't adopted here (this path would book "
+            "it as a covered call). If the app placed it, it's already in your log; otherwise log it "
+            "from the Farm's Seed bed.")
     # A multi-leg out-of-band order (e.g. a manual roll) is booked as one linked
     # logical action so it lands in the roll ledger like an atomic roll.
     roll_group_id = _next_roll_id(state) if len(legs) > 1 else None

@@ -579,6 +579,16 @@ def _leg_action(leg: dict) -> str | None:
         return None
     buying = (leg.get("amount") or 0) > 0
     closing = leg.get("position_effect") == "CLOSING" or _instruction_of(leg) in _CLOSING
+    if leg.get("put_call") == reconcile.PUT:
+        # Puts are the CSP flywheel's: a sold put is put_opened, its buy-back
+        # put_closed — never a short CALL (sell_short), which is what a put leg
+        # used to match against, so a booked put never matched and was offered
+        # for adoption again.
+        if closing and buying:
+            return "put_closed"
+        if not closing and not buying:
+            return "put_opened"
+        return None
     if closing:
         return "close_short" if buying else "close_leap"
     return "buy_leap" if buying else "sell_short"
@@ -609,6 +619,12 @@ def existing_execution_keys(state: dict) -> dict[tuple, int]:
     for e in state.get("executions") or []:
         action = e.get("action")
         if action in ("sell_short", "close_short", "buy_leap", "close_leap"):
+            k = _exec_key(e.get("ticker"), action, e.get("strike"),
+                          e.get("expiration"), e.get("contracts"))
+        elif action in ("put_opened", "put_closed"):
+            # A voided entry (a duplicate removed) is no longer a booking.
+            if e.get("excluded") or (action == "put_closed" and e.get("reason") == "expired_worthless"):
+                continue                     # an expiry is no trade on the feed
             k = _exec_key(e.get("ticker"), action, e.get("strike"),
                           e.get("expiration"), e.get("contracts"))
         elif action in ("buy_shares", "sell_shares"):

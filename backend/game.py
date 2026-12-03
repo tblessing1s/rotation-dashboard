@@ -805,6 +805,7 @@ def view(state: dict | None = None, today: date | None = None) -> dict:
                                        for f in funds.values()), 2),
             "dividends_monthly": round(sum((f.get("monthly_dividend_per_block") or 0) * f["blocks_owned"]
                                            for f in funds.values()), 2),
+            "puts_monthly": (metrics.get("put_income") or {}).get("monthly", 0.0),
             "target_monthly": fr.get("gross_monthly_target"),
             "gap_monthly": fr.get("gap_monthly"),
             "blocks": [{"ticker": t, "blocks": f["blocks_owned"], "monthly_per_block": f["monthly_per_block"]}

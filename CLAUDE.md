@@ -178,7 +178,7 @@ Match the surrounding style; don't introduce a linter unless asked.
   broker_order_id; never twice per order id — the check and the booking run under
   `csp_entry._BOOK_LOCK`, since the two pollers can land together) — by the scheduler's minute tick
   and the UI's poll. A fill booked for more contracts than its order (from before the lock) shows in the
-  Seed bed (`csp_entry.duplicate_fills`, order size from the order journal) with one tap to void the extra. After an ASSIGNMENT the
+  Seed bed (`csp_entry.duplicate_fills`, order size from the order journal) with one tap to void the extra. Ingestion matches booked puts (`put_opened`/`put_closed` in `existing_execution_keys`), and `executor.adopt_broker_trade` refuses any PUT leg (it would book a call). The Bank's Free to build uses the same `cash_picture` (`index_sync.status`), and Freedom's passive income counts put premium as a trailing 8-week average (`index_metrics.weekly_put_income`, `put_income`). After an ASSIGNMENT the
   index roll rules' call strike floor uses the ADJUSTED basis (lot cost −
   assigned campaigns' put premium, `csp_flywheel.put_credit`), and every block
   without a call gets a first-call suggestion (`index_roll_rules.first_call`:
