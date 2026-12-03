@@ -89,3 +89,17 @@ def test_other_tickers_and_nothing_yet():
     st = _st([_buy("AAPL", 100, "2026-06-01", 190)])
     s = sb.scoreboard(st, ["IWM"], {}, TODAY)
     assert s["blocks"] == [] and s["funds"] == [] and s["totals"]["weeks_per_block"] is None
+
+
+def test_weekly_premium_series():
+    from datetime import date as d
+    import index_scoreboard as sb2
+    camps = [{"ticker": "IWM", "puts": [
+        {"opened": "2026-11-17", "premium": 250.0, "commission": 1.0, "debit": 50.0, "closed": "2026-11-25"},
+        {"opened": "2026-11-25", "premium": 200.0, "commission": 1.0, "debit": 0.0, "closed": None}]}]
+    calls = [(d(2026, 12, 1), 60.0), (d(2026, 11, 3), 99.0)]
+    w = sb2.weekly(camps, calls, [d(2026, 12, 2)], d(2026, 12, 3), n=3)
+    assert [x["week"] for x in w] == ["2026-11-16", "2026-11-23", "2026-11-30"]
+    assert [x["puts"] for x in w] == [249.0, 149.0, 0.0]          # debit lands on its close day
+    assert [x["calls"] for x in w] == [0.0, 0.0, 60.0]            # week of 11-03 is outside the window
+    assert w[-1]["blocks"] == 1 and w[-1]["current"] and w[-1]["avg4"] == round((249 + 149 + 60) / 3, 2)

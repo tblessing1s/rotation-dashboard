@@ -2050,3 +2050,53 @@ coming in covers the shortfall — weeks = shortfall ÷ the trailing weekly infl
 that week, and the paydays before it at the paycheck cadence (median gap of the last
 paycheck dates). "Cash idle 20 days. 2 more paychecks → first IWM put ~Dec 18." It is
 shown on the Cash card and carried into the Saturday recap's Monday line.
+
+**Cash set aside for puts (2026-12-03, Travis).** A cash-secured put ties up strike ×
+100 × contracts until it closes, rolls or is assigned. `csp_flywheel.set_aside` counts
+it for every open flywheel put and every one-tap entry still working at Schwab, and
+`cash_picture` takes it off before anything is sized: free = cash − set aside − call
+reserve. Schwab's cash available for trading may already hold that cash back; when
+`cashBalance − cashAvailableForTrading` covers the set-aside it is not subtracted
+again (`held_by_broker`). The manual cash value always has it subtracted — before
+this, an open put's collateral counted as free there. One helper (`cash_for`) feeds
+the Seed bed suggestion, the leftover-cash puts, auto-roll's extra-collateral check
+and the Farm Cash card, which shows Cash − 🔒 for N puts − Reserve = Free.
+
+**Cash-ready push, assignment → first call, expiry-day plan (2026-12-03, flywheel
+next round #1–#3).** `flywheel_nudges.py`, zero authority.
+* Cash ready: every 15 min, 8:00–20:00 ET weekdays, index mode, the scheduler checks
+  whether free cash (after the puts' set-aside and the call reserve) secures one
+  contract of the next block's put. The first time it does, one push ("Your cash now
+  secures 1 IWM put"); it re-arms only when the cash drops below a contract or a put
+  is sold/working, or the next block's fund changes (`metadata.flywheel_cash_ready`).
+* Assignment → first call: confirming a Schwab-reported assignment (Seed bed or 📬
+  card, "Confirm & sell its first call") opens the one-tap first-call ticket for that
+  fund right away; the operator still confirms the call.
+* Expiry-day plan: on a flywheel put's last two days (Thu + Fri for a weekly),
+  `expiry_plan` reads the price vs the strike — in the money: likely assigned (+N×100
+  shares, blocks after, adjusted basis, Monday's first calls); more than 1% above:
+  likely expires (premium kept, cash freed, next week's put); within 1%: too close to
+  call (both). A 📅 card per put and a badge on the Farm's Puts stage.
+
+**Covered-call auto-roll (2026-12-03, flywheel next round #4).** `call_autoroll.py` —
+the second place the flywheel places REAL orders unattended, behind its OWN grant
+(`call_autoroll_enabled`, default off, Option Field switch) + the Autopilot master
+switch + live trading + index mode + 9:45–15:45 ET. It rolls only calls the index
+roll rules call DUE because their time value is captured (never scheduled,
+ex-dividend, defensive, hold/pause/escalate — those stay one-tap). The order is the
+one-tap ticket (`call_ticket.ticket`) sent through the ordinary `executor.execute`
+roll path (one two-leg order at the live mids, every gate) with `min_net_credit`
+$0.05: `_place_live_roll` refuses if the live mids pay less, and still refuses a
+credit→debit flip. One attempt per call per 30 min; never while the fund has an
+order working; the stale-order sweep cancels an unfilled one and
+`settle_pending_orders` books a fill. Each placement is pushed; the last ten
+attempts show under the switch.
+
+**Weekly premium chart (2026-12-03, flywheel next round #5).** `index_scoreboard.weekly`
+(zero authority, display only) buckets the last 16 weeks Monday-keyed: puts net of
+commission on the day opened (a buy-back debit on the day closed), calls as realized
+`close_short` amounts; `avg4` is the trailing 4-week mean, `blocks` the blocks
+completed that week. `PremiumChart.jsx` under the Farm scoreboard: stacked bars (puts
+#338ced, calls #e76624 — validated on the dark surface), a dashed 4-week average, 🧱
+over weeks a block completed (not a second line — that would need a second axis), a
+tap tooltip and a table view.

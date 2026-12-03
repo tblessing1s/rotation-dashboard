@@ -210,7 +210,7 @@ def test_game_modules_are_never_imported_by_the_decision_path():
         import re
         for name in ("game", "index_achievements", "index_income", "index_sync", "index_forecast",
                      "csp_flywheel", "csp_autoroll", "csp_outcomes", "index_scoreboard", "csp_shadow",
-                     "index_recap", "call_ticket"):
+                     "index_recap", "call_ticket", "flywheel_nudges"):
             assert not re.search(rf"^\s*(import|from)\s+{name}\b", src, re.M), (mod, name)
             assert not re.search(rf"^\s*import\s+[\w ,]*\b{name}\b", src, re.M), (mod, name)
 

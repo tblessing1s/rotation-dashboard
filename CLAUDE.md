@@ -141,7 +141,11 @@ Match the surrounding style; don't introduce a linter unless asked.
   (`market_calendar.entry_weekly_expiration`: Mon–Wed this week's weekly,
   Thursday or later next week's; also the first-call suggestion and, in index
   mode, the call ticket's default week; rolls are not entries) — sized to as many contracts as free cash
-  above the call reserve secures, capped by the operator's max
+  above the call reserve secures (free = cash − SET ASIDE − reserve:
+  `csp_flywheel.cash_for` / `cash_picture` set aside strike × 100 × contracts for
+  every open flywheel put and working one-tap entry, unless Schwab's
+  cashBalance − cashAvailableForTrading shows it already holds that cash back —
+  never subtracted twice; the Farm Cash card shows the breakdown), capped by the operator's max
   (`csp_flywheel.max_contracts`, default 2, Seed bed stepper), all on ONE put
   that auto-roll moves together (the new strike's extra collateral must fit
   n times); cash left after that put spreads to other deck funds, one put each in
@@ -203,7 +207,7 @@ Match the surrounding style; don't introduce a linter unless asked.
   snapped to the live chain (read-only) — and the operator's confirm sends its
   payload through the ordinary `/api/execute` path (roll_short / sell_short; live
   re-pricing, every gate), whose `order_status` / `settle_pending_orders` books the
-  fill automatically. SATURDAY RECAP (`index_recap.py`, zero authority):
+  fill automatically. CALL AUTO-ROLL (`call_autoroll.py`, REAL orders, own grant `call_autoroll_enabled` default off + Autopilot + live + index + 9:45–15:45 ET): calls the rules call due because their time value is CAPTURED roll via the same ticket through `executor.execute` with `min_net_credit` 0.05 (refused at send time below it); one try per call per 30 min, never with an order working on the fund. FLYWHEEL NUDGES (`flywheel_nudges.py`, zero authority): one push when free cash first secures a contract of the next block's put (re-arms when it drops below / a put is sold); an expiry-day plan per put on its last two days (likely assigned / expires / too close, 📅 card + Puts-stage badge); confirming an assignment opens its first-call ticket. SATURDAY RECAP (`index_recap.py`, zero authority):
   from 9:00 ET each Saturday, once per account per week, one push + a 📬 card
   (Sat–Mon) — the scoreboard cut at this Friday minus the one cut at last Friday
   (premium puts/calls, blocks gained, % paid per fund, free shares) plus Monday's
@@ -212,7 +216,7 @@ Match the surrounding style; don't introduce a linter unless asked.
   and attributes premium to them — an assigned campaign's net put premium to the
   shares it delivered, each realized call split across the blocks held that day —
   for % of each block paid by premium, weeks per block and "free shares"
-  (all premium ÷ today's price). The SHADOW CHECK (`csp_shadow.py`, Seed bed, zero
+  (all premium ÷ today's price), plus `weekly` — 16 weeks of puts/calls premium, a 4-week average and blocks completed, drawn by `PremiumChart.jsx` under it. The SHADOW CHECK (`csp_shadow.py`, Seed bed, zero
   authority) replays the 80% roll point (vs 50/65/90/hold) and the light ladder
   (vs flat 0.30/0.45/0.50) over the fund's last year: lights recomputed from
   SPY via `regime_genius.compute_trace`, Black–Scholes prices (IV = realized ×

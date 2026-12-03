@@ -163,7 +163,7 @@ def test_inbox_offers_one_tap_confirm_for_a_reported_assignment(book):
     metrics = {"next_block": {"target": "IWM"}, "blocks_owned_total": 0, "funds": {"IWM": {"price": 503.0}}}
     cards = game._csp_cards(log.load_state(), metrics, "red", 60000.0, TODAY)
     assert cards[0]["cta"] == {"type": "adopt_assignment", "transaction_id": "C3", "ticker": "IWM",
-                               "label": "Confirm the assignment"}
+                               "label": "Confirm & sell its first call"}
     # The "how did it end?" card is not ALSO shown for the same fund.
     assert not any("how did it end" in c["title"] for c in cards)
 

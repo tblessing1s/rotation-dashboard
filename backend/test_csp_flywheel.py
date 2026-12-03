@@ -451,3 +451,35 @@ def test_leftover_cash_spreads_puts_across_the_deck(tmp_path, monkeypatch):
     monkeypatch.setattr(account_gate, "resolve_operating_cash", lambda st: {"amount": 15000.0, "source": "schwab"})
     out = cf.suggest(st, today=TODAY, fetch_chain=lambda t: chains(t))
     assert out["action"] == "need_cash" and "more" not in out
+
+
+# --- cash set aside for the puts --------------------------------------------------------
+CAMPS = [{"ticker": "IWM", "status": "open", "open_put": {"strike": 220.0, "contracts": 2, "expiration": WEEKLY}},
+         {"ticker": "XLF", "status": "assigned", "open_put": None},
+         {"ticker": "DIA", "status": "open", "open_put": None}]
+WORKING = [{"ticker": "XLF", "strike": 50.0, "contracts": 1, "order_id": "O1"},
+           {"ticker": "DIA", "strike": 100.0, "contracts": 1, "order_id": "O2", "canceling": True}]
+
+
+def test_set_aside_counts_open_puts_and_working_entries():
+    a = cf.set_aside(CAMPS, WORKING)
+    assert a["total"] == 44000.0 + 5000.0
+    assert [(i["ticker"], i["kind"]) for i in a["items"]] == [("IWM", "open"), ("XLF", "working")]
+
+
+def test_cash_picture_subtracts_the_collateral_once():
+    aside = cf.set_aside(CAMPS, WORKING)                               # $49,000
+    # Manual cash: the collateral comes off here.
+    m = cf.cash_picture(amount=60000.0, source="manual", reserve=2000.0, aside=aside)
+    assert (m["total"], m["set_aside"], m["spendable"], m["held_by_broker"]) == (60000.0, 49000.0, 9000.0, False)
+    # Schwab already holds it back (cash 60k, available 11k): not subtracted twice.
+    s = cf.cash_picture(amount=11000.0, source="schwab", reserve=2000.0, aside=aside,
+                        fields={"cashBalance": 60000.0, "cashAvailableForTrading": 11000.0})
+    assert (s["total"], s["spendable"], s["held_by_broker"]) == (60000.0, 9000.0, True)
+    # Schwab NOT holding it (available == balance): subtract it here.
+    n = cf.cash_picture(amount=60000.0, source="schwab", reserve=2000.0, aside=aside,
+                        fields={"cashBalance": 60000.0, "cashAvailableForTrading": 60000.0})
+    assert n["spendable"] == 9000.0 and not n["held_by_broker"]
+    # Short after the set-aside: never negative.
+    assert cf.cash_picture(amount=40000.0, source="manual", reserve=0.0, aside=aside)["spendable"] == 0.0
+    assert cf.cash_picture(amount=None, source="manual", reserve=0.0, aside=aside)["spendable"] is None

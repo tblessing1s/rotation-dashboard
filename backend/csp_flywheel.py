@@ -630,12 +630,8 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
     use_cad = cadence if (cadence == "monthly" or weeklies) else "monthly"
     out["cadence"] = use_cad
     out["ex_dividend"] = ex_dividend(fund, today)
-    import account_gate
-    cash = account_gate.resolve_operating_cash(state)
-    reserve = float(strategy_mode.position_management_reserve(state))
-    spendable = max(0.0, float(cash.get("amount") or 0) - reserve) if cash.get("amount") is not None else None
-    out["cash"] = {"amount": cash.get("amount"), "source": cash.get("source"),
-                   "reserve": round(reserve, 2), "spendable": round(spendable, 2) if spendable is not None else None}
+    out["cash"] = cash_for(state, camps)
+    spendable = out["cash"]["spendable"]
     price = deed.get("price")
     est_cash_ok = (spendable >= price * LOT) if (spendable is not None and price) else None
     action, why = decide_action(light, open_put, est_cash_ok)
@@ -651,7 +647,7 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
                 strike=open_put["strike"], expiration=open_put["expiration"], spot=spot or price, mid=mid,
                 today=today, ex_date=(out.get("ex_dividend") or {}).get("ex_date"),
                 dividend=dividend_amount(fund))
-        # Cash Schwab reports is already net of the open put's collateral.
+        # spendable already has every open put's collateral set aside.
         out["more"] = more_puts(state, m, camps, pending, light, today, spendable, skip={fund},
                                 fetch_chain=fetch_chain)
         return out
@@ -785,6 +781,79 @@ def build_put(fund: str, spot: float | None, contracts: list[dict], cadence: str
 
 CHAIN_TTL_SECONDS = 30
 _chain_cache: dict[str, tuple[float, tuple]] = {}
+
+
+def set_aside(camps: list[dict], working: list[dict] | None = None) -> dict:
+    """Cash securing the flywheel's puts: each open put (strike × 100 × contracts)
+    plus each one-tap entry still working at Schwab (its unfilled contracts). PURE."""
+    items = []
+    for c in camps:
+        p = c.get("open_put") if c.get("status") == "open" else None
+        if p:
+            n = int(p.get("contracts") or 0)
+            items.append({"ticker": c["ticker"], "strike": float(p["strike"]), "contracts": n,
+                          "expiration": p.get("expiration"), "kind": "open",
+                          "collateral": round(float(p["strike"]) * LOT * n, 2)})
+    for w in working or []:
+        n = max(0, int(w.get("contracts") or 0))
+        if n and w.get("order_id") and not w.get("canceling"):
+            items.append({"ticker": w["ticker"], "strike": float(w["strike"]), "contracts": n,
+                          "expiration": w.get("expiration"), "kind": "working",
+                          "collateral": round(float(w["strike"]) * LOT * n, 2)})
+    return {"total": round(sum(i["collateral"] for i in items), 2), "items": items}
+
+
+def cash_picture(*, amount: float | None, source: str | None, reserve: float, aside: dict,
+                 fields: dict | None = None) -> dict:
+    """Cash for the flywheel, with the puts' collateral SET ASIDE. PURE.
+
+    ``amount`` is the operating cash (Schwab's cash available for trading, else
+    the manual value). Schwab may already hold back cash securing a short put —
+    then cashBalance − cashAvailableForTrading covers the collateral and nothing
+    is subtracted twice; otherwise (the manual value, or Schwab not holding it)
+    the collateral comes off here. free = cash − set aside − call reserve."""
+    out = {"amount": amount, "source": source, "reserve": round(reserve, 2),
+           "set_aside": aside["total"], "set_aside_items": aside["items"], "held_by_broker": False,
+           "total": amount, "spendable": None}
+    if amount is None:
+        return out
+    f = fields or {}
+    bal, avail = f.get("cashBalance"), f.get("cashAvailableForTrading")
+    held = (source == "schwab" and aside["total"] > 0 and bal is not None and avail is not None
+            and bal - avail >= aside["total"] * 0.99)
+    if held:
+        out.update(held_by_broker=True, total=round(bal, 2))
+        free = amount
+    else:
+        out["total"] = round(amount, 2)
+        free = amount - aside["total"]
+    out["spendable"] = round(max(0.0, free - reserve), 2)
+    out["after_set_aside"] = round(free, 2)
+    return out
+
+
+def cash_for(state: dict, camps: list[dict] | None = None) -> dict:
+    """The live cash picture for this book (Schwab when connected)."""
+    import account_gate
+    import fund_deck
+    import logging_handler as log
+    import strategy_mode
+    cash = account_gate.resolve_operating_cash(state)
+    reserve = float(strategy_mode.position_management_reserve(state))
+    if camps is None:
+        tickers = {f["ticker"] for g in fund_deck.fund_sets(state) for f in g["funds"]}
+        camps = campaigns(log.derived_executions(state), tickers)
+    working = list(((state.get("metadata") or {}).get("csp_entry_orders") or {}).values())
+    fields = {}
+    if cash.get("source") == "schwab":
+        try:
+            import data_handler
+            fields = data_handler.broker_client().cash_fields()
+        except Exception:  # noqa: BLE001 — without them the collateral is subtracted here
+            fields = {}
+    amt = float(cash["amount"]) if cash.get("amount") is not None else None
+    return cash_picture(amount=amt, source=cash.get("source"), reserve=reserve,
+                        aside=set_aside(camps, working), fields=fields)
 
 
 def _fetch_chain(ticker: str, fresh: bool = False):

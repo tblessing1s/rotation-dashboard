@@ -15,6 +15,8 @@ import IndexRollAdvice from "./IndexRollAdvice.jsx";
 import IndexShadow from "./IndexShadow.jsx";
 import { FundCardProvider, FundLink } from "./FundCard.jsx";
 import CspPanel from "./CspPanel.jsx";
+import CallAutoRoll from "./CallAutoRoll.jsx";
+import PremiumChart from "./PremiumChart.jsx";
 import Scoreboard from "./Scoreboard.jsx";
 
 // The Cashflow game (index accumulation, Step 7). Blocks are how you get out of
@@ -32,6 +34,7 @@ const KIND = {
   celebrate: { icon: "★", tone: "border-amber-500/70" },
   csp: { icon: "🌱", tone: "border-emerald-500/70" },
   recap: { icon: "🗞️", tone: "border-sky-500/70" },
+  expiry: { icon: "📅", tone: "border-amber-400/70" },
 };
 
 function Gauge({ f }) {
@@ -100,7 +103,7 @@ function DecisionCards({ cards, onOpenTicket, onRoll, onNavigate, onScene, onAdo
       onScene?.(cta.scene);
     } else if (cta.type === "adopt_assignment") {
       setBusy(cta.transaction_id); setErr(null);
-      Promise.resolve(onAdopt?.(cta.transaction_id))
+      Promise.resolve(onAdopt?.(cta.transaction_id, cta.ticker))
         .catch((e) => setErr(e.message)).finally(() => setBusy(null));
     }
   };
@@ -457,15 +460,19 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate, onOpen
       <div className="space-y-3">
         <SceneTitle icon="🌾" title="The Farm"
                     sub="Where you act: the scoreboard, what's at each stage of the flywheel, then the puts and the calls." />
-        <Panel title="🏁 Flywheel scoreboard"><Scoreboard s={g.scoreboard} /></Panel>
+        <Panel title="🏁 Flywheel scoreboard">
+          <Scoreboard s={g.scoreboard} />
+          {g.scoreboard?.weekly && <div className="mt-2"><PremiumChart weeks={g.scoreboard.weekly} /></div>}
+        </Panel>
         <Panel title="🛞 Your flywheel"
                right={g.flywheel?.actions ? <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[11px] font-bold text-slate-950">{g.flywheel.actions} to do</span> : null}>
           <FlywheelStages f={g.flywheel} stage={g.csp?.stage} fund={g.csp?.fund} scoreboard={g.scoreboard} />
         </Panel>
         <Panel id="farm-seedbed" title="🌱 Seed bed — cash → a put">
-          <CspPanel onOpenTicket={leave(onOpenTicket)} onChanged={reload} />
+          <CspPanel onOpenTicket={leave(onOpenTicket)} onChanged={reload} onFirstCall={(ticker) => setCallReq({ kind: "first", ticker })} />
         </Panel>
         <Panel id="farm-field" title="🌾 The Option Field — blocks & covered calls">
+          <CallAutoRoll />
           <OptionField field={g.field}
                        onRoll={(action, ticker, p) => (ONE_TAP.has(p?.status)
                          ? setCallReq({ kind: "roll", ticker, strike: p.strike, expiration: p.expiration })
@@ -603,7 +610,7 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate, onOpen
         {(g.cards.length > 0 || !g.deposits?.length) && (
           <DecisionCards cards={g.cards} onOpenTicket={leave(onOpenTicket)} onRoll={leave(onAction)}
                          onNavigate={leave(onNavigate)} onScene={(id) => { setInbox(false); setScene(id); }}
-                         onAdopt={async (tid) => { await api.adoptCspAssignment(tid); reload(); }} />
+                         onAdopt={async (tid, ticker) => { await api.adoptCspAssignment(tid); reload(); if (ticker) setCallReq({ kind: "first", ticker }); }} />
         )}
       </TurnSheet>
     </FundCardProvider>

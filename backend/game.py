@@ -413,7 +413,8 @@ def flywheel_stages(*, cash: float | None, reserve: float | None, spendable: flo
                     camps: list[dict], pending_assignments: list[dict], early_watch: dict,
                     working_entries: list[dict], funds: dict[str, dict], field: dict,
                     light: str | None, order: list[str] | None = None,
-                    inflow: dict | None = None, today: date | None = None) -> dict:
+                    inflow: dict | None = None, today: date | None = None,
+                    cash_pic: dict | None = None) -> dict:
     """What sits at each stage of the flywheel right now, and where the operator
     can act. PURE, advisory: every "action" only points at the Farm section that
     does it (the Seed bed or the Option Field); nothing here trades.
@@ -437,6 +438,9 @@ def flywheel_stages(*, cash: float | None, reserve: float | None, spendable: flo
                   "spendable": round(spendable, 2) if spendable is not None else None,
                   "fund": fund, "cash_per_contract": per, "contracts": secured,
                   "short_by": round(per - (spendable or 0), 2) if per and not secured else None,
+                  "set_aside": (cash_pic or {}).get("set_aside") or 0.0,
+                  "set_aside_items": (cash_pic or {}).get("set_aside_items") or [],
+                  "held_by_broker": bool((cash_pic or {}).get("held_by_broker")),
                   "action": None}
     # Cash left after the next block's put goes to the other deck funds.
     left = (spendable or 0) - (0 if put_on_fund else secured * (per or 0))
@@ -593,7 +597,7 @@ def _csp_cards(state, metrics, light, spendable, today) -> list[dict]:
                           "title": f"Schwab shows your {a['ticker']} {float(a.get('strike') or 0):g} put was assigned",
                           "body": "Confirm it and the 100 shares join your blocks — then plant their first call.",
                           "cta": {"type": "adopt_assignment", "transaction_id": a["transaction_id"],
-                                  "ticker": a["ticker"], "label": "Confirm the assignment"}})
+                                  "ticker": a["ticker"], "label": "Confirm & sell its first call"}})
     except Exception:  # noqa: BLE001
         pass
     assigned_now = {c["cta"]["ticker"] for c in cards}
@@ -635,7 +639,8 @@ def _deposits(state: dict) -> list[dict]:
         return []
 
 
-def _stages(state, metrics, funds, field, light, cash, reserve, spendable, today=None) -> dict | None:
+def _stages(state, metrics, funds, field, light, cash, reserve, spendable, today=None,
+            cash_pic=None) -> dict | None:
     try:
         import index_ledger
         import csp_flywheel
@@ -657,9 +662,35 @@ def _stages(state, metrics, funds, field, light, cash, reserve, spendable, today
             inflow={"weekly": (metrics.get("weekly_inflow") or {}).get("average"),
                     "paydays": [r["date"] for r in index_ledger.ledger(state)["contributions"]["records"]
                                 if r.get("kind") == "paycheck"]},
-            today=today)
+            today=today, cash_pic=cash_pic)
     except Exception as e:  # noqa: BLE001 — the game never fails on this panel
         return {"error": str(e)}
+
+
+def _expiry(state, funds, today) -> list[dict]:
+    """The expiry-day plan for each flywheel put in its last two days (display)."""
+    try:
+        import csp_flywheel
+        import flywheel_nudges
+        import fund_deck
+        tickers = {f["ticker"] for g in fund_deck.fund_sets(state) for f in g["funds"]}
+        camps = csp_flywheel.campaigns(log.derived_executions(state), tickers)
+        return flywheel_nudges.expiry_plan(
+            camps=camps, prices={t: f.get("price") for t, f in funds.items()},
+            blocks_owned={t: int(f.get("blocks_owned") or 0) for t, f in funds.items()}, today=today)
+    except Exception:  # noqa: BLE001 — the game never fails on this
+        return []
+
+
+def _expiry_cards(plans) -> list[dict]:
+    import flywheel_nudges
+    return flywheel_nudges.expiry_cards(plans)
+
+
+def _with_expiry(plans, fw):
+    if isinstance(fw, dict) and "stages" in fw:
+        fw["stages"]["puts"]["expiry"] = plans
+    return fw
 
 
 def _recap_card(state, today) -> list[dict]:
@@ -712,12 +743,13 @@ def view(state: dict | None = None, today: date | None = None) -> dict:
                                          today=today)
     owned = metrics["blocks_owned_total"]
     to_free = fr.get("blocks_to_freedom")
-    cash_amt = reserve = None
+    cash_amt = reserve = cash_pic = None
     try:
-        cash = account_gate.resolve_operating_cash(state)
-        reserve = strategy_mode.position_management_reserve(state)
-        cash_amt = float(cash["amount"]) if cash.get("amount") is not None else None
-        spendable = max(0.0, float(cash.get("amount") or 0) - reserve) if cash.get("amount") else None
+        import csp_flywheel
+        cash_pic = csp_flywheel.cash_for(state)
+        reserve = cash_pic["reserve"]
+        cash_amt = cash_pic["total"]
+        spendable = cash_pic["spendable"] if cash_pic.get("amount") else None
     except Exception:  # noqa: BLE001
         spendable = None
     legs_by_t = {t: [l for l in executor.replay_short_calls(t, state) if int(l.get("contracts") or 0) > 0]
@@ -736,6 +768,7 @@ def view(state: dict | None = None, today: date | None = None) -> dict:
     except Exception as e:  # noqa: BLE001 — the collapsed secondary view is best-effort
         secondary = {"account_value": None, "error": str(e)}
     secondary["light"] = deck.get("regime")
+    expiry = _expiry(state, funds, today)
     return {
         "authority": "advisory",
         "strategy_mode": strategy_mode.get(state),
@@ -762,8 +795,9 @@ def view(state: dict | None = None, today: date | None = None) -> dict:
         "income": index_income.statement(state, tickers, today),
         "block_cards": block_cards(state, funds, legs_by_t),
         "field": field,
-        "flywheel": _stages(state, metrics, funds, field, deck.get("regime"), cash_amt,
-                            float(reserve) if reserve is not None else None, spendable, today),
+        "flywheel": _with_expiry(expiry, _stages(state, metrics, funds, field, deck.get("regime"), cash_amt,
+                            float(reserve) if reserve is not None else None, spendable, today,
+                            cash_pic)),
         "board": board(state, funds=funds, next_block=metrics.get("next_block"),
                        blocks_needed=(owned + to_free) if to_free is not None else None,
                        gross_target=fr.get("gross_monthly_target"),
@@ -774,7 +808,7 @@ def view(state: dict | None = None, today: date | None = None) -> dict:
         # Schwab deposits waiting for a tap (paycheck / bonus / not a contribution).
         "deposits": _deposits(state),
         "csp": _csp_brief(state, metrics, deck.get("regime"), spendable, today),
-        "cards": _recap_card(state, today) + _first_call_cards(state, advice, today) + _csp_cards(
+        "cards": _recap_card(state, today) + _expiry_cards(expiry) + _first_call_cards(state, advice, today) + _csp_cards(
             state, metrics, deck.get("regime"), spendable, today) + decision_cards(metrics=metrics, advice=advice, swaps=deck.get("swaps") or {},
                                 achievements=ach, spendable=spendable,
                                 light_change=recent_light_change(today), today=today,

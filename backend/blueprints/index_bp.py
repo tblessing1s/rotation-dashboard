@@ -255,6 +255,25 @@ def api_index_csp_autoroll():
         return _err(e)
 
 
+@index_bp.route("/api/index/calls/autoroll", methods=["GET", "POST"])
+def api_index_call_autoroll():
+    """The covered-call auto-roll grant (POST {enabled: bool}) and its status. On,
+    the app places REAL credit rolls unattended for calls due at their capture
+    point (call_autoroll.py)."""
+    try:
+        import call_autoroll
+        if request.method == "POST":
+            body = request.get_json(silent=True) or {}
+            if "enabled" not in body:
+                raise ValueError("send {enabled: true|false}")
+            return jsonify(call_autoroll.set_granted(bool(body["enabled"])))
+        return jsonify(call_autoroll.status())
+    except ValueError as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
 @index_bp.route("/api/index/csp/entry", methods=["GET", "POST"])
 def api_index_csp_entry():
     """One-tap flywheel put entry (csp_entry.py). GET: whether a tap can place now,

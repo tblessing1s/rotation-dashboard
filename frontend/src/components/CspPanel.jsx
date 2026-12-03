@@ -100,7 +100,7 @@ function ConfirmAssignment({ a, onDone }) {
       Schwab shows this {usd2(a.strike)} put was <b>assigned</b>{a.time ? ` (${String(a.time).slice(0, 10)})` : ""}.
       <button type="button" onClick={go} disabled={busy}
               className="ml-2 rounded-full bg-amber-400 px-3 py-1 text-xs font-bold text-slate-950 disabled:opacity-50">
-        {busy ? "…" : "Confirm the assignment"}
+        {busy ? "…" : "Confirm & sell its first call"}
       </button>
       {err && <div className="mt-1 text-rose-300">{err}</div>}
     </div>
@@ -382,7 +382,7 @@ function MorePuts({ puts, light, onDone }) {
   );
 }
 
-export default function CspPanel({ onOpenTicket, onChanged }) {
+export default function CspPanel({ onOpenTicket, onChanged, onFirstCall }) {
   const [cadence, setCadence] = React.useState("weekly");
   const [data, setData] = React.useState(null);
   const [err, setErr] = React.useState(null);
@@ -430,7 +430,7 @@ export default function CspPanel({ onOpenTicket, onChanged }) {
         {op && (() => {
           const reported = (data.pending_assignments || []).find((a) => a.ticker === data.fund);
           return reported
-            ? <ConfirmAssignment a={reported} onDone={refresh} />
+            ? <ConfirmAssignment a={reported} onDone={() => { refresh(); onFirstCall?.(reported.ticker || data.fund); }} />
             : <Outcome fund={data.fund} put={op} onDone={refresh} />;
         })()}
         {op && (

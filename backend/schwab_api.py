@@ -783,6 +783,28 @@ class SchwabClient:
             raise SchwabError("schwab: account response had no recognizable cash balance field")
         return cash
 
+    def cash_fields(self, account_number: str | None = None) -> dict:
+        """The bound account's cash fields from the (briefly cached) /accounts
+        read: cashBalance (all cash) and cashAvailableForTrading (what Schwab
+        lets you use — it may already hold back cash securing short puts).
+        Read-only; {} when nothing is cached or readable."""
+        with _accounts_lock:
+            hit = _accounts_cache.get(self.connection)
+        nodes = hit[1] if hit else None
+        if not nodes:
+            return {}
+        node = select_account_node(nodes, account_number if account_number is not None
+                                   else bound_account_number())
+        bal = ((node or {}).get("securitiesAccount") or {}).get("currentBalances") or {}
+        out = {}
+        for k in ("cashBalance", "cashAvailableForTrading", "availableFunds"):
+            try:
+                if bal.get(k) is not None:
+                    out[k] = float(bal[k])
+            except (TypeError, ValueError):
+                pass
+        return out
+
     def preview_order(self, account_hash: str, order: dict) -> dict:
         _limiter.before_order()
         resp = requests.post(
