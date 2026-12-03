@@ -386,7 +386,7 @@ def test_harvest_streak():
 
 def _stages(**kw):
     base = dict(cash=60000.0, reserve=1000.0, spendable=59000.0, fund="IWM", fund_price=220.0,
-                max_contracts=2, camps=[], pending_assignments=[], early_watch={}, working_entries=[],
+                camps=[], pending_assignments=[], early_watch={}, working_entries=[],
                 funds={"IWM": {"blocks_owned": 3}}, light="yellow",
                 field={"harvest_this_week": 42.0, "plots": [
                     {"ticker": "IWM", "block": 1, "status": "ready", "strike": 230, "captured_pct": 85},
@@ -399,8 +399,10 @@ def _stages(**kw):
 def test_flywheel_stages_show_each_stage_and_where_to_act():
     f = _stages()
     c, p, b, k = (f["stages"][x] for x in ("cash", "puts", "blocks", "calls"))
-    assert c["contracts"] == 2 and c["cash_per_contract"] == 22000.0       # capped at max 2
+    assert c["contracts"] == 2 and c["cash_per_contract"] == 22000.0       # what $59,000 secures
     assert c["action"] == {"label": "Sell 2 IWM puts", "target": "seedbed"}
+    big = _stages(spendable=500000.0)["stages"]["cash"]
+    assert big["contracts"] == 22 and big["action"]["label"] == "Sell 22 IWM puts"   # no cap
     assert p["contracts"] == 0 and p["action"] is None
     assert (b["owned"], b["uncovered"]) == (3, 1) and b["action"]["label"] == "Sell 1 first call"
     assert (k["working"], k["ready"], k["avg_captured_pct"]) == (2, 1, 65.0)
@@ -413,12 +415,9 @@ def test_flywheel_stages_open_put_short_cash_and_assignment():
             "open_put": {"strike": 220.0, "expiration": "2026-12-11", "contracts": 1, "premium": 210.0}}
     f = _stages(camps=[camp], pending_assignments=[{"ticker": "IWM"}])
     c, p = f["stages"]["cash"], f["stages"]["puts"]
-    # Max 2 per fund, 1 open: the cash card offers one MORE IWM put first.
-    assert c["action"] == {"label": "Add 1 IWM put", "target": "seedbed"}
-    assert (c["held"], c["room"], c["contracts"]) == (1, 1, 1) and "max is 2" in c["note"]
-    full = _stages(camps=[camp], max_contracts=1)["stages"]["cash"]
-    assert full["action"] is None and full["room"] == 0 and "at your max of 1" in full["note"]
-    assert full["short_by"] is None
+    # 1 open, no cap: the cash card offers more IWM puts with what's free.
+    assert c["action"] == {"label": "Add 2 IWM puts", "target": "seedbed"}
+    assert (c["held"], c["contracts"]) == (1, 2) and "1 IWM contract working" in c["note"]
     assert (p["contracts"], p["collateral"], p["premium"]) == (1, 22000.0, 210.0)
     assert p["action"]["label"] == "Confirm IWM assignment"
     short = _stages(spendable=5000.0)["stages"]["cash"]
@@ -428,11 +427,11 @@ def test_flywheel_stages_open_put_short_cash_and_assignment():
 def test_flywheel_cash_stage_spreads_leftover_cash_across_funds():
     funds = {"IWM": {"blocks_owned": 3, "price": 220.0}, "SPY": {"price": 600.0},
              "XLF": {"price": 50.0}, "DIA": {"price": 100.0}}
-    f = _stages(spendable=60000.0, max_contracts=1, funds=funds, order=["IWM", "SPY", "DIA", "XLF"])
+    f = _stages(spendable=30000.0, funds=funds, order=["IWM", "SPY", "DIA", "XLF"])
     c = f["stages"]["cash"]
-    # IWM takes $22,000; SPY needs $60,000; DIA then XLF, one each (cap 1).
-    assert [(s["fund"], s["contracts"]) for s in c["spread"]] == [("DIA", 1), ("XLF", 1)]
-    assert c["action"]["label"] == "Sell 1 IWM + 1 DIA + 1 XLF puts"
+    # IWM takes $22,000 (all it can); SPY needs $60,000; DIA $8,000 short; XLF takes 1.
+    assert [(s["fund"], s["contracts"]) for s in c["spread"]] == [("XLF", 1)]
+    assert c["action"]["label"] == "Sell 1 IWM + 1 XLF puts"
     camp = {"ticker": "IWM", "status": "open",
             "open_put": {"strike": 220.0, "expiration": "2026-12-11", "contracts": 1, "premium": 210.0}}
     w = _stages(spendable=12000.0, camps=[camp], funds=funds, order=["IWM", "DIA", "XLF"])["stages"]["cash"]
@@ -451,7 +450,7 @@ def test_flywheel_stages_count_every_open_put_on_a_fund():
                           {"strike": 218.0, "expiration": "2026-12-18", "contracts": 1, "premium": 190.0}]}
     f = _stages(camps=[camp])
     c, p = f["stages"]["cash"], f["stages"]["puts"]
-    assert (c["held"], c["room"], c["action"]) == (2, 0, None)
+    assert (c["held"], c["contracts"]) == (2, 2) and c["action"]["label"] == "Add 2 IWM puts"
     assert (p["contracts"], p["collateral"], p["premium"]) == (2, 43800.0, 400.0)
 
 

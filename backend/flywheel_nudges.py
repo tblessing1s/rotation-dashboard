@@ -57,11 +57,9 @@ def check_cash_ready(today: date | None = None) -> dict | None:
     pic = cf.cash_for(state, camps)
     free = pic.get("spendable")
     per = price * LOT if price else None
-    cur = next((c for c in camps if c["ticker"] == fund and c.get("status") == "open"), None)
-    room = max(0, cf.max_contracts(state) - cf.open_contracts(cur))
-    secured = min(int(free // per), room) if (per and free is not None) else 0
+    secured = int(free // per) if (per and free is not None) else 0
     working = ((state.get("metadata") or {}).get("csp_entry_orders") or {}).values()
-    busy = room == 0 or any(w.get("ticker") == fund for w in working)
+    busy = any(w.get("ticker") == fund for w in working)
     prev = (state.get("metadata") or {}).get(KEY)
     rec, push = cash_ready_step(prev, fund=fund, secured=secured, busy=busy, today=today)
     if rec != prev:

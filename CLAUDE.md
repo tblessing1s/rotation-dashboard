@@ -145,11 +145,11 @@ Match the surrounding style; don't introduce a linter unless asked.
   `csp_flywheel.cash_for` / `cash_picture` set aside strike × 100 × contracts for
   every open flywheel put and working one-tap entry, unless Schwab's
   cashBalance − cashAvailableForTrading shows it already holds that cash back —
-  never subtracted twice; the Farm Cash card shows the breakdown), capped by the operator's max
-  (`csp_flywheel.max_contracts`, default 2, Seed bed stepper) — PER FUND: a fund with
-  a put open is offered one more put ("Add") until its open contracts reach the max
-  (`open_legs` / `open_contracts`; every open leg is set aside, watched and rolled on
-  its own) — each put's contracts on ONE order
+  never subtracted twice; the Farm Cash card shows the breakdown) — NO cap on
+  contracts or blocks (the old max-contracts setting is gone; a saved value is
+  ignored): a fund with a put open is offered another put ("Add") whenever free cash
+  secures one (`open_legs` / `open_contracts`; every open leg is set aside, watched
+  and rolled on its own) — each put's contracts on ONE order
   that auto-roll moves together (the new strike's extra collateral must fit
   n times); cash left after that put spreads to other deck funds, one put each in
   allocation order (`csp_flywheel.more_puts`, the suggestion's `more`, ≤3 funds,

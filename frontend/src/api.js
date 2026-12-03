@@ -590,8 +590,6 @@ export const api = {
   adoptCspAssignment: (transactionId) =>
     request("/api/index/csp/assignment", { method: "POST", body: JSON.stringify({ transaction_id: transactionId }) }),
   // CSP auto-roll at 80% captured: its grant + live status (real orders when on).
-  setCspMaxContracts: (n) =>
-    request("/api/index/csp/settings", { method: "POST", body: JSON.stringify({ max_contracts: n }) }),
   cspShadow: (ticker) => request(`/api/index/csp/shadow${ticker ? `?ticker=${encodeURIComponent(ticker)}` : ""}`),
   callTicket: ({ ticker, kind, strike, expiration }) => {
     const q = new URLSearchParams({ ticker, kind });

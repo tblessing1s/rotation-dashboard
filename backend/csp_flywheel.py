@@ -21,9 +21,9 @@ Rules (Travis):
   (≤3% above, |delta| ~0.60), yellow at/just below (~0.45), red below (~0.35);
   never deep ITM (nothing more than 3% above the price);
 * contracts: as many as free cash above the call reserve secures (strike × 100
-  each, no margin), capped by the operator's max (``max_contracts``, default 2;
-  Travis 2026-12-02, "cash fits, with a cap") — all on ONE put (same strike and
-  week), one order, one campaign, rolled together;
+  each, no margin) — NO cap (Travis 2026-12-03: "I don't want a max on the amount
+  of blocks or contracts"); a fund with a put open is offered another put while free
+  cash secures one — each put's contracts on ONE order, rolled together;
 * CSPs in every light (Travis, 2026-12-02: "we already know we want the shares —
   get them at a discount"); one put at a time;
 * a recommended limit price (target = mid, a floor, the model's fair value);
@@ -62,41 +62,15 @@ MIN_OPEN_INTEREST = 100
 WEEKLY_DTE = (1, 10)          # the next weekly expiration
 MONTHLY_DTE = (14, 45)        # the next monthly expiration
 PUT_EVENTS = ("put_opened", "put_closed", "put_assigned")
-SETTINGS_KEY = "csp_flywheel_settings"
-DEFAULT_MAX_CONTRACTS = 2
-MAX_CONTRACTS_LIMIT = 10
 
 
-def max_contracts(state: dict | None = None) -> int:
-    """The operator's cap on contracts per flywheel put (Seed bed setting)."""
-    if state is None:
-        import logging_handler as log
-        state = log.load_state()
-    v = ((state.get("metadata") or {}).get(SETTINGS_KEY) or {}).get("max_contracts")
-    try:
-        return max(1, min(MAX_CONTRACTS_LIMIT, int(v)))
-    except (TypeError, ValueError):
-        return DEFAULT_MAX_CONTRACTS
-
-
-def set_max_contracts(n) -> int:
-    import logging_handler as log
-    n = int(n)
-    if not 1 <= n <= MAX_CONTRACTS_LIMIT:
-        raise ValueError(f"max contracts must be 1–{MAX_CONTRACTS_LIMIT}")
-    log.mutate_state(lambda st: st.setdefault("metadata", {}).setdefault(SETTINGS_KEY, {})
-                     .__setitem__("max_contracts", n))
-    return n
-
-
-def size(spendable: float | None, strike: float, cap: int) -> dict:
+def size(spendable: float | None, strike: float) -> dict:
     """How many contracts to suggest. PURE. As many as free cash secures (strike ×
-    100 each), at most ``cap``; at least 1 (a shortfall shows as need_cash)."""
+    100 each) — no cap; at least 1 (a shortfall shows as need_cash)."""
     per = strike * LOT
     fits = int(spendable // per) if (spendable is not None and per > 0) else None
-    n = max(1, min(cap, fits)) if fits is not None else 1
-    limited = "cap" if (fits is not None and fits > cap) else "cash" if fits is not None else "unknown"
-    return {"contracts": n, "fits": fits, "cap": cap, "limited_by": limited}
+    n = max(1, fits) if fits is not None else 1
+    return {"contracts": n, "fits": fits, "limited_by": "cash" if fits is not None else "unknown"}
 
 
 # ---------------------------------------------------------------------------
@@ -619,8 +593,7 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
            "chosen": nb.get("stage") == "chosen", "cadence": cadence, "campaigns": camps,
            "ladder": LADDER,
            "rules": {"delta": [DELTA_MIN, DELTA_MAX], "spread_max": SPREAD_MAX_DOLLARS,
-                     "spread_max_pct": SPREAD_MAX_PCT_OF_PREMIUM, "min_open_interest": MIN_OPEN_INTEREST,
-                     "contracts": max_contracts(state), "max_contracts_limit": MAX_CONTRACTS_LIMIT}}
+                     "spread_max_pct": SPREAD_MAX_PCT_OF_PREMIUM, "min_open_interest": MIN_OPEN_INTEREST}}
     if not fund:
         out.update(action="none", why="Add funds to your deck to get a suggestion.")
         return out
@@ -635,18 +608,15 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
     spendable = out["cash"]["spendable"]
     price = deed.get("price")
     est_cash_ok = (spendable >= price * LOT) if (spendable is not None and price) else None
-    cap = max_contracts(state)
     held = open_contracts(current)
-    room = max(0, cap - held)
-    # A put already open on the fund leaves room for more up to the operator's max
-    # contracts (on the fund): the suggestion is then one MORE put on the same fund.
-    adding = bool(open_put) and room > 0 and est_cash_ok is not False
+    # No cap: a put already open on the fund doesn't stop another while free cash
+    # (after every open put's set-aside) secures one — the suggestion is then one
+    # MORE put on the same fund.
+    adding = bool(open_put) and est_cash_ok is not False
     action, why = decide_action(light, None if adding else open_put, est_cash_ok)
     if adding:
-        why = (f"You have {held} {fund} contract{'s' if held != 1 else ''} working; your max is {cap}. "
-               + why)
-    out.update(action=action, why=why, current_campaign=current, adding=adding,
-               open_contracts=held, room=room)
+        why = f"You have {held} {fund} contract{'s' if held != 1 else ''} working; your free cash secures more. " + why
+    out.update(action=action, why=why, current_campaign=current, adding=adding, open_contracts=held)
     if open_put:
         try:
             spot0, chain0 = (fetch_chain or _fetch_chain)(fund)
@@ -669,16 +639,15 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
         out["put"] = None
         out["chain_error"] = str(e)
         return out
-    put, bp, err = build_put(fund, spot or price, contracts, use_cad, light, today, spendable,
-                             room if open_put else cap, current)
+    put, bp, err = build_put(fund, spot or price, contracts, use_cad, light, today, spendable, current)
     out["buy_price"] = bp
     if not put:
         out["put"] = None
         out["chain_error"] = err
         return out
     out["put"] = put
-    if open_put:   # sized to the room left; the stepper still shows the fund's max
-        put["sizing"] = {**put["sizing"], "cap": cap, "held": held, "room": room}
+    if open_put:
+        put["sizing"] = {**put["sizing"], "held": held}
     if put["cash_ok"] is False:
         out["action"], out["why"] = "need_cash", (
             f"One contract needs ${put['cash_per_contract']:,.0f} of cash; you have "
@@ -717,7 +686,6 @@ def more_puts(state: dict, metrics: dict, camps: list[dict], pending: list[dict]
     deck = {f["ticker"] for g in fund_deck.fund_sets(state) for f in g["funds"]}
     busy = {c["ticker"] for c in camps if open_legs(c)}
     busy |= {str(a.get("ticker") or "").upper() for a in pending or []}
-    cap = max_contracts(state)
     out: list[dict] = []
     for t in fund_order(metrics, deck):
         if len(out) >= MAX_MORE_FUNDS:
@@ -734,7 +702,7 @@ def more_puts(state: dict, metrics: dict, camps: list[dict], pending: list[dict]
         except Exception:  # noqa: BLE001 — skip a fund whose chain won't load
             continue
         current = next((c for c in camps if c["ticker"] == t and c["status"] == "open"), None)
-        put, bp, _err = build_put(t, spot or price, chain, cad, light, today, free, cap, current)
+        put, bp, _err = build_put(t, spot or price, chain, cad, light, today, free, current)
         if not put or not put["cash_ok"]:
             continue
         put["cadence"] = cad
@@ -745,7 +713,7 @@ def more_puts(state: dict, metrics: dict, camps: list[dict], pending: list[dict]
 
 
 def build_put(fund: str, spot: float | None, contracts: list[dict], cadence: str, light: str | None,
-              today: date, spendable: float | None, cap: int, current: dict | None = None):
+              today: date, spendable: float | None, current: dict | None = None):
     """One fund's concrete put on its chain: (put, buy_price, error)."""
     exp = choose_expiration(contracts, cadence, today)
     try:
@@ -759,7 +727,7 @@ def build_put(fund: str, spot: float | None, contracts: list[dict], cadence: str
     strike = float(pick["strike"])
     prem = float(pick["premium_per_share"])
     dte = max(1, (date.fromisoformat(exp[:10]) - today).days)
-    sz = size(spendable, strike, cap)
+    sz = size(spendable, strike)
     n = sz["contracts"]
     cash_req = round(strike * LOT * n, 2)
     # Yield counts only the time value: an in-the-money (green) put's intrinsic part

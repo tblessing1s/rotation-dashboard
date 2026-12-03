@@ -2110,3 +2110,11 @@ every open leg (`open_puts`; `open_put` stays the first), and the set-aside, put
 auto-roll, worthless-expiry recording, early-assignment watch and expiry-day plan walk
 all of them. A Schwab assignment row takes its contract count from the shares it
 reports, not from the fund's first open put.
+
+**No max on contracts (2026-12-03).** Travis: "I don't want a max on the amount of
+block or contracts." The max-contracts cap (`max_contracts`, default 2, Seed bed
+stepper, POST /api/index/csp/settings) is removed: `size` suggests as many contracts as
+free cash secures, a fund with a put open is offered another whenever free cash
+secures one, and the cash card / cash-ready push / leftover spread size the same way.
+A previously saved max is ignored. The leftover spread still lists at most 3 other
+funds, and the 18-block plan is a goal, not a limit.
