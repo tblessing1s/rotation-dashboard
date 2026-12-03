@@ -321,7 +321,7 @@ def first_call(*, spot: float, atr: float, sigma: float, q: float, light: str | 
                 break
             y, mth = (y + 1, 1) if mth == 12 else (y, mth + 1)
     else:
-        exp = market_calendar.weekly_expiration_on_or_after(today + timedelta(days=3))
+        exp = market_calendar.entry_weekly_expiration(today)   # Mon–Wed this week, Thu+ next
     dte = max(1, (exp - today).days)
     prem = call_value(spot, strike, dte, sigma, q)
     extrinsic = max(prem - max(spot - strike, 0.0), 0.0)

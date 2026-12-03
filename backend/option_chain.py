@@ -782,6 +782,17 @@ def option_chain(ticker: str, strategy: str = "atr", refresh: bool = False) -> d
             "strikes": strikes,
             "expirations": exp_groups,
         }
+        # Index mode: a NEW call defaults to the entry week (Mon–Wed this week's
+        # weekly, Thursday or later next week's). The comparison week above still
+        # feeds the juice figures; this only picks the ticket's default week.
+        if strategy_mode.is_index():
+            import market_calendar
+            from datetime import date as _date
+            entry = market_calendar.entry_weekly_expiration(_date.today()).isoformat()
+            hit = next((g for g in exp_groups if str(g["expiration"])[:10] == entry), None)
+            for g in exp_groups:
+                g["is_entry"] = g is hit
+            weekly["entry_expiration"] = hit["expiration"] if hit else None
 
     # --- If a short is already open, surface its live buy-to-close cost ------
     open_short_view = None

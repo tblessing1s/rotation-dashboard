@@ -255,7 +255,10 @@ def test_first_call_strike_by_light_never_below_the_adjusted_basis():
     kw = dict(spot=500.0, atr=8.0, sigma=0.18, q=0.012, today=today)
     g = irr.first_call(light="green", adjusted_basis=490.0, cadence="weekly", **kw)
     assert g["strike"] == 504.0 and not g["floor_binds"]          # spot + 0.5 ATR
-    assert g["expiration"] == "2026-12-11" and g["premium_total"] > 0
+    assert g["expiration"] == "2026-12-04" and g["premium_total"] > 0   # Wednesday: this week
+    thu = irr.first_call(light="green", adjusted_basis=490.0, cadence="weekly",
+                         **{**kw, "today": date(2026, 12, 3)})
+    assert thu["expiration"] == "2026-12-11"                          # Thursday: next week
     r = irr.first_call(light="red", adjusted_basis=496.7, cadence="weekly", **kw)
     # Red wants spot − 1 ATR = 492, but the adjusted basis 496.70 floors it at 497.
     assert r["light_target"] == 492.0 and r["strike"] == 497.0 and r["floor_binds"]

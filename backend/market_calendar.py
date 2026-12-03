@@ -127,6 +127,21 @@ def weekly_expiration_on_or_after(d: date) -> date:
     return exp
 
 
+ENTRY_LAST_WEEKDAY = 2   # Wednesday (Travis, 2026-12-03)
+
+
+def entry_weekly_expiration(today: date) -> date:
+    """The weekly a NEW put or call is sold on (index mode): entering Monday–
+    Wednesday sells this week's weekly; Thursday or later skips the short week and
+    sells NEXT week's (a weekend entry sells the coming week's). Rolls are not
+    entries — they keep going to the week after the old expiration."""
+    start = today if today.weekday() <= ENTRY_LAST_WEEKDAY else today + timedelta(days=7 - today.weekday())
+    exp = weekly_expiration_on_or_after(start)
+    if exp <= today:                       # a holiday week that already expired
+        exp = weekly_expiration_on_or_after(exp + timedelta(days=3))
+    return exp
+
+
 def earliest_full_week_expiration(today: date, min_sessions: int | None = None) -> dict:
     """The first weekly expiration that gives a FULL week of covered-call time —
     at least ``min_sessions`` trading sessions from ``today`` (inclusive, when

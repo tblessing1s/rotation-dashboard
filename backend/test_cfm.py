@@ -1755,3 +1755,35 @@ def test_assignment_booking_is_not_an_order_and_needs_no_quote(monkeypatch, tmp_
     closed = [e for e in execs if e["action"] == "close_short"][-1]
     assert closed["assigned"] is True and closed["stock_price"] == 145.0
     assert closed["stock_price_source"] == "assignment:supplied"
+
+
+def test_index_mode_call_ticket_defaults_to_the_entry_week(monkeypatch):
+    """Index mode: a new call's default week is Mon–Wed this week, Thursday+ next week
+    (market_calendar.entry_weekly_expiration); the juice comparison week is unchanged."""
+    from datetime import date
+    import data_handler
+    import logging_handler as log
+    import market_calendar
+    import option_chain as oc
+    import screening
+    import strategy_mode
+
+    monkeypatch.setattr(screening, "regime", lambda: {"status": "green"})
+    df = _frame([100.0] * 60)
+    monkeypatch.setattr(data_handler, "get_daily", lambda s, force=False: df)
+    monkeypatch.setattr(data_handler, "latest_quote", lambda s: {"price": 100.0, "source": "test"})
+    row = lambda sym, dte: {"symbol": sym, "strikePrice": 100.0, "daysToExpiration": dte,  # noqa: E731
+                            "bid": 1.4, "ask": 1.8, "mark": 1.6, "delta": 0.5}
+    monkeypatch.setattr(oc, "_fetch_chain", lambda t, refresh=False, **kwargs: {
+        "status": "SUCCESS", "underlyingPrice": 100.0,
+        "callExpDateMap": {"2026-12-04:2": {"100.0": [row("W1", 2)]},
+                           "2026-12-11:9": {"100.0": [row("W2", 9)]}}})
+    monkeypatch.setattr(log, "load_state", lambda: {})
+    monkeypatch.setattr(log, "find_position", lambda s, t: None)
+    monkeypatch.setattr(strategy_mode, "is_index", lambda st=None: True)
+    for entry, flagged in ((date(2026, 12, 4), "2026-12-04"), (date(2026, 12, 11), "2026-12-11")):
+        monkeypatch.setattr(market_calendar, "entry_weekly_expiration", lambda today, e=entry: e)
+        w = oc.option_chain("IWM")["weekly"]
+        assert [g["expiration"] for g in w["expirations"] if g.get("is_entry")] == [flagged]
+        assert w["entry_expiration"] == flagged
+        assert [g["expiration"] for g in w["expirations"] if g["is_comparison"]] == ["2026-12-11"]

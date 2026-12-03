@@ -379,3 +379,25 @@ def test_open_put_carries_the_early_assignment_watch(tmp_path, monkeypatch):
     chain = [_c(220, WEEKLY, 5.00, 5.04, 0.95)]
     out = cf.suggest(st, today=TODAY, fetch_chain=lambda t: (215.0, chain))
     assert out["action"] == "wait" and out["early_assignment"]["level"] == "high"
+
+
+# --- entries after Wednesday skip to next week ------------------------------------------
+def test_entry_week_rule():
+    import market_calendar as mc
+    from datetime import date as d
+    want = {d(2026, 11, 30): "2026-12-04", d(2026, 12, 1): "2026-12-04", d(2026, 12, 2): "2026-12-04",
+            d(2026, 12, 3): "2026-12-11", d(2026, 12, 4): "2026-12-11",
+            d(2026, 12, 5): "2026-12-11", d(2026, 12, 6): "2026-12-11"}
+    for day, exp in want.items():
+        assert mc.entry_weekly_expiration(day).isoformat() == exp, day
+    # Good Friday week (2027-03-26 is Good Friday): Wednesday sells the Thursday weekly.
+    assert mc.entry_weekly_expiration(d(2027, 3, 24)).isoformat() == "2027-03-25"
+    assert mc.entry_weekly_expiration(d(2027, 3, 25)).isoformat() == "2027-04-02"
+
+
+def test_new_put_sells_the_entry_week_never_a_daily():
+    from datetime import date as d
+    exps = ["2026-12-03", "2026-12-04", "2026-12-07", "2026-12-11", "2026-12-18"]   # dailies + weeklies
+    contracts = [{"expiration": e} for e in exps]
+    assert cf.choose_expiration(contracts, "weekly", d(2026, 12, 2)) == "2026-12-04"   # Wed
+    assert cf.choose_expiration(contracts, "weekly", d(2026, 12, 3)) == "2026-12-11"   # Thu

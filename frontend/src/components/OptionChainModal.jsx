@@ -76,11 +76,13 @@ export default function OptionChainModal({ ticker, accountGate, needsManualReaso
       .then((c) => {
         if (!live) return;
         setChain(c);
-        // Default the short to the comparison week's suggested strike (a full-week
-        // short), falling back to the flat strike list for older chain payloads.
+        // Default the short to the entry/comparison week's suggested strike,
+        // falling back to the flat strike list for older chain payloads.
         const groups = c.weekly?.expirations
           || (c.weekly ? [{ expiration: c.weekly.expiration, strikes: c.weekly.strikes || [] }] : []);
-        const cmp = groups.find((g) => g.is_comparison) || groups[0];
+        // Index mode flags the ENTRY week (Mon–Wed this week, Thursday on next
+        // week's); otherwise the comparison (full) week.
+        const cmp = groups.find((g) => g.is_entry) || groups.find((g) => g.is_comparison) || groups[0];
         const sug = cmp?.strikes?.find((s) => s.suggested) || cmp?.strikes?.[0];
         setWeeklyExp(cmp?.expiration ?? null);
         setWeeklyStrike(sug ? sug.strike : null);
@@ -561,6 +563,12 @@ export default function OptionChainModal({ ticker, accountGate, needsManualReaso
                       <span className="text-slate-500">
                         {g.expiration ? `exp ${g.expiration} · ` : ""}{g.dte} DTE
                       </span>
+                      {g.is_entry && (
+                        <span className="rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-sky-300"
+                              title="New positions sell this week's weekly Mon–Wed, next week's from Thursday on">
+                          Entry week
+                        </span>
+                      )}
                       {g.is_comparison && (
                         <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-300">
                           Juice comparison
