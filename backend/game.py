@@ -413,7 +413,8 @@ def flywheel_stages(*, cash: float | None, reserve: float | None, spendable: flo
                     camps: list[dict], pending_assignments: list[dict], early_watch: dict,
                     working_entries: list[dict], funds: dict[str, dict], field: dict,
                     light: str | None, order: list[str] | None = None,
-                    inflow: dict | None = None, today: date | None = None) -> dict:
+                    inflow: dict | None = None, today: date | None = None,
+                    cash_pic: dict | None = None) -> dict:
     """What sits at each stage of the flywheel right now, and where the operator
     can act. PURE, advisory: every "action" only points at the Farm section that
     does it (the Seed bed or the Option Field); nothing here trades.
@@ -437,6 +438,9 @@ def flywheel_stages(*, cash: float | None, reserve: float | None, spendable: flo
                   "spendable": round(spendable, 2) if spendable is not None else None,
                   "fund": fund, "cash_per_contract": per, "contracts": secured,
                   "short_by": round(per - (spendable or 0), 2) if per and not secured else None,
+                  "set_aside": (cash_pic or {}).get("set_aside") or 0.0,
+                  "set_aside_items": (cash_pic or {}).get("set_aside_items") or [],
+                  "held_by_broker": bool((cash_pic or {}).get("held_by_broker")),
                   "action": None}
     # Cash left after the next block's put goes to the other deck funds.
     left = (spendable or 0) - (0 if put_on_fund else secured * (per or 0))
@@ -635,7 +639,8 @@ def _deposits(state: dict) -> list[dict]:
         return []
 
 
-def _stages(state, metrics, funds, field, light, cash, reserve, spendable, today=None) -> dict | None:
+def _stages(state, metrics, funds, field, light, cash, reserve, spendable, today=None,
+            cash_pic=None) -> dict | None:
     try:
         import index_ledger
         import csp_flywheel
@@ -657,7 +662,7 @@ def _stages(state, metrics, funds, field, light, cash, reserve, spendable, today
             inflow={"weekly": (metrics.get("weekly_inflow") or {}).get("average"),
                     "paydays": [r["date"] for r in index_ledger.ledger(state)["contributions"]["records"]
                                 if r.get("kind") == "paycheck"]},
-            today=today)
+            today=today, cash_pic=cash_pic)
     except Exception as e:  # noqa: BLE001 — the game never fails on this panel
         return {"error": str(e)}
 
@@ -712,12 +717,13 @@ def view(state: dict | None = None, today: date | None = None) -> dict:
                                          today=today)
     owned = metrics["blocks_owned_total"]
     to_free = fr.get("blocks_to_freedom")
-    cash_amt = reserve = None
+    cash_amt = reserve = cash_pic = None
     try:
-        cash = account_gate.resolve_operating_cash(state)
-        reserve = strategy_mode.position_management_reserve(state)
-        cash_amt = float(cash["amount"]) if cash.get("amount") is not None else None
-        spendable = max(0.0, float(cash.get("amount") or 0) - reserve) if cash.get("amount") else None
+        import csp_flywheel
+        cash_pic = csp_flywheel.cash_for(state)
+        reserve = cash_pic["reserve"]
+        cash_amt = cash_pic["total"]
+        spendable = cash_pic["spendable"] if cash_pic.get("amount") else None
     except Exception:  # noqa: BLE001
         spendable = None
     legs_by_t = {t: [l for l in executor.replay_short_calls(t, state) if int(l.get("contracts") or 0) > 0]
@@ -763,7 +769,8 @@ def view(state: dict | None = None, today: date | None = None) -> dict:
         "block_cards": block_cards(state, funds, legs_by_t),
         "field": field,
         "flywheel": _stages(state, metrics, funds, field, deck.get("regime"), cash_amt,
-                            float(reserve) if reserve is not None else None, spendable, today),
+                            float(reserve) if reserve is not None else None, spendable, today,
+                            cash_pic),
         "board": board(state, funds=funds, next_block=metrics.get("next_block"),
                        blocks_needed=(owned + to_free) if to_free is not None else None,
                        gross_target=fr.get("gross_monthly_target"),

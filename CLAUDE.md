@@ -141,7 +141,11 @@ Match the surrounding style; don't introduce a linter unless asked.
   (`market_calendar.entry_weekly_expiration`: Mon–Wed this week's weekly,
   Thursday or later next week's; also the first-call suggestion and, in index
   mode, the call ticket's default week; rolls are not entries) — sized to as many contracts as free cash
-  above the call reserve secures, capped by the operator's max
+  above the call reserve secures (free = cash − SET ASIDE − reserve:
+  `csp_flywheel.cash_for` / `cash_picture` set aside strike × 100 × contracts for
+  every open flywheel put and working one-tap entry, unless Schwab's
+  cashBalance − cashAvailableForTrading shows it already holds that cash back —
+  never subtracted twice; the Farm Cash card shows the breakdown), capped by the operator's max
   (`csp_flywheel.max_contracts`, default 2, Seed bed stepper), all on ONE put
   that auto-roll moves together (the new strike's extra collateral must fit
   n times); cash left after that put spreads to other deck funds, one put each in

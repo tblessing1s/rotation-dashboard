@@ -173,7 +173,28 @@ export default function FlywheelStages({ f, stage, fund, scoreboard }) {
       <div className="grid grid-cols-2 gap-2">
         <StageCard id="stage-cash" icon="💵" title="Cash" act={cash.action}>
           <Big>{cash.spendable == null ? "—" : money(cash.spendable)}</Big>
-          <div>free above the {money(cash.reserve)} call reserve</div>
+          <div>free to use</div>
+          {cash.amount != null && (
+            <div className="mt-1 space-y-0.5 rounded-lg border border-white/10 bg-slate-950/60 p-1.5 text-[11px]">
+              <div className="flex justify-between gap-2"><span>Cash</span><span className="text-slate-100">{money(cash.amount)}</span></div>
+              {cash.set_aside > 0 && (
+                <div className="flex justify-between gap-2">
+                  <span>🔒 For {cash.set_aside_items.length} put{cash.set_aside_items.length > 1 ? "s" : ""}</span>
+                  <span className="whitespace-nowrap text-amber-200">−{money(cash.set_aside)}</span>
+                </div>
+              )}
+              <div className="flex justify-between gap-2"><span>Reserve</span><span className="whitespace-nowrap">−{money(cash.reserve)}</span></div>
+              <div className="flex justify-between gap-2 border-t border-slate-800 pt-0.5 font-semibold">
+                <span>Free</span><span className="text-emerald-300">{cash.spendable == null ? "—" : money(cash.spendable)}</span>
+              </div>
+              {cash.set_aside > 0 && (
+                <div className="text-slate-500">
+                  {cash.set_aside_items.map((i) => `${i.contracts} ${i.ticker} ${i.strike}P${i.kind === "working" ? " (order working)" : ""}`).join(" · ")}
+                  {" "}— the cash to buy the shares if assigned{cash.held_by_broker ? "; Schwab already holds it" : ""}.
+                </div>
+              )}
+            </div>
+          )}
           {cash.cash_per_contract != null && (
             <div className="mt-1">
               {cash.contracts

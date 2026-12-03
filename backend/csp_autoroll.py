@@ -351,9 +351,9 @@ def run(now: datetime | None = None, client=None) -> list[dict]:
     tickers = {f["ticker"] for g in fund_deck.fund_sets(state) for f in g["funds"]}
     camps = cf.campaigns(log.derived_executions(state), tickers)
     light = fund_deck.current_regime()
-    cash = account_gate.resolve_operating_cash(state)
-    reserve = float(strategy_mode.position_management_reserve(state))
-    spendable = max(0.0, float(cash.get("amount") or 0) - reserve) if cash.get("amount") is not None else None
+    # Free cash with every open put's collateral set aside: a roll frees its own
+    # put's cash, so only the new strike's EXTRA has to fit this.
+    spendable = cf.cash_for(state, camps)["spendable"]
     chains = {}
     for c in camps:
         put = c.get("open_put")

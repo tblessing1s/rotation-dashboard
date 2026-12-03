@@ -2050,3 +2050,14 @@ coming in covers the shortfall — weeks = shortfall ÷ the trailing weekly infl
 that week, and the paydays before it at the paycheck cadence (median gap of the last
 paycheck dates). "Cash idle 20 days. 2 more paychecks → first IWM put ~Dec 18." It is
 shown on the Cash card and carried into the Saturday recap's Monday line.
+
+**Cash set aside for puts (2026-12-03, Travis).** A cash-secured put ties up strike ×
+100 × contracts until it closes, rolls or is assigned. `csp_flywheel.set_aside` counts
+it for every open flywheel put and every one-tap entry still working at Schwab, and
+`cash_picture` takes it off before anything is sized: free = cash − set aside − call
+reserve. Schwab's cash available for trading may already hold that cash back; when
+`cashBalance − cashAvailableForTrading` covers the set-aside it is not subtracted
+again (`held_by_broker`). The manual cash value always has it subtracted — before
+this, an open put's collateral counted as free there. One helper (`cash_for`) feeds
+the Seed bed suggestion, the leftover-cash puts, auto-roll's extra-collateral check
+and the Farm Cash card, which shows Cash − 🔒 for N puts − Reserve = Free.
