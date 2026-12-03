@@ -259,6 +259,21 @@ def board(state: dict, *, funds: dict[str, dict], next_block: dict | None, block
         for _ in range(n - used.get(t, 0)):
             owned.append({"kind": "owned", "ticker": t, "date": None})
 
+    # Blocks a cash-secured put delivered (an assignment on the completion day) wear
+    # a 🌱, and the token's space shows any put working on the target fund.
+    assigned_on = set()
+    seeds: dict[str, int] = {}
+    try:
+        for p in index_progression.put_legs(state, list(funds)):
+            if p["outcome"] == "assigned" and p.get("closed"):
+                assigned_on.add((p["ticker"], str(p["closed"])[:10]))
+            elif p["outcome"] == "open":
+                seeds[p["ticker"]] = seeds.get(p["ticker"], 0) + int(p["contracts"] or 0)
+    except Exception:  # noqa: BLE001 — the markers are decoration; the board never fails on them
+        pass
+    for sp in owned:
+        sp["via_put"] = (sp["ticker"], str(sp.get("date") or "")[:10]) in assigned_on
+
     target = (next_block or {}).get("target")
     t_rate = (funds.get(target) or {}).get("monthly_per_block") if target else None
     total = max(blocks_needed or 0, len(owned) + 1)
@@ -277,6 +292,8 @@ def board(state: dict, *, funds: dict[str, dict], next_block: dict | None, block
             current = i == len(owned)
             sp = {"kind": "current" if current else "future", "ticker": target,
                   "progress": have if current else 0}
+            if current and seeds.get(target):
+                sp["put_contracts"] = seeds[target]
             rate = t_rate
         passive += rate or 0.0
         sp["index"] = i + 1
@@ -300,6 +317,7 @@ def board(state: dict, *, funds: dict[str, dict], next_block: dict | None, block
     return {"spaces": spaces, "owned": len(owned), "total": total,
             "truncated": bool(blocks_needed and blocks_needed > MAX_BOARD_SPACES),
             "estimated_future": t_rate is not None, "target": target,
+            "via_put": sum(1 for sp in owned if sp.get("via_put")),
             "special_rules": {"payday_every": index_progression.PAYDAY_EVERY,
                               "dividend_every": index_progression.DIVIDEND_EVERY,
                               "payday_window_days": index_progression.PAYDAY_WINDOW_DAYS,

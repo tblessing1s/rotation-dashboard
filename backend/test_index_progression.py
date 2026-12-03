@@ -169,3 +169,71 @@ def test_recent_bonus_is_reported():
     p = _prog(_st([{"action": "contribution", "ticker": "", "amount": 4000.0, "id": "b1", "kind": "bonus",
                     "date": f"{d.isoformat()}T12:00:00Z"}]))
     assert p["recent_bonus"] == d.isoformat()
+
+
+# --- The CSP flywheel is part of the game ---------------------------------------------
+def _put(t, d, strike, prem, contracts=1, exp=None, pid=None, **kw):
+    exp = exp or (d + timedelta(days=4))
+    return {"action": "put_opened", "ticker": t, "id": pid or f"p-{t}-{d}", "strike": strike,
+            "expiration": exp.isoformat(), "contracts": contracts, "premium_total": prem,
+            "commission": 0.65 * contracts, "strategy": "csp_flywheel",
+            "date": f"{d.isoformat()}T15:00:00Z", **kw}
+
+
+def _assigned(t, d, strike, exp, shares=100):
+    return {"action": "put_assigned", "ticker": t, "id": f"a-{t}-{d}", "strike": strike,
+            "expiration": exp.isoformat(), "shares_received": shares, "assignment_date": d.isoformat(),
+            "strategy": "csp_flywheel", "date": f"{d.isoformat()}T15:00:00Z"}
+
+
+def test_put_premium_and_assignment_earn_xp_and_put_badges():
+    d = date(2026, 11, 2)
+    exp = date(2026, 11, 6)
+    st = _st([_put("IWM", d, 210.0, 300.65, exp=exp), _assigned("IWM", exp, 210.0, exp)])
+    p = _prog(st)
+    src = {l["source"]: l["xp"] for l in p["xp_lines"]}
+    assert src["put_income"] == 300                  # $300.65 − $0.65 fees
+    assert src["put_assigned"] == 100
+    assert src["block"] == 500                       # the 100 shares it delivered are a block
+    b = {x["id"]: x for x in p["badges"]}
+    assert b["assigned_1"]["unlocked"] and not b["assigned_5"]["unlocked"]
+    assert b["puts_500"]["progress"] == 300 and not b["puts_500"]["unlocked"]
+    assert p["puts"] == {"income": 300.0, "assigned": 1, "working_streak": 0}
+
+
+def test_seed_quest_appears_once_you_sell_puts_and_tracks_a_working_put():
+    wk = TODAY - timedelta(days=TODAY.weekday())
+    q = {x["id"] for x in _prog(_st([_buy("SPYM", 20, wk, 75)]))["quests"]}
+    assert "seed" not in q                           # never sold a put -> no Seed bed quest
+    # A put sold three weeks ago and still open keeps this week's quest done.
+    st = _st([_put("IWM", wk - timedelta(weeks=3), 210.0, 150.0, exp=wk + timedelta(days=4))])
+    p = _prog(st)
+    q = {x["id"]: x["done"] for x in p["quests"]}
+    assert q["seed"] is True
+    assert p["puts"]["working_streak"] == 4
+    src = {l["source"]: l["xp"] for l in p["xp_lines"]}
+    # Three past weeks of Seed bed (+50 each) plus Collector the week it was sold (+50).
+    assert src["quests"] == 3 * 50 + 50
+
+
+def test_collector_counts_put_income():
+    wk = TODAY - timedelta(days=TODAY.weekday())
+    q = {x["id"]: x["done"] for x in _prog(_st([_put("IWM", wk, 210.0, 150.0)]))["quests"]}
+    assert q["collector"] is True and q["seed"] is True
+
+
+def test_put_achievements_and_board_marks_blocks_a_put_delivered():
+    import game
+    d = date(2026, 11, 2)
+    exp = date(2026, 11, 6)
+    st = _st([_put("IWM", d, 210.0, 300.0, exp=exp), _assigned("IWM", exp, 210.0, exp),
+              _put("IWM", date(2026, 11, 23), 205.0, 120.0, contracts=2)])
+    a = ach.achievements(st, tickers=["IWM"], per_block_monthly={"IWM": 400.0},
+                         gross_target=7444.44, today=TODAY)
+    ids = [x["id"] for x in a["achievements"]]
+    assert "first_put" in ids and any(i.startswith("assigned_IWM_2026-11-06") for i in ids)
+    funds = {"IWM": {"blocks_owned": 1, "monthly_per_block": 400.0}}
+    b = game.board(st, funds=funds, next_block={"target": "IWM", "shares_to_go": 100},
+                   blocks_needed=5, gross_target=7444.44, colors={})
+    assert b["spaces"][0]["via_put"] is True and b["via_put"] == 1
+    assert b["spaces"][1]["kind"] == "current" and b["spaces"][1]["put_contracts"] == 2
