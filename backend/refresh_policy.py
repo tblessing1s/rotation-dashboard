@@ -103,6 +103,23 @@ def hot_tickers(state: dict | None = None) -> list[str]:
         add(t)
     n_positions = len(ordered)
 
+    # An index book's hot set is its positions + its Fund Deck funds — never the
+    # single-stock scan's candidates (Travis, 2026-12-03: focus on the indexes).
+    try:
+        import strategy_mode
+        index = strategy_mode.is_index(state)
+    except Exception:  # noqa: BLE001
+        index = False
+    if index:
+        try:
+            import fund_deck
+            for g in fund_deck.fund_sets(state):
+                for f in g.get("funds") or []:
+                    add(f.get("ticker"))
+        except Exception:  # noqa: BLE001 — the deck list is a nicety; positions stay
+            pass
+        return ordered[:max(config.HOT_TICKERS_MAX, n_positions)]
+
     rows = _candidate_rows()
     today = _today()
     # Tier 2 — earnings-imminent candidates (a report within the warn window).

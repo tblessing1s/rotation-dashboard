@@ -10,6 +10,12 @@ history (Alpha Vantage DIVIDENDS — covers ETFs) and summarizes it:
 * ``ttm_per_share`` — the last 12 months, for comparison;
 * ``by_year`` and ``payments_per_year``.
 
+SPLITS: the provider reports each payment as it was paid, per share AT THE TIME.
+After a split (SCHD's 3-for-1 in October 2024) older payments are per old share,
+so every payment before a split is divided by that split's factor
+(``split_adjust``) — otherwise the average mixes old and new share counts and
+overstates the dividend (SCHD showed $2.05/yr against a real ~$1.05).
+
 Cached per fund for ``TTL_DAYS`` in DATA_DIR (funds pay monthly or quarterly).
 Reads on the request path are CACHE-ONLY (``cached_summary``); ``refresh`` does
 the provider call and is used by the Fund Deck's background warm-up. Never
@@ -57,9 +63,40 @@ def _write(data: dict) -> None:
         pass
 
 
-def summarize(events: list[dict], today: date | None = None, years: int = AVG_YEARS) -> dict | None:
-    """PURE. Per-share history -> the average. None when there is no history."""
+def split_adjust(events: list[dict], splits: list[dict] | None) -> list[dict]:
+    """PURE. Put every payment on today's share count: a payment whose ex-date is
+    before a split's effective date is divided by that split's factor (and by every
+    later split's)."""
+    sp = []
+    for s in splits or []:
+        try:
+            sp.append((date.fromisoformat(str(s.get("effective_date"))[:10]), float(s.get("factor"))))
+        except (TypeError, ValueError):
+            continue
+    sp = [(d, f) for d, f in sp if f > 0]
+    if not sp:
+        return list(events or [])
+    out = []
+    for e in events or []:
+        try:
+            ex = date.fromisoformat(str(e.get("ex_date"))[:10])
+        except (TypeError, ValueError):
+            out.append(e)
+            continue
+        div = 1.0
+        for d, f in sp:
+            if ex < d:
+                div *= f
+        out.append({**e, "amount": round(float(e.get("amount") or 0) / div, 6)} if div != 1.0 else e)
+    return out
+
+
+def summarize(events: list[dict], today: date | None = None, years: int = AVG_YEARS,
+              splits: list[dict] | None = None) -> dict | None:
+    """PURE. Per-share history -> the average (split-adjusted). None when there is
+    no history."""
     today = today or date.today()
+    events = split_adjust(events, splits)
     by_year: dict[int, float] = {}
     ttm = 0.0
     ttm_n = 0
@@ -85,6 +122,7 @@ def summarize(events: list[dict], today: date | None = None, years: int = AVG_YE
         "ttm_per_share": round(ttm, 4) if ttm_n else None,
         "payments_per_year": ttm_n or None,
         "by_year": {str(y): round(v, 4) for y, v in sorted(by_year.items())[-(years + 1):]},
+        "split_adjusted": bool(splits),
     }
 
 
@@ -94,7 +132,7 @@ def cached_summary(ticker: str, today: date | None = None) -> dict | None:
         rec = _read().get((ticker or "").upper())
     if not rec or not rec.get("events"):
         return None
-    out = summarize(rec["events"], today)
+    out = summarize(rec["events"], today, splits=rec.get("splits"))
     if out:
         out["fetched_at"] = rec.get("fetched_at")
         out["source"] = rec.get("source")
@@ -104,7 +142,9 @@ def cached_summary(ticker: str, today: date | None = None) -> dict | None:
 def is_fresh(ticker: str) -> bool:
     with _lock:
         rec = _read().get((ticker or "").upper())
-    return bool(rec) and time.time() - float(rec.get("fetched_at") or 0) < TTL_DAYS * 86400
+    # A record cached before splits were fetched is stale whatever its age.
+    return (bool(rec) and "splits" in rec
+            and time.time() - float(rec.get("fetched_at") or 0) < TTL_DAYS * 86400)
 
 
 def refresh(ticker: str, force: bool = False) -> dict | None:
@@ -119,8 +159,18 @@ def refresh(ticker: str, force: bool = False) -> dict | None:
         events = alpha_vantage.dividends(t)
     except Exception:  # noqa: BLE001 — keep the last good history on a provider hiccup
         return cached_summary(t)
+    try:
+        splits = alpha_vantage.splits(t)
+    except Exception:  # noqa: BLE001 — no "splits" key: the record stays stale and retries
+        splits = None
+    rec = {"events": events, "fetched_at": time.time(), "source": "alpha_vantage"}
+    if splits is not None:
+        rec["splits"] = splits
     with _lock:
         data = _read()
-        data[t] = {"events": events, "fetched_at": time.time(), "source": "alpha_vantage"}
+        prev = data.get(t) or {}
+        if splits is None and "splits" in prev:
+            rec["splits"] = prev["splits"]           # keep the last known splits
+        data[t] = rec
         _write(data)
     return cached_summary(t)

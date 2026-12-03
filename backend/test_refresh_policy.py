@@ -248,3 +248,15 @@ def test_status_reports_shape(monkeypatch):
     assert st["cadence_minutes"] == config.HOT_REFRESH_MINUTES
     assert st["tickers"] == ["ON"] and st["count"] == 1
     assert st["last_refresh"] is None  # nothing refreshed yet
+
+
+def test_index_book_hot_set_is_positions_and_deck_funds(monkeypatch):
+    import fund_deck
+    import strategy_mode
+    monkeypatch.setattr(maintenance, "open_tickers", lambda state=None: ["IWM"])
+    monkeypatch.setattr(strategy_mode, "is_index", lambda state=None: True)
+    monkeypatch.setattr(fund_deck, "fund_sets", lambda state=None: [
+        {"funds": [{"ticker": "SPY"}, {"ticker": "IWM"}]}, {"funds": [{"ticker": "QQQ"}]}])
+    monkeypatch.setattr(screening, "peek_cached",
+                        _scorecard([{"ticker": "NVDA", "suitability": "GO"}]))
+    assert refresh_policy.hot_tickers(state={}) == ["IWM", "SPY", "QQQ"]   # no scan candidates

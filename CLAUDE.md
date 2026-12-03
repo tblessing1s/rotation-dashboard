@@ -137,7 +137,12 @@ Match the surrounding style; don't introduce a linter unless asked.
   only when Freedom sends you there. Old dashboard tabs map onto Freedom
   (`LEAN_REDIRECT`: Payouts, P/L, Overview → the Bank; History → Settings' Trade
   log). Single-stock books keep the full dashboard (display only — the mode is the
-  operator's Settings switch). Schwab cash deposits on the transactions feed
+  operator's Settings switch). Background data follows the same split: when every scheduled book is in
+  index mode, `alert_scheduler.universe_work_needed()` is False and the full-universe
+  scan sweep, the dry-powder sweep and the single-stock recommendation pass are
+  skipped (each also skips index books individually; `CFM_UNIVERSE_SCAN=1/0`
+  forces it), and an index book's intraday hot set is its positions + Fund Deck
+  funds (`refresh_policy.hot_tickers`), never scan candidates. Schwab cash deposits on the transactions feed
   (`transaction_ingest.DEPOSIT_TYPES`) are only ever OFFERED as contributions in
   the Freedom inbox (`index_deposits.py`) — booked on the operator's tap, never
   automatically. The CSP flywheel (`csp_flywheel.py`, Freedom's Farm "Seed bed")

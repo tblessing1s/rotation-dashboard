@@ -51,6 +51,7 @@ def test_refresh_caches_for_a_week_and_reads_are_cache_only(tmp_path, monkeypatc
     calls = []
     monkeypatch.setattr(alpha_vantage, "configured", lambda: True)
     monkeypatch.setattr(alpha_vantage, "dividends", lambda t: calls.append(t) or EVENTS)
+    monkeypatch.setattr(alpha_vantage, "splits", lambda t: [])
     assert dh.cached_summary("SPY") is None                 # nothing cached, no fetch
     assert dh.refresh("spy")["avg_annual_per_share"] and calls == ["SPY"]
     dh.refresh("SPY")                                       # fresh: no second call
@@ -77,3 +78,73 @@ def test_deed_prefers_the_history_average_over_the_quoted_yield():
     # The metrics carry the basis through; your own booked year still wins first.
     div, basis = index_metrics.dividend_month_per_block([], d, TODAY)
     assert basis == "avg_history" and div == pytest.approx(58.33, abs=0.01)
+
+
+
+# --- splits: the provider's payments are per share AT THE TIME ----------------------
+# SCHD-like: 3-for-1 on 2024-10-11. Before it ~$0.66/quarter per old share, after it
+# ~$0.26 per new share. Unadjusted, the 3-year average mixed the two (~$2.05/yr).
+SCHD = (_q(2023, [0.59, 0.67, 0.67, 0.74]) + _q(2024, [0.61, 0.82, 0.75], months=(3, 6, 9))
+        + [{"ex_date": "2024-12-11", "amount": 0.2645}]
+        + _q(2025, [0.25, 0.26, 0.26, 0.28]) + _q(2026, [0.25, 0.26, 0.27], months=(3, 6, 9)))
+SCHD_SPLITS = [{"effective_date": "2024-10-11", "factor": 3.0}]
+
+
+def test_split_adjust_divides_payments_before_the_split():
+    adj = dh.split_adjust(SCHD, SCHD_SPLITS)
+    by = {e["ex_date"]: e["amount"] for e in adj}
+    assert by["2023-03-20"] == pytest.approx(0.59 / 3, abs=1e-6)
+    assert by["2024-09-20"] == pytest.approx(0.75 / 3, abs=1e-6)
+    assert by["2024-12-11"] == 0.2645                       # after the split: unchanged
+    assert dh.split_adjust(SCHD, None) == SCHD
+    # Two splits compound for payments before both.
+    two = dh.split_adjust([{"ex_date": "2019-01-01", "amount": 6.0}],
+                          [{"effective_date": "2020-01-01", "factor": 2.0},
+                           {"effective_date": "2021-01-01", "factor": 3.0}])
+    assert two[0]["amount"] == pytest.approx(1.0)
+
+
+def test_schd_average_is_on_todays_share_count():
+    raw = dh.summarize(SCHD, TODAY)
+    fixed = dh.summarize(SCHD, TODAY, splits=SCHD_SPLITS)
+    assert raw["avg_annual_per_share"] > 1.7                # the bug: mixed share counts
+    expect = ((0.59 + 0.67 + 0.67 + 0.74) / 3 + ((0.61 + 0.82 + 0.75) / 3 + 0.2645)
+              + (0.25 + 0.26 + 0.26 + 0.28)) / 3
+    assert fixed["avg_annual_per_share"] == pytest.approx(expect, abs=1e-3)
+    assert 0.95 < fixed["avg_annual_per_share"] < 1.1 and fixed["split_adjusted"] is True
+
+
+def test_a_cache_without_splits_is_refetched(tmp_path, monkeypatch):
+    import json
+    import time
+    monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
+    (tmp_path / "dividend_history_cache.json").write_text(json.dumps(
+        {"SCHD": {"events": SCHD, "fetched_at": time.time(), "source": "alpha_vantage"}}))
+    assert not dh.is_fresh("SCHD")                          # cached before splits existed
+    monkeypatch.setattr(alpha_vantage, "configured", lambda: True)
+    monkeypatch.setattr(alpha_vantage, "dividends", lambda t: SCHD)
+    monkeypatch.setattr(alpha_vantage, "splits", lambda t: SCHD_SPLITS)
+    s = dh.refresh("SCHD")
+    assert dh.is_fresh("SCHD") and s["avg_annual_per_share"] < 1.1
+
+
+def test_alpha_vantage_splits_parses_the_payload(monkeypatch):
+    monkeypatch.setattr(alpha_vantage, "_get", lambda params, timeout=20: {"data": [
+        {"effective_date": "2024-10-11", "split_factor": "3.0000"},
+        {"effective_date": "2010-01-01", "split_factor": "1.0000"},     # no-op row
+        {"effective_date": "bad", "split_factor": "2"}]})
+    assert alpha_vantage.splits("schd") == [{"effective_date": "2024-10-11", "factor": 3.0}]
+
+
+def test_a_failed_splits_call_keeps_the_dividends_and_retries(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(alpha_vantage, "configured", lambda: True)
+    monkeypatch.setattr(alpha_vantage, "dividends", lambda t: SCHD)
+
+    def boom(t):
+        raise alpha_vantage.AlphaVantageError("rate limit")
+    monkeypatch.setattr(alpha_vantage, "splits", boom)
+    assert dh.refresh("SCHD")["avg_annual_per_share"]        # history saved
+    assert not dh.is_fresh("SCHD")                            # splits still owed -> retry
+    monkeypatch.setattr(alpha_vantage, "splits", lambda t: SCHD_SPLITS)
+    assert dh.refresh("SCHD")["avg_annual_per_share"] < 1.1 and dh.is_fresh("SCHD")

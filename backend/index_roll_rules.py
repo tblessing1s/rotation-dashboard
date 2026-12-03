@@ -244,7 +244,8 @@ def dividend_for(ticker: str, today: date | None = None) -> dict:
         import csp_flywheel
         import dividend_history
         with dividend_history._lock:
-            events = (dividend_history._read().get(ticker.upper()) or {}).get("events") or []
+            rec = dividend_history._read().get(ticker.upper()) or {}
+        events = dividend_history.split_adjust(rec.get("events") or [], rec.get("splits"))
         past = sorted((e for e in events if e.get("ex_date") and e.get("amount")),
                       key=lambda e: str(e["ex_date"]))
         if not out["ex_date"]:

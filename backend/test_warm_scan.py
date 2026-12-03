@@ -138,3 +138,40 @@ def test_warm_scan_guard_skips_when_disabled(monkeypatch):
                         lambda force=False: called.__setitem__("n", called["n"] + 1) or {"ok": True})
     alert_scheduler._warm_scan()
     assert called["n"] == 0  # the guard short-circuits before touching screening
+
+
+# --- Index-only installs skip the full-universe work (Travis, 2026-12-03) -----------
+def test_universe_work_skipped_when_every_book_is_index(monkeypatch):
+    import alert_scheduler
+    monkeypatch.delenv("CFM_UNIVERSE_SCAN", raising=False)
+    monkeypatch.setattr(alert_scheduler, "account_ids", lambda: ["primary", "second"])
+    monkeypatch.setattr(alert_scheduler, "_book_is_index", lambda a: True)
+    assert alert_scheduler.universe_work_needed() is False
+    called = {"n": 0}
+    monkeypatch.setattr(screening, "warm_scan_cache",
+                        lambda force=False: called.__setitem__("n", called["n"] + 1) or {"ok": True})
+    alert_scheduler._warm_scan()
+    assert called["n"] == 0
+    # One single-stock book brings it back.
+    monkeypatch.setattr(alert_scheduler, "_book_is_index", lambda a: a == "primary")
+    assert alert_scheduler.universe_work_needed() is True
+    # The env var overrides either way.
+    monkeypatch.setenv("CFM_UNIVERSE_SCAN", "0")
+    assert alert_scheduler.universe_work_needed() is False
+    monkeypatch.setattr(alert_scheduler, "_book_is_index", lambda a: True)
+    monkeypatch.setenv("CFM_UNIVERSE_SCAN", "1")
+    assert alert_scheduler.universe_work_needed() is True
+
+
+def test_dry_powder_sweep_skips_index_books(monkeypatch):
+    import alert_scheduler
+    import csp_dry_powder
+    monkeypatch.delenv("CFM_UNIVERSE_SCAN", raising=False)
+    monkeypatch.setattr(alert_scheduler, "account_ids", lambda: ["primary", "second"])
+    monkeypatch.setattr(alert_scheduler, "_book_is_index", lambda a: a == "second")
+    swept = []
+    monkeypatch.setattr(csp_dry_powder, "scan",
+                        lambda tickers, state=None: swept.append(1) or {"candidates": [], "shadow_trades": []})
+    monkeypatch.setattr(csp_dry_powder, "resolve_outcomes", lambda state=None: [])
+    alert_scheduler._dry_powder_scan()
+    assert len(swept) == 1                     # the single-stock book only
