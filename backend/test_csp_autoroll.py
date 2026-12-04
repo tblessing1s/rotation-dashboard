@@ -345,7 +345,7 @@ def test_roll_down_wins_when_it_lowers_the_cost_enough():
 def test_assignment_when_no_roll_saves_the_edge():
     chain = [_c(220, OLD_EXP, 4.00, 4.10, 0.9), _c(220, NEW_EXP, 4.20, 4.30, 0.75)]   # credit ~0.20
     d = ar.roll_or_assign(UW, chain, 216.0, TODAY, "IWM", buy_price=219.0)
-    assert d["recommend"] == "assign" and "not worth another week" in d["why"]
+    assert d["recommend"] == "assign" and "not worth the extra wait" in d["why"]
     assert "within it" in d["why"]                        # 218.50 ≤ buy price 219
     none = ar.roll_or_assign(UW, [_c(220, OLD_EXP, 4.0, 4.1, 0.9)], 216.0, TODAY, "IWM")
     assert none["recommend"] == "assign" and "No roll" in none["why"]
@@ -364,3 +364,37 @@ def test_leg_progress_carries_the_decision_only_in_the_money():
     chain = [_c(220, OLD_EXP, 4.00, 4.10, 0.9), _c(220, NEW_EXP, 4.90, 5.00, 0.75)]
     assert ar.leg_progress(UW, chain, 216.0, TODAY, "IWM")["decision"]["recommend"] == "roll_same"
     assert "decision" not in ar.leg_progress(UW, CHAIN, SPOT, TODAY, "IWM")
+
+
+def test_deep_drop_rolls_down_and_out_and_says_the_loss_plainly():
+    # Sold the 100 put for $1.50 with the fund at 110; the fund falls to 80.
+    far = "2027-01-08"                                        # five weeks out
+    put = {"strike": 100.0, "expiration": OLD_EXP, "contracts": 1, "premium": 150.0}
+    chain = [_c(100, OLD_EXP, 19.90, 20.10, 1.0),
+             _c(100, NEW_EXP, 20.20, 20.40, 0.98),            # same strike next week: credit ~0.20
+             _c(99, NEW_EXP, 19.10, 19.30, 0.98),             # down 1 next week: no credit
+             _c(95, far, 16.40, 16.60, 0.9),                  # down and out to 95: credit ~ −3.7 no
+             _c(98, far, 20.60, 20.80, 0.9)]                  # down and out to 98: credit ~0.70 (mid to mid)
+    d = ar.roll_or_assign(put, chain, 80.0, TODAY, "IWM")
+    kinds = {c["kind"]: c for c in d["choices"]}
+    assert kinds["assign"]["cost_per_share"] == pytest.approx(98.5)
+    assert kinds["roll_out"]["strike"] == 98 and kinds["roll_out"]["weeks"] == 5
+    assert kinds["roll_out"]["cost_per_share"] == pytest.approx(98 - 1.5 - 0.70, abs=0.011)
+    # Saves 2.70 over five weeks ≥ 5 × 0.30 -> roll down and out, but the loss stays on the card.
+    assert d["recommend"] == "roll_out"
+    # Only one point lower five weeks out (99 for ~0.20 → 97.30): saves 1.20 < 5 × 0.30 -> assignment.
+    weak = ar.roll_or_assign(put, chain[:2] + [_c(99, far, 20.10, 20.30, 0.9)], 80.0, TODAY, "IWM")
+    assert weak["recommend"] == "assign" and weak["loss"]["deep"]
+    assert d["loss"]["per_share"] == 18.5 and d["loss"]["total"] == 1850.0 and d["loss"]["deep"]
+    assert "doesn't erase" in d["loss"]["note"]
+
+
+def test_down_and_out_wins_when_it_saves_enough_each_week():
+    far = "2026-12-18"                                        # two weeks out
+    chain = [_c(220, OLD_EXP, 4.00, 4.10, 0.9),
+             _c(220, NEW_EXP, 4.20, 4.30, 0.75),              # credit ~0.20, not enough
+             _c(217, far, 4.80, 4.90, 0.6)]                   # down 3 for ~0.80 credit
+    d = ar.roll_or_assign(UW, chain, 216.0, TODAY, "IWM")
+    assert d["recommend"] == "roll_out"                       # 218.50 -> ~214.70: 3.80 ≥ 2 × 0.66
+    assert "2 more weeks" in d["why"]
+    assert d["loss"] and not d["loss"]["deep"]

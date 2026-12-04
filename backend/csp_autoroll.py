@@ -328,6 +328,8 @@ def leg_progress(put: dict, contracts: list[dict], spot: float | None, today: da
 ROLL_EDGE_MIN = 0.10
 ROLL_EDGE_PCT = 0.3            # ...or this % of the strike, whichever is larger
 ROLL_DOWN_FLOOR_PCT = 10.0     # never suggest a strike more than 10% under the fund
+ROLL_OUT_MAX_DAYS = 45         # "down and out": look this far past the current expiry
+DEEP_LOSS_PCT = 5.0            # the shares would cost this much over today's price -> say so plainly
 
 
 def roll_or_assign(put: dict, contracts: list[dict], spot: float, today: date, ticker: str = "",
@@ -394,18 +396,61 @@ def roll_or_assign(put: dict, contracts: list[dict], spot: float, today: date, t
                           "frees_cash": round((k - k2) * 100 * n, 2),
                           "label": (f"Roll to next week's {k2:g}" if abs(k2 - k) < 1e-6
                                     else f"Roll down to next week's {k2:g}")})
+    # Down AND out: later expirations hold more time value, so they can reach a
+    # lower strike for a credit. Keep the one that gets the shares cheapest.
+    out_rolls = []
+    if old is not None and exp:
+        exp_d = date.fromisoformat(exp)
+        later = sorted({str(c.get("expiration"))[:10] for c in contracts or [] if c.get("expiration")})
+        for e in later:
+            try:
+                gap = (date.fromisoformat(e) - exp_d).days
+            except ValueError:
+                continue
+            if gap <= 0 or gap > ROLL_OUT_MAX_DAYS or (nxt and e == nxt[:10]):
+                continue
+            weeks = max(1, round(gap / 7))
+            for c in contracts:
+                if str(c.get("expiration"))[:10] != e:
+                    continue
+                k2 = float(c.get("strike") or 0)
+                if k2 >= k or k2 < spot * (1 - ROLL_DOWN_FLOOR_PCT / 100.0):
+                    continue
+                pr = cf.roll_price(old, c, ticker)
+                if not pr or not pr.get("credit_ok"):
+                    continue
+                cost = round(k2 - prem_ps - pr["target"], 4)
+                out_rolls.append({"kind": "roll_out", "strike": k2, "expiration": e, "weeks": weeks,
+                                  "credit": pr["target"], "floor": pr["floor"], "natural": pr.get("natural"),
+                                  "cost_per_share": cost, "vs_market": round(cost - spot, 4),
+                                  "frees_cash": round((k - k2) * 100 * n, 2),
+                                  "label": f"Roll down and out to {k2:g} ({e}, {weeks} wk)"})
     same = next((r for r in rolls if r["kind"] == "roll_same"), None)
     down = min((r for r in rolls if r["kind"] == "roll_down"), key=lambda r: r["cost_per_share"], default=None)
-    choices += [r for r in (same, down) if r]
+    for r in (same, down):
+        if r:
+            r["weeks"] = 1
+    far = min(out_rolls, key=lambda r: (r["cost_per_share"], r["weeks"]), default=None)
+    if far and down and far["cost_per_share"] >= down["cost_per_share"]:
+        far = None                       # waiting longer has to buy a lower price
+    choices += [r for r in (same, down, far) if r]
+    rolls = rolls + out_rolls
 
+    # A roll must save the edge for EVERY week it adds; among those that do, the
+    # one that gets the shares cheapest wins.
     edge = max(ROLL_EDGE_MIN, k * ROLL_EDGE_PCT / 100.0)
-    best_roll = min((r for r in (same, down) if r), key=lambda r: r["cost_per_share"], default=None)
-    if best_roll and assign_cost - best_roll["cost_per_share"] >= edge:
-        pick = best_roll
-        why = (f"{best_roll['label']} for a ${best_roll['credit']:.2f} credit: if it's assigned then, "
-               f"the shares cost ${best_roll['cost_per_share']:.2f} — "
-               f"${assign_cost - best_roll['cost_per_share']:.2f}/share less than taking them now "
-               f"(${assign_cost:.2f}), for one more week of waiting.")
+    worth = [r for r in (same, down, far) if r
+             and assign_cost - r["cost_per_share"] >= edge * r["weeks"]]
+    best_roll = min((r for r in (same, down, far) if r), key=lambda r: r["cost_per_share"], default=None)
+    pick_roll = min(worth, key=lambda r: (r["cost_per_share"], r["weeks"]), default=None)
+    if pick_roll:
+        best_roll = pick_roll
+        wk = pick_roll["weeks"]
+        pick = pick_roll
+        why = (f"{pick_roll['label']} for a ${pick_roll['credit']:.2f} credit: if it's assigned then, "
+               f"the shares cost ${pick_roll['cost_per_share']:.2f} — "
+               f"${assign_cost - pick_roll['cost_per_share']:.2f}/share less than taking them now "
+               f"(${assign_cost:.2f}), for {wk} more week{'s' if wk != 1 else ''} with the cash tied up.")
     else:
         pick = choices[0]
         if not rolls:
@@ -413,8 +458,8 @@ def roll_or_assign(put: dict, contracts: list[dict], spot: float, today: date, t
                    f"${assign_cost:.2f} after the premium.")
         else:
             why = (f"Let it be assigned: the shares cost ${assign_cost:.2f} after the premium, and the best "
-                   f"roll only gets that to ${best_roll['cost_per_share']:.2f} — not worth another week "
-                   f"(a roll needs to save ${edge:.2f}/share).")
+                   f"roll only gets that to ${best_roll['cost_per_share']:.2f} — not worth the extra wait "
+                   f"(a roll needs to save ${edge:.2f}/share for each week it adds).")
     if buy_price:
         bp = float(buy_price)
         why += (f" Today's recommended buy price is ${bp:.2f}"
@@ -422,7 +467,26 @@ def roll_or_assign(put: dict, contracts: list[dict], spot: float, today: date, t
                    f" — assignment is ${assign_cost - bp:.2f} above it."))
     for c in choices:
         c["best"] = c is pick
+
+    # The honest part: once the fund has fallen, the drop is already a loss on
+    # paper whichever way you go. A roll trims it with premium; it can't undo it.
+    over = round(assign_cost - spot, 4)
+    loss = None
+    if over > 0:
+        pct = over / spot * 100.0
+        loss = {"per_share": round(over, 2), "total": round(over * 100 * n, 2), "pct": round(pct, 1),
+                "deep": pct >= DEEP_LOSS_PCT}
+        if loss["deep"]:
+            loss["note"] = (
+                f"The fund is {pct:.0f}% below what these shares would cost you — about "
+                f"${loss['total']:,.0f} down on paper either way. Rolling doesn't erase that; it only "
+                f"adds premium (and time). The price you'd own them at is what the drop has already made it. "
+                f"Your other way out: buy this put back (take the loss now) and sell a new put at today's "
+                f"recommended price — the same money, a fresh start. If you take the shares, the "
+                f"covered calls stay at or above your cost, so they pay you while you wait for a recovery "
+                f"(broad index funds have recovered from drops before, but not on a schedule).")
     return {"recommend": pick["kind"], "why": why, "choices": choices, "dividend_note": div_note,
+            "loss": loss,
             "edge_per_share": round(edge, 2), "spot": spot, "next_expiration": nxt[:10] if nxt else None,
             "note": ("Advice only. Rolling is a manual order at Schwab (auto-roll never rolls a losing put): "
                      "buy to close this put and sell next week's in ONE order for a net credit. Decide on "

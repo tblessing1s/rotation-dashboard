@@ -269,7 +269,7 @@ const PROGRESS_BADGE = {
 };
 
 // Under water: roll it, or let it be assigned? Advice only — nothing trades.
-const DECISION_ICON = { assign: "📦", roll_same: "🔁", roll_down: "⬇️" };
+const DECISION_ICON = { assign: "📦", roll_same: "🔁", roll_down: "⬇️", roll_out: "↘️" };
 function Decision({ d }) {
   if (!d) return null;
   return (
@@ -277,7 +277,12 @@ function Decision({ d }) {
       <div className="text-[12px] font-bold text-sky-200">
         Under water — roll it or let it be assigned?
       </div>
-      <div className="mt-1 grid gap-1 sm:grid-cols-3">
+      {d.loss && (
+        <div className={`mt-1 text-[11px] ${d.loss.deep ? "font-bold text-rose-300" : "text-slate-400"}`}>
+          Taking the shares now: {usd2(d.loss.per_share)}/share over today's price · {money(d.loss.total)} down on paper ({fmt(d.loss.pct, 1)}%)
+        </div>
+      )}
+      <div className="mt-1 grid gap-1 sm:grid-cols-2 lg:grid-cols-4">
         {d.choices.map((c) => (
           <div key={c.kind}
                className={`rounded-md border px-2 py-1 text-[11px] ${c.best ? "border-emerald-400/70 bg-emerald-900/25 text-slate-100" : "border-white/10 text-slate-400"}`}>
@@ -291,6 +296,7 @@ function Decision({ d }) {
       </div>
       <div className="mt-1 text-[11px] text-slate-300">{d.why}</div>
       {d.dividend_note && <div className="mt-0.5 text-[11px] text-amber-300">{d.dividend_note}</div>}
+      {d.loss?.note && <div className="mt-1 rounded-md bg-rose-950/40 p-1.5 text-[11px] text-rose-200">{d.loss.note}</div>}
       <div className="mt-0.5 text-[10px] text-slate-500">{d.note}</div>
     </div>
   );

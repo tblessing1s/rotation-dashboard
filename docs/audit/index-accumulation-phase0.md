@@ -2199,8 +2199,16 @@ It compares what the 100 shares would really cost:
   the fund) that still rolls for at least a $0.05 credit. It shows that strike −
   premium − credit and the cash it frees.
 
+- **roll_out** ("down and out"): the same search across expirations up to 45 days
+  out. Later expirations hold more time value, so they can reach a lower strike
+  for a credit.
+
 A roll is recommended only when it beats assignment by at least
-max($0.10, 0.3% of the strike) per share. Otherwise assignment is recommended: the
+max($0.10, 0.3% of the strike) per share for every week it adds. The row also
+shows the paper loss: what the shares would cost over today's price. At 5% or
+more it adds a plain note. The drop is a loss either way. A roll only trims it
+with premium. Buying the put back and selling a fresh one at today's price is
+the same money with a fresh start. Otherwise assignment is recommended: the
 shares are the goal. The why also compares against today's recommended buy price
 (`csp_flywheel.buy_price`). Nothing places an order: the auto-roll still never
 rolls a losing or debit put. Rolling stays a manual two-leg order at Schwab.
