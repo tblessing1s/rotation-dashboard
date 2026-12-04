@@ -2183,3 +2183,24 @@ payment before a split by its factor (`split_adjust`) before averaging. The
 ex-dividend guard's history estimate is adjusted the same way. A cached history from
 before this change is treated as stale and refetched on the next warm-up. If the
 SPLITS call fails, the dividends are kept and the split call is retried.
+
+### Put progress and "roll or let it be assigned?" (Seed bed, read-only)
+
+`csp_autoroll.progress()` (GET /api/index/csp/progress) lists every open flywheel put
+with its progress to the 80% roll point. Captured is measured against the ask, the
+same figure the auto-roll uses. When the fund has fallen below a put's strike, the
+row also carries `decision` (`csp_autoroll.roll_or_assign`, pure and advisory).
+It compares what the 100 shares would really cost:
+
+- **assign**: strike − premium. A dividend whose ex-date falls between this expiry
+  and next week's is subtracted too, since taking the shares collects it.
+- **roll_same**: strike − premium − the roll credit.
+- **roll_down**: the cheapest next-week strike below yours (no more than 10% under
+  the fund) that still rolls for at least a $0.05 credit. It shows that strike −
+  premium − credit and the cash it frees.
+
+A roll is recommended only when it beats assignment by at least
+max($0.10, 0.3% of the strike) per share. Otherwise assignment is recommended: the
+shares are the goal. The why also compares against today's recommended buy price
+(`csp_flywheel.buy_price`). Nothing places an order: the auto-roll still never
+rolls a losing or debit put. Rolling stays a manual two-leg order at Schwab.

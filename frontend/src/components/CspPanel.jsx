@@ -268,6 +268,34 @@ const PROGRESS_BADGE = {
   behind: ["Under water", "bg-rose-500/80 text-white"],
 };
 
+// Under water: roll it, or let it be assigned? Advice only — nothing trades.
+const DECISION_ICON = { assign: "📦", roll_same: "🔁", roll_down: "⬇️" };
+function Decision({ d }) {
+  if (!d) return null;
+  return (
+    <div className="mt-1.5 rounded-lg border border-sky-500/40 bg-sky-950/30 p-2">
+      <div className="text-[12px] font-bold text-sky-200">
+        Under water — roll it or let it be assigned?
+      </div>
+      <div className="mt-1 grid gap-1 sm:grid-cols-3">
+        {d.choices.map((c) => (
+          <div key={c.kind}
+               className={`rounded-md border px-2 py-1 text-[11px] ${c.best ? "border-emerald-400/70 bg-emerald-900/25 text-slate-100" : "border-white/10 text-slate-400"}`}>
+            <div className="font-bold">{DECISION_ICON[c.kind]} {c.label}{c.best ? " ✓" : ""}</div>
+            <div>Shares cost <b className="text-slate-100">{usd2(c.cost_per_share)}</b>
+              {c.vs_market != null ? ` (${c.vs_market >= 0 ? "+" : "−"}${usd2(Math.abs(c.vs_market))} vs today's price)` : ""}</div>
+            {c.credit != null && <div>Credit {usd2(c.credit)}{c.expiration ? ` · ${c.expiration}` : ""}</div>}
+            {c.frees_cash > 0 && <div>Frees {money(c.frees_cash)} of cash</div>}
+          </div>
+        ))}
+      </div>
+      <div className="mt-1 text-[11px] text-slate-300">{d.why}</div>
+      {d.dividend_note && <div className="mt-0.5 text-[11px] text-amber-300">{d.dividend_note}</div>}
+      <div className="mt-0.5 text-[10px] text-slate-500">{d.note}</div>
+    </div>
+  );
+}
+
 export function PutProgress() {
   const [d, setD] = React.useState(null);
   const [err, setErr] = React.useState(null);
@@ -319,6 +347,7 @@ export function PutProgress() {
                 <span>{p.spot != null ? `${p.ticker} ${usd2(p.spot)} · ${p.itm ? "in the money" : `${fmt(p.distance_pct, 1)}% above`}` : ""}</span>
               </div>
               <div className="mt-0.5 text-[11px] text-slate-500">{p.why}</div>
+              <Decision d={p.decision} />
             </div>
           );
         })}
