@@ -400,3 +400,18 @@ def test_down_and_out_wins_when_it_saves_enough_each_week():
     assert d["recommend"] == "roll_out"                       # 218.50 -> ~214.70: 3.80 ≥ 2 × 0.66
     assert "2 more weeks" in d["why"]
     assert d["loss"] and not d["loss"]["deep"]
+
+
+def test_same_strike_and_expiry_puts_show_as_one_averaged_position():
+    pairs = [("EEM", {"strike": 59.5, "expiration": "2026-12-11", "contracts": 1, "premium": 64.0, "opened": "2026-12-03"}),
+             ("EEM", {"strike": 59.5, "expiration": "2026-12-11", "contracts": 1, "premium": 63.0, "opened": "2026-12-02"}),
+             ("EEM", {"strike": 59.5, "expiration": "2026-12-11", "contracts": 2, "premium": 118.0, "opened": "2026-12-04"}),
+             ("EEM", {"strike": 58.0, "expiration": "2026-12-11", "contracts": 1, "premium": 40.0, "opened": "2026-12-04"})]
+    out = ar.group_legs(pairs)
+    assert len(out) == 2
+    t, g = out[0]
+    assert t == "EEM" and g["contracts"] == 4 and g["premium"] == 245.0 and g["opened"] == "2026-12-02"
+    assert len(g["lots"]) == 3 and g["lots"][2]["premium_per_share"] == 0.59
+    row = ar.leg_progress(g, [], 58.9, TODAY, "EEM")
+    assert row["premium_per_share"] == pytest.approx(0.6125)          # 245 / 400 shares
+    assert out[1][1]["contracts"] == 1 and "lots" in out[1][1]

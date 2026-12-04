@@ -383,12 +383,20 @@ export function PutProgress() {
                 <div className="absolute inset-y-0 w-0.5 bg-amber-300" style={{ left: `${cap}%` }} title={`Rolls at ${fmt(cap, 0)}%`} />
               </div>
               <div className="mt-1 grid grid-cols-2 gap-x-3 text-[11px] text-slate-400 sm:grid-cols-4">
-                <span>Sold {usd2(p.premium_per_share)} · {money(p.premium_total)}</span>
+                <span>Sold {p.lots?.length > 1 ? "avg " : ""}{usd2(p.premium_per_share)} · {money(p.premium_total)}</span>
                 <span>Buy back now {usd2(p.ask)}{p.mid != null ? ` (mid ${usd2(p.mid)})` : ""}</span>
                 <span>Captured {p.captured_dollars != null ? money(p.captured_dollars) : "—"}{p.to_go_dollars ? ` · ${money(p.to_go_dollars)} to go` : ""}</span>
                 <span>{p.spot != null ? `${p.ticker} ${usd2(p.spot)} · ${p.itm ? "in the money" : `${fmt(p.distance_pct, 1)}% above`}` : ""}</span>
               </div>
               <div className="mt-0.5 text-[11px] text-slate-500">{p.why}</div>
+              {p.lots?.length > 1 && (
+                <div className="mt-1 text-[11px] text-slate-400">
+                  <b className="text-slate-300">{p.lots.length} fills combined</b> · average {usd2(p.premium_per_share)}/share:{" "}
+                  {p.lots.map((l, i) => (
+                    <span key={i}>{i ? " · " : ""}{l.contracts}× {usd2(l.premium_per_share)}{l.opened ? ` (${String(l.opened).slice(5, 10)})` : ""}</span>
+                  ))}
+                </div>
+              )}
               <MaLevels lv={p.levels} compact />
               <Decision d={p.decision} />
             </div>
