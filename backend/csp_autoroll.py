@@ -535,6 +535,31 @@ def _decision_inputs(ticker: str, spot: float) -> dict:
     return out
 
 
+def group_legs(pairs: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
+    """Open puts on the same fund, strike and expiration as ONE position: contracts
+    and premium summed (so the premium per share is the contract-weighted
+    average), opened = the earliest fill, and ``lots`` lists each fill. PURE."""
+    groups: dict[tuple, dict] = {}
+    order: list[tuple] = []
+    for t, put in pairs:
+        key = (t, round(float(put.get("strike") or 0), 4), str(put.get("expiration") or "")[:10])
+        n = int(put.get("contracts") or 1)
+        prem = float(put.get("premium") or 0)
+        lot = {"contracts": n, "premium_total": round(prem, 2),
+               "premium_per_share": round(prem / (100.0 * n), 4) if n else 0.0, "opened": put.get("opened")}
+        if key not in groups:
+            groups[key] = {**put, "contracts": n, "premium": prem, "lots": [lot]}
+            order.append(key)
+            continue
+        g = groups[key]
+        g["contracts"] += n
+        g["premium"] += prem
+        g["lots"].append(lot)
+        if lot["opened"] and (not g.get("opened") or str(lot["opened"]) < str(g["opened"])):
+            g["opened"] = lot["opened"]
+    return [(k[0], groups[k]) for k in order]
+
+
 def progress(state: dict | None = None, now: datetime | None = None, fetch=None) -> dict:
     """Every open flywheel put with its live progress toward the roll point, for
     the Seed bed. Read-only: quotes come from the cached chains."""
@@ -547,8 +572,8 @@ def progress(state: dict | None = None, now: datetime | None = None, fetch=None)
     working = _orders(state)
     st = status(state)
     chains, puts = {}, []
-    for c, put in ((c, p) for c in camps for p in cf.open_legs(c)):
-        t = c["ticker"]
+    legs = group_legs([(c["ticker"], p) for c in camps for p in cf.open_legs(c)])
+    for t, put in legs:
         if t not in chains:
             try:
                 chains[t] = fetch(t)
@@ -565,6 +590,8 @@ def progress(state: dict | None = None, now: datetime | None = None, fetch=None)
                        if c["kind"] == "assign"), None)
         row["levels"] = _levels(t, spot, put, cost=assign["cost_per_share"] if assign else None)
         row["fund_light"] = cf.fund_light_for(t)
+        if len(put.get("lots") or []) > 1:
+            row["lots"] = sorted(put["lots"], key=lambda x: str(x.get("opened") or ""))
         key = f"{t}|{float(put['strike']):g}|{str(put['expiration'])[:10]}"
         if key in working:
             w = working[key]
