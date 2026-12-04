@@ -561,3 +561,27 @@ def test_cash_fields_reads_pending_deposits_and_the_account(monkeypatch):
     f = c.cash_fields()
     assert f["pendingDeposits"] == 5000.0 and f["cashAvailableForTrading"] == 10000.0
     assert f["account"] == "…1234"
+
+
+# --- 50 / 200-day moving averages ----------------------------------------------------
+def test_ma_levels_uptrend_pullback_levels():
+    closes = [80 + i * 0.1 for i in range(260)]               # steady climb: 50-day > 200-day
+    lv = cf.ma_levels(_df(closes), closes[-1], cost=95.0)
+    assert lv["trend"] == "up" and lv["above_50"] and lv["above_200"]
+    assert lv["ma50"] == pytest.approx(sum(closes[-50:]) / 50, abs=0.01)
+    assert lv["ma200"] == pytest.approx(sum(closes[-200:]) / 200, abs=0.01)
+    assert lv["ma50_pct"] < 0 and lv["ma200_pct"] < lv["ma50_pct"]
+    assert "first level" in lv["read"] and "under both averages" in lv["read"]
+
+
+def test_ma_levels_below_both_says_no_support():
+    closes = [120 - i * 0.1 for i in range(260)]              # steady fall
+    lv = cf.ma_levels(_df(closes), closes[-1] - 2, cost=105.0)
+    assert lv["trend"] == "down" and not lv["above_50"] and not lv["above_200"]
+    assert "no average under the price" in lv["read"] and "above both averages" in lv["read"]
+
+
+def test_ma_levels_short_history_and_none():
+    lv = cf.ma_levels(_df([100.0] * 60), 101.0)
+    assert lv["ma200"] is None and "Not enough history" not in lv["read"]
+    assert cf.ma_levels(None, 100.0) is None and cf.ma_levels(_df([100.0] * 20), 100.0) is None

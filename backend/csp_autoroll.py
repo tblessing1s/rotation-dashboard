@@ -497,6 +497,17 @@ def _mid_of(c: dict) -> float | None:
     return cf._mid(c)
 
 
+def _levels(ticker: str, spot, put: dict) -> dict | None:
+    """50/200-day averages vs today's price and this put's cost if assigned."""
+    try:
+        import data_handler
+        n = int(put.get("contracts") or 1)
+        cost = float(put["strike"]) - float(put.get("premium") or 0) / (100.0 * n)
+        return cf.ma_levels(data_handler.get_daily(ticker), spot, cost=cost)
+    except Exception:  # noqa: BLE001 — display only
+        return None
+
+
 def _decision_inputs(ticker: str, spot: float) -> dict:
     """Cadence, today's recommended buy price and the next dividend for the
     roll-or-assign comparison. Each is best-effort (missing = left out)."""
@@ -546,6 +557,7 @@ def progress(state: dict | None = None, now: datetime | None = None, fetch=None)
         if spot and float(spot) < float(put["strike"]):
             extra = _decision_inputs(t, float(spot))
         row = leg_progress(put, contracts, spot, now.date(), t, **extra)
+        row["levels"] = _levels(t, spot, put)
         key = f"{t}|{float(put['strike']):g}|{str(put['expiration'])[:10]}"
         if key in working:
             w = working[key]

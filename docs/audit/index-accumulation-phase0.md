@@ -2212,3 +2212,12 @@ the same money with a fresh start. Otherwise assignment is recommended: the
 shares are the goal. The why also compares against today's recommended buy price
 (`csp_flywheel.buy_price`). Nothing places an order: the auto-roll still never
 rolls a losing or debit put. Rolling stays a manual two-leg order at Schwab.
+
+**50 / 200-day averages.** `csp_flywheel.ma_levels(df, spot, cost)` is pure and
+display only. It gives each average, how far it sits from today's price, the trend
+(50-day above the 200-day = up), and where the cost if assigned sits against them,
+with a plain reading. Examples: "below both averages — no average under the price
+to lean on". It's shown as a price ladder on every open put row (`levels` from
+`progress()`) and on the new-put suggestion (`put.levels` from `build_put`).
+Averages are guides where pullbacks often pause, not floors. Nothing reads them
+for a decision.

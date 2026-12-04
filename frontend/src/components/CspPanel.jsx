@@ -268,6 +268,40 @@ const PROGRESS_BADGE = {
   behind: ["Under water", "bg-rose-500/80 text-white"],
 };
 
+// 50 / 200-day moving averages as a price ladder, highest first, with your cost
+// if assigned slotted in — how far the fund could fall before reaching each.
+export function MaLevels({ lv, compact = false }) {
+  if (!lv) return null;
+  const pct = (x) => (x == null ? "" : ` (${x > 0 ? "+" : "−"}${fmt(Math.abs(x), 1)}%)`);
+  const rows = [
+    { k: "today", label: "Today", v: lv.spot, tone: "text-slate-100 font-bold" },
+    { k: "ma50", label: "50-day avg", v: lv.ma50, p: lv.ma50_pct, tone: "text-sky-200" },
+    lv.ma200 != null && { k: "ma200", label: "200-day avg", v: lv.ma200, p: lv.ma200_pct, tone: "text-violet-200" },
+    lv.cost != null && { k: "cost", label: "Your cost if assigned", v: lv.cost,
+      p: lv.spot ? ((lv.cost - lv.spot) / lv.spot) * 100 : null, tone: "text-amber-200" },
+  ].filter(Boolean).sort((a, b) => b.v - a.v);
+  const trend = lv.trend === "up" ? "📈 50-day above 200-day (uptrend)"
+    : lv.trend === "down" ? "📉 50-day below 200-day (downtrend)" : null;
+  return (
+    <div className={`rounded-md border border-white/10 bg-slate-950/40 ${compact ? "mt-1 p-1.5" : "my-2 p-2"}`}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-[11px] text-slate-400">
+        <span className="font-bold text-slate-300">Price levels</span>
+        {trend && <span>{trend}</span>}
+      </div>
+      <div className="mt-0.5 grid grid-cols-1 text-[11px] sm:grid-cols-2">
+        {rows.map((r) => (
+          <div key={r.k} className="flex justify-between gap-2 pr-3">
+            <span className="text-slate-400">{r.label}</span>
+            <span className={r.tone}>{usd2(r.v)}<span className="text-slate-500">{r.k === "today" ? "" : pct(r.p)}</span></span>
+          </div>
+        ))}
+      </div>
+      <div className="mt-1 text-[11px] text-slate-300">{lv.read}</div>
+      <div className="text-[10px] text-slate-500">{lv.note}</div>
+    </div>
+  );
+}
+
 // Under water: roll it, or let it be assigned? Advice only — nothing trades.
 const DECISION_ICON = { assign: "📦", roll_same: "🔁", roll_down: "⬇️", roll_out: "↘️" };
 function Decision({ d }) {
@@ -353,6 +387,7 @@ export function PutProgress() {
                 <span>{p.spot != null ? `${p.ticker} ${usd2(p.spot)} · ${p.itm ? "in the money" : `${fmt(p.distance_pct, 1)}% above`}` : ""}</span>
               </div>
               <div className="mt-0.5 text-[11px] text-slate-500">{p.why}</div>
+              <MaLevels lv={p.levels} compact />
               <Decision d={p.decision} />
             </div>
           );
@@ -592,6 +627,7 @@ export default function CspPanel({ onOpenTicket, onChanged, onFirstCall }) {
                 <div className="text-[10px] text-slate-500">{data.buy_price.light} light: {data.buy_price.rule}</div>
               </div>
             )}
+            <MaLevels lv={put.levels} />
             <Row label="Premium" value={`${money(put.premium_total)}`}
                  sub={`${usd2(put.premium_per_share)}/share${(put.contracts || 1) > 1 ? ` × ${put.contracts * 100} shares` : ""}`} />
             <Row label="Strike vs price" value={`${usd2(put.strike)} vs ${usd2(put.spot)}`}
