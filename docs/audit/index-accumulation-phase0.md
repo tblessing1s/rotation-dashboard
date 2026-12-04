@@ -2199,8 +2199,8 @@ It compares what the 100 shares would really cost:
   the fund) that still rolls for at least a $0.05 credit. It shows that strike −
   premium − credit and the cash it frees.
 
-- **roll_out** ("down and out"): the same search across expirations up to 45 days
-  out. Later expirations hold more time value, so they can reach a lower strike
+- **roll_out** ("down and out"): the same search at most two weeks past the current
+  expiry (the week after next), so cash is never parked for a month. Later expirations hold more time value, so they can reach a lower strike
   for a credit.
 
 A roll is recommended only when it beats assignment by at least

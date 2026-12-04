@@ -9,7 +9,7 @@ import { FundLink } from "./FundCard.jsx";
 // suggested put after a confirm (csp_entry.py), and the app books it the moment
 // Schwab reports the fill. Or place it at Schwab yourself and log it here; either
 // way the same put events are booked, the ones a Schwab adoption would.
-const usd2 = (x) => (x == null ? "—" : `$${Number(x).toFixed(2)}`);
+const usd2 = (x) => (x == null ? "—" : `${Number(x) < 0 ? "−" : ""}$${Math.abs(Number(x)).toFixed(2)}`);
 const LIGHT_DOT = { green: "🟢", yellow: "🟡", red: "🔴" };
 
 function Row({ label, value, sub, warn }) {

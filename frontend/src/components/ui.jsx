@@ -244,7 +244,8 @@ export function pctSigned(n, digits = 2) {
 
 export function money(n) {
   if (n === null || n === undefined) return "—";
-  return "$" + Number(n).toLocaleString(undefined, { maximumFractionDigits: 0 });
+  const v = Number(n);
+  return (v < 0 ? "−$" : "$") + Math.abs(v).toLocaleString(undefined, { maximumFractionDigits: 0 });
 }
 
 export function pct(n) {
