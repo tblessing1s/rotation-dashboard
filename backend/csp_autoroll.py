@@ -328,7 +328,7 @@ def leg_progress(put: dict, contracts: list[dict], spot: float | None, today: da
 ROLL_EDGE_MIN = 0.10
 ROLL_EDGE_PCT = 0.3            # ...or this % of the strike, whichever is larger
 ROLL_DOWN_FLOOR_PCT = 10.0     # never suggest a strike more than 10% under the fund
-ROLL_OUT_MAX_DAYS = 45         # "down and out": look this far past the current expiry
+ROLL_OUT_MAX_DAYS = 14         # "down and out": at most the week after next — never parks cash for a month
 DEEP_LOSS_PCT = 5.0            # the shares would cost this much over today's price -> say so plainly
 
 
@@ -497,12 +497,13 @@ def _mid_of(c: dict) -> float | None:
     return cf._mid(c)
 
 
-def _levels(ticker: str, spot, put: dict) -> dict | None:
+def _levels(ticker: str, spot, put: dict, cost: float | None = None) -> dict | None:
     """50/200-day averages vs today's price and this put's cost if assigned."""
     try:
         import data_handler
-        n = int(put.get("contracts") or 1)
-        cost = float(put["strike"]) - float(put.get("premium") or 0) / (100.0 * n)
+        if cost is None:
+            n = int(put.get("contracts") or 1)
+            cost = float(put["strike"]) - float(put.get("premium") or 0) / (100.0 * n)
         return cf.ma_levels(data_handler.get_daily(ticker), spot, cost=cost)
     except Exception:  # noqa: BLE001 — display only
         return None
@@ -520,7 +521,9 @@ def _decision_inputs(ticker: str, spot: float) -> dict:
     try:
         import data_handler
         import fund_deck
-        bp = cf.buy_price(data_handler.get_daily(ticker), spot, fund_deck.current_regime())
+        df = data_handler.get_daily(ticker)
+        light = cf.put_light(fund_deck.current_regime(), cf.fund_light_for(ticker, df))["used"]
+        bp = cf.buy_price(df, spot, light)
         out["buy_price"] = (bp or {}).get("price")
     except Exception:  # noqa: BLE001
         pass
@@ -557,7 +560,11 @@ def progress(state: dict | None = None, now: datetime | None = None, fetch=None)
         if spot and float(spot) < float(put["strike"]):
             extra = _decision_inputs(t, float(spot))
         row = leg_progress(put, contracts, spot, now.date(), t, **extra)
-        row["levels"] = _levels(t, spot, put)
+        # One cost on the card: the roll check's when there is one (it nets a dividend you'd collect).
+        assign = next((c for c in ((row.get("decision") or {}).get("choices") or [])
+                       if c["kind"] == "assign"), None)
+        row["levels"] = _levels(t, spot, put, cost=assign["cost_per_share"] if assign else None)
+        row["fund_light"] = cf.fund_light_for(t)
         key = f"{t}|{float(put['strike']):g}|{str(put['expiration'])[:10]}"
         if key in working:
             w = working[key]
@@ -675,10 +682,16 @@ def run(now: datetime | None = None, client=None) -> list[dict]:
         monthly = weeklies.cached(t)[1] is not True
         try:
             import data_handler
-            bp = (cf.buy_price(data_handler.get_daily(t), float(spot), light) or {}).get("price")
+            df = data_handler.get_daily(t)
+        except Exception:  # noqa: BLE001
+            df = None
+        # The worse of the market's light and the fund's own (CFM Symbol Genius).
+        t_light = cf.put_light(light, cf.fund_light_for(t, df) if df is not None else None)["used"] or light
+        try:
+            bp = (cf.buy_price(df, float(spot), t_light) or {}).get("price")
         except Exception:  # noqa: BLE001 — no history: the delta ladder alone picks
             bp = None
-        p = plan(put, contracts, float(spot), light, spendable, t, now.date(), monthly=monthly, target=bp)
+        p = plan(put, contracts, float(spot), t_light, spendable, t, now.date(), monthly=monthly, target=bp)
         if p["action"] not in ("roll", "close"):
             done.append({"key": key, "result": p["action"], "why": p["why"]})
             continue

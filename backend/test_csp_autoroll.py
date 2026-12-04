@@ -368,22 +368,24 @@ def test_leg_progress_carries_the_decision_only_in_the_money():
 
 def test_deep_drop_rolls_down_and_out_and_says_the_loss_plainly():
     # Sold the 100 put for $1.50 with the fund at 110; the fund falls to 80.
-    far = "2027-01-08"                                        # five weeks out
+    far = "2026-12-18"                                        # the week after next
     put = {"strike": 100.0, "expiration": OLD_EXP, "contracts": 1, "premium": 150.0}
     chain = [_c(100, OLD_EXP, 19.90, 20.10, 1.0),
              _c(100, NEW_EXP, 20.20, 20.40, 0.98),            # same strike next week: credit ~0.20
              _c(99, NEW_EXP, 19.10, 19.30, 0.98),             # down 1 next week: no credit
              _c(95, far, 16.40, 16.60, 0.9),                  # down and out to 95: credit ~ −3.7 no
-             _c(98, far, 20.60, 20.80, 0.9)]                  # down and out to 98: credit ~0.70 (mid to mid)
+             _c(98, far, 20.60, 20.80, 0.9),                  # down and out to 98: credit ~0.70 (mid to mid)
+             _c(97, "2027-01-08", 21.60, 21.80, 0.9)]         # a month out: never offered
     d = ar.roll_or_assign(put, chain, 80.0, TODAY, "IWM")
     kinds = {c["kind"]: c for c in d["choices"]}
     assert kinds["assign"]["cost_per_share"] == pytest.approx(98.5)
-    assert kinds["roll_out"]["strike"] == 98 and kinds["roll_out"]["weeks"] == 5
+    assert kinds["roll_out"]["strike"] == 98 and kinds["roll_out"]["weeks"] == 2
+    assert all(c["expiration"] != "2027-01-08" for c in d["choices"])
     assert kinds["roll_out"]["cost_per_share"] == pytest.approx(98 - 1.5 - 0.70, abs=0.011)
-    # Saves 2.70 over five weeks ≥ 5 × 0.30 -> roll down and out, but the loss stays on the card.
+    # Saves 2.70 over two weeks ≥ 2 × 0.30 -> roll down and out, but the loss stays on the card.
     assert d["recommend"] == "roll_out"
-    # Only one point lower five weeks out (99 for ~0.20 → 97.30): saves 1.20 < 5 × 0.30 -> assignment.
-    weak = ar.roll_or_assign(put, chain[:2] + [_c(99, far, 20.10, 20.30, 0.9)], 80.0, TODAY, "IWM")
+    # Only the same strike rolls for a credit (~0.20 < the 0.30 edge) -> assignment.
+    weak = ar.roll_or_assign(put, chain[:2], 80.0, TODAY, "IWM")
     assert weak["recommend"] == "assign" and weak["loss"]["deep"]
     assert d["loss"]["per_share"] == 18.5 and d["loss"]["total"] == 1850.0 and d["loss"]["deep"]
     assert "doesn't erase" in d["loss"]["note"]

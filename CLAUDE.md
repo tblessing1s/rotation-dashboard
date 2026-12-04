@@ -166,7 +166,7 @@ Match the surrounding style; don't introduce a linter unless asked.
   allocation order (`csp_flywheel.more_puts`, the suggestion's `more`, as many funds as the cash covers,
   skipping funds with a put) — on the put
   LADDER by market light (green slightly ITM ≤3% above, |delta| ~0.60; yellow
-  at/just below ~0.45; red below ~0.35; never deep ITM). The strike is DRIVEN
+  at/just below ~0.45; red below ~0.35; never deep ITM) — the light a put follows is the WORSE of the market light and the fund's OWN CFM light (`csp_flywheel.fund_light` = Symbol Genius: close>SMA50, SMA50>SMA200, SAR, ROC10; 4/4 green, 3 yellow, ≤2 red; `put_light`), for entries, the extra-fund puts and the auto-roll's new strike alike, so a falling fund gets the red rung's low put on a green market day (`FundLight.jsx` chip on the deck cards, the Seed bed and each put). The strike is DRIVEN
   by a recommended BUY price for the shares (`csp_flywheel.buy_price`: green ≈
   today or its 10-day avg; yellow min(20-day avg, today − ½ ATR); red
   min(50-day avg, today − 1 ATR)) — strike − premium closest to it without
@@ -182,7 +182,7 @@ Match the surrounding style; don't introduce a linter unless asked.
   `executor.book_flywheel_profit_take` (mode live). The Seed bed's "Your puts" panel shows every open
   flywheel put's progress to that line (`csp_autoroll.progress` / `leg_progress`, GET
   /api/index/csp/progress — captured vs the ask, the same figure the auto-roll uses;
-  read-only, cached chains); a put the fund has fallen through also gets `csp_autoroll.roll_or_assign` — pure, ADVISORY: what the shares would cost if assigned (strike − premium, − a dividend whose ex-date falls before next week's expiry) vs rolling next week at the same strike or down, or DOWN AND OUT (up to 45 days) to the lowest strike still paying ≥$0.05 credit; a roll is recommended only when it saves ≥ max($0.10, 0.3% of the strike)/share for EACH week it adds; the paper loss (cost over today's price) is shown plainly, with a deep-drop note at ≥5%; each put row and the new-put suggestion also show `csp_flywheel.ma_levels` — the 50/200-day averages as a price ladder with the cost if assigned, display only — the auto-roll still never rolls a losing put). ONE-TAP ENTRY
+  read-only, cached chains); a put the fund has fallen through also gets `csp_autoroll.roll_or_assign` — pure, ADVISORY: what the shares would cost if assigned (strike − premium, − a dividend whose ex-date falls before next week's expiry) vs rolling next week at the same strike or down, or DOWN AND OUT (at most the week after next, 14 days past the expiry) to the lowest strike still paying ≥$0.05 credit; a roll is recommended only when it saves ≥ max($0.10, 0.3% of the strike)/share for EACH week it adds; the paper loss (cost over today's price) is shown plainly, with a deep-drop note at ≥5%; each put row and the new-put suggestion also show `csp_flywheel.ma_levels` — the 50/200-day averages as a price ladder with the cost if assigned, display only — the auto-roll still never rolls a losing put). ONE-TAP ENTRY
   (`csp_entry.py`, POST /api/index/csp/entry): the confirmed tap re-reads the
   suggestion and refuses if it moved (409), the cash no longer secures it, the
   quote is stale, it's outside 9:45–15:45 ET, not live/index, or an entry for the

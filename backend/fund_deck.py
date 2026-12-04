@@ -561,7 +561,13 @@ def deck(state: dict | None = None, *, warm: bool = True) -> dict:
                               settings=settings, weeklies=wk, weeklies_known=found,
                               div_history=hist)
             deed["role"] = fund["role"]
-            deed["buy_price"] = _buy_price(df, regime_now)
+            try:
+                import csp_flywheel
+                deed["light"] = csp_flywheel.fund_light_for(t, df)
+                deed["put_light"] = csp_flywheel.put_light(regime_now, deed["light"])
+            except Exception:  # noqa: BLE001 — display sugar on the card
+                deed["light"], deed["put_light"] = None, None
+            deed["buy_price"] = _buy_price(df, (deed["put_light"] or {}).get("used") or regime_now)
             deeds.append(deed)
         sets.append({"key": group["key"], "name": group["name"],
                      "color": group["color"], "deeds": deeds})

@@ -2199,8 +2199,8 @@ It compares what the 100 shares would really cost:
   the fund) that still rolls for at least a $0.05 credit. It shows that strike −
   premium − credit and the cash it frees.
 
-- **roll_out** ("down and out"): the same search across expirations up to 45 days
-  out. Later expirations hold more time value, so they can reach a lower strike
+- **roll_out** ("down and out"): the same search at most two weeks past the current
+  expiry (the week after next), so cash is never parked for a month. Later expirations hold more time value, so they can reach a lower strike
   for a credit.
 
 A roll is recommended only when it beats assignment by at least
@@ -2221,3 +2221,26 @@ to lean on". It's shown as a price ladder on every open put row (`levels` from
 `progress()`) and on the new-put suggestion (`put.levels` from `build_put`).
 Averages are guides where pullbacks often pause, not floors. Nothing reads them
 for a decision.
+
+### Each fund's own light (CFM Symbol Genius)
+
+The put ladder used to follow only the market light (SPY), so a fund falling on its
+own could still get a green, slightly in-the-money put. Each fund now has its own
+light: `csp_flywheel.fund_light`, the CFM Symbol Genius engine (`symbol_genius`).
+It has four checks:
+
+- the close above its 50-day;
+- the 50-day above the 200-day;
+- Parabolic SAR under the price;
+- 10-day momentum above zero.
+
+4/4 green is GREEN, 3 is YELLOW, and 2 or fewer is RED. A fund with less than 200
+days of history is also RED. A put follows the WORSE of the market light and the
+fund's light (`put_light`). That applies to the new-put suggestion, the extra-fund
+puts (`build_put`), the one-tap entry (it re-reads the suggestion) and the
+auto-roll's new strike (`csp_autoroll.run`). A red fund on a green day therefore
+gets the red rung: a put below the price, with the buy price at the lower of the
+50-day average and today − 1 ATR. A worse light only ever lowers the strike;
+covered calls are unchanged. The `FundLight.jsx` chip appears on each Fund Deck
+card, the Seed bed suggestion, the extra-fund puts and each open put. Tapping it
+shows the four checks.

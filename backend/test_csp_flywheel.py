@@ -585,3 +585,38 @@ def test_ma_levels_short_history_and_none():
     lv = cf.ma_levels(_df([100.0] * 60), 101.0)
     assert lv["ma200"] is None and "Not enough history" not in lv["read"]
     assert cf.ma_levels(None, 100.0) is None and cf.ma_levels(_df([100.0] * 20), 100.0) is None
+
+
+# --- Each fund's own CFM light (Symbol Genius) ---------------------------------------
+def test_fund_light_reads_symbol_genius():
+    up = cf.fund_light(_df([80 + i * 0.1 for i in range(260)]))
+    down = cf.fund_light(_df([120 - i * 0.1 for i in range(260)]))
+    assert up["color"] == "green" and up["greens"] == 4 and len(up["lights"]) == 4
+    assert down["color"] == "red" and down["greens"] == 0
+    assert {x["key"] for x in up["lights"]} == {"close_vs_ma", "structure", "sar", "momentum"}
+    short = cf.fund_light(_df([100.0] * 60))                 # no 200-day yet: never green
+    assert short["color"] == "red" and short["insufficient"]
+    assert cf.fund_light(None) is None
+
+
+def test_put_follows_the_worse_of_market_and_fund():
+    assert cf.put_light("green", {"color": "red"}) == {"used": "red", "market": "green", "fund": "red", "source": "fund"}
+    assert cf.put_light("red", {"color": "green"})["used"] == "red"
+    assert cf.put_light("red", {"color": "green"})["source"] == "market"
+    assert cf.put_light("yellow", "yellow")["source"] == "market"
+    assert cf.put_light("green", None) == {"used": "green", "market": "green", "fund": None, "source": "market"}
+    assert cf.put_light(None, {"color": "yellow"})["used"] == "yellow"
+
+
+def test_a_red_fund_gets_the_low_put_on_a_green_market(monkeypatch):
+    import data_handler
+    falling = _df([240 - i * 0.08 for i in range(260)])        # ~219 today, below both averages
+    monkeypatch.setattr(data_handler, "get_daily", lambda t: falling)
+    put, _bp, _err = cf.build_put("IWM", SPOT, LADDER_CHAIN, "weekly", "green", TODAY, 50000.0)
+    assert put["put_light"]["used"] == "red" and put["put_light"]["source"] == "fund"
+    assert put["fund_light"]["color"] == "red"
+    assert put["strike"] < SPOT                                  # never the green ITM rung
+    rising = _df([180 + i * 0.15 for i in range(260)])
+    monkeypatch.setattr(data_handler, "get_daily", lambda t: rising)
+    green, _bp, _err = cf.build_put("IWM", SPOT, LADDER_CHAIN, "weekly", "green", TODAY, 50000.0)
+    assert green["put_light"]["used"] == "green" and green["strike"] > put["strike"]

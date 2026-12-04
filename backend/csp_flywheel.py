@@ -234,6 +234,54 @@ def ma_levels(df, spot: float | None, cost: float | None = None) -> dict | None:
     return out
 
 
+# ---------------------------------------------------------------------------
+# Each fund's OWN light — the CFM Symbol Genius lights (symbol_genius): close vs
+# the 50-day, 50-day vs 200-day, Parabolic SAR, 10-day momentum; 4/4 green =
+# GREEN, 3 = YELLOW, ≤2 = RED. A put follows the WORSE of the market light and
+# the fund's light, so a fund falling on its own gets the red rung (a low put)
+# even on a green market day.
+# ---------------------------------------------------------------------------
+LIGHT_RANK = {"red": 0, "yellow": 1, "green": 2}
+LIGHT_LABELS = {"close_vs_ma": "above its 50-day", "structure": "50-day above 200-day",
+                "sar": "SAR under the price", "momentum": "10-day momentum up"}
+
+
+def fund_light(df) -> dict | None:
+    """The fund's Symbol Genius light: color, greens of 4, and each light. PURE.
+    None without price history."""
+    import symbol_genius
+    if df is None or getattr(df, "empty", True):
+        return None
+    r = symbol_genius.compute(df)
+    lights = {k: (r["lights"].get(k) or {}).get("signal") for k in symbol_genius.LIGHT_KEYS}
+    return {"color": r["color"], "greens": r["greens"], "insufficient": r["insufficient"],
+            "lights": [{"key": k, "label": LIGHT_LABELS.get(k, k), "signal": s} for k, s in lights.items()]}
+
+
+def put_light(market: str | None, fund: dict | str | None) -> dict:
+    """Which light a put on this fund follows: the worse of the market's and the
+    fund's own. PURE. ``used`` is the light; ``source`` says which set it."""
+    f = fund.get("color") if isinstance(fund, dict) else fund
+    m = market if market in LIGHT_RANK else None
+    f = f if f in LIGHT_RANK else None
+    if f is None and m is None:
+        return {"used": None, "market": market, "fund": None, "source": "none"}
+    if f is None or (m is not None and LIGHT_RANK[m] <= LIGHT_RANK[f]):
+        return {"used": m, "market": m, "fund": f, "source": "market"}
+    return {"used": f, "market": m, "fund": f, "source": "fund"}
+
+
+def fund_light_for(ticker: str, df=None) -> dict | None:
+    """``fund_light`` from the cached daily bars (best-effort, never raises)."""
+    try:
+        if df is None:
+            import data_handler
+            df = data_handler.get_daily(ticker)
+        return fund_light(df)
+    except Exception:  # noqa: BLE001 — display/ladder input; missing = market light alone
+        return None
+
+
 def rung(light: str | None) -> dict:
     return LADDER.get(light or "", LADDER["yellow"])
 
@@ -672,6 +720,7 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
     if adding:
         why = f"You have {held} {fund} contract{'s' if held != 1 else ''} working; your free cash secures more. " + why
     out.update(action=action, why=why, current_campaign=current, adding=adding, open_contracts=held)
+    out["fund_light"] = fund_light_for(fund)
     if open_put:
         try:
             spot0, chain0 = (fetch_chain or _fetch_chain)(fund)
@@ -696,6 +745,11 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
         return out
     put, bp, err = build_put(fund, spot or price, contracts, use_cad, light, today, spendable, current)
     out["buy_price"] = bp
+    if put and (put.get("put_light") or {}).get("source") == "fund" and out["action"] == "sell_put":
+        fl = put["fund_light"]
+        out["why"] = (decide_action(put["put_light"]["used"], None, True)[1]
+                      + f" The market is {light or 'unknown'}, but {fund} itself is "
+                      f"{fl['color']} ({fl['greens']}/4 CFM lights green), so the put follows {fund}'s light.")
     if not put:
         out["put"] = None
         out["chain_error"] = err
@@ -769,9 +823,15 @@ def build_put(fund: str, spot: float | None, contracts: list[dict], cadence: str
     try:
         import data_handler
         df = data_handler.get_daily(fund)
+    except Exception:  # noqa: BLE001 — no history: the market light and delta ladder alone pick
+        df = None
+    fl = fund_light_for(fund, df) if df is not None else None
+    pl = put_light(light, fl)
+    light = pl["used"] or light
+    try:
         bp = buy_price(df, spot, light)
-    except Exception:  # noqa: BLE001 — no history: the delta ladder alone picks
-        df, bp = None, None
+    except Exception:  # noqa: BLE001
+        bp = None
     pick = pick_strike(contracts, spot, exp, light, target=(bp or {}).get("price")) if (exp and spot) else None
     if not pick:
         return None, bp, "No put at or just below the price with a usable quote."
@@ -807,6 +867,7 @@ def build_put(fund: str, spot: float | None, contracts: list[dict], cadence: str
         "annualized_yield_pct": round(weekly_pct * 365 / 7, 1),
         "basis_if_assigned": round(strike - prem - ((current or {}).get("net_premium") or 0) / (LOT * n), 2),
         "checks": checks_for(pick),
+        "fund_light": fl, "put_light": pl,
     }
     try:
         put["levels"] = ma_levels(df, float(spot), cost=put["effective_cost"])
