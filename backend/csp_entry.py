@@ -162,7 +162,13 @@ def place(ticker: str, strike: float, expiration: str, contracts: int, now: date
            "symbol": symbol, "ordered": n, "contracts": n, "filled": 0, "booked": [],
            "price": {"target": p["target"], "floor": p["floor"], "tick": p["tick"]},
            "limit": p["target"], "steps": 0, "placed_at": now.isoformat(), "order_id": None,
-           "canceling": False, "light": sug.get("light"), "rung": put.get("rung")}
+           "canceling": False, "light": sug.get("light"), "rung": put.get("rung"),
+           "entry_context": {"rules": put.get("rules"), "market_light": sug.get("light"),
+                             "fund_light": (put.get("fund_light") or {}).get("color"),
+                             "light": put.get("entry_light") or (put.get("put_light") or {}).get("used"),
+                             "abs_delta": put.get("abs_delta"), "iv": put.get("iv"),
+                             "spot": put.get("spot"), "buy_price": (sug.get("buy_price") or {}).get("price"),
+                             "premium_pct_of_cash": put.get("yield_on_cash_pct")}}
     _save(eid, rec)                                   # durable BEFORE the broker call
     client = client or data_handler.broker_client()
     try:
@@ -260,7 +266,8 @@ def _book(rec: dict, n: int, px: float) -> dict | None:
         if new <= 0:
             return None
         res = executor.book_flywheel_put_opened(rec["ticker"], rec["strike"], rec["expiration"], new, px,
-                                                order_id=rec["order_id"], entry_id=rec["entry_id"])
+                                                order_id=rec["order_id"], entry_id=rec["entry_id"],
+                                                entry_context=rec.get("entry_context"))
     log.append_order_journal({"kind": "csp_entry_fill", "order_id": rec["order_id"], "ticker": rec["ticker"],
                               "entry_id": rec["entry_id"], "contracts": new, "premium_per_share": px})
     return {"contracts": new, "premium_per_share": px, "execution_id": res.get("execution_id")}

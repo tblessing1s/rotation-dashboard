@@ -2244,3 +2244,40 @@ gets the red rung: a put below the price, with the buy price at the lower of the
 covered calls are unchanged. The `FundLight.jsx` chip appears on each Fund Deck
 card, the Seed bed suggestion, the extra-fund puts and each open put. Tapping it
 shows the four checks.
+
+### Put entry v2 (Index Accumulation Rules Spec, 2026-12-04)
+
+The put-entry part of the spec is built behind a per-book switch,
+`metadata.index_rules_version` (`v1` | `v2`, default `v1`). It's set in Settings →
+Automation → Put entry rules (GET/POST `/api/index/csp/rules`). Every number is a
+`PUT_V2_*` constant in `config.py`, not a UI setting. Changing one is a reviewed
+change, because the auto-roll places real orders. Travis's decisions on the spec's
+open points:
+
+- **Entry days.** Routine entries are Thursday/Friday, 5–9 days out. A
+  **re-entry** may happen any day, in the nearest expiration at least 5 days out.
+  A re-entry means a put on the same fund expired or was closed in the last 7 days.
+  On any other day the suggestion is `wait_day`: the put is shown as `preview`, and
+  the one-tap entry refuses it.
+- **Strike.** Green takes the strike nearest the price. Yellow and red take the
+  **highest strike whose strike − premium is at or under the buy price**. The
+  buy price picks; the delta band (0.35–0.40 yellow, 0.20–0.30 red) is only a
+  check, and there is no 5% window. If no strike gets under the buy price, nothing
+  is proposed and the reason is shown. With no price history, the strike nearest
+  the middle of the delta band is used.
+- **Caps.** Across all free cash together, total put collateral (already set
+  aside, plus earlier puts in the same suggestion, plus this one) stays within
+  80% (green/yellow) or 50% (red) of free cash + set-aside. When free cash covers
+  exactly one contract, the first put is always allowed one. Leftover-cash puts get
+  no exception. A put blocked by the cap shows `at_cap`.
+- **Not applied yet.** The 0.25%-of-strike-per-week minimum time value and the
+  high-IV-rank step-down (rank > 50 → one row down; red stays red) are computed and
+  shown, but don't act yet (`PUT_V2_MIN_PREMIUM_ENFORCED` and
+  `PUT_V2_IV_STEPDOWN_ENABLED` are off). The ATM IV of each fund's chain is
+  recorded daily (`iv_history`), and the step-down waits for 200 readings.
+- **Not built (Travis's call).** Splitting contracts across two strikes or
+  expirations. The call reserve stays, so free cash is unchanged; v2 changes
+  neither rolls nor calls.
+- **Records.** Each filled one-tap entry stores `entry_context` (market/fund/used
+  light, delta, IV, buy price, rules version) on its `put_opened`. Puts opened
+  before this have none.

@@ -350,6 +350,172 @@ def pick_strike(contracts: list[dict], spot: float, expiration: str, light: str 
 
 
 # ---------------------------------------------------------------------------
+# Put entry v2 (Index Accumulation Rules Spec, 2026-12-04) — pure pieces.
+# The book's switch (``rules_version``) picks v1 (everything above) or v2.
+# ---------------------------------------------------------------------------
+RULES_KEY = "index_rules_version"
+LIGHT_ORDER = ("green", "yellow", "red")
+
+
+def rules_version(state: dict | None) -> str:
+    v = ((state or {}).get("metadata") or {}).get(RULES_KEY)
+    return v if v in config.INDEX_RULES_VERSIONS else config.INDEX_RULES_DEFAULT
+
+
+def set_rules_version(v: str) -> dict:
+    import logging_handler as log
+    if v not in config.INDEX_RULES_VERSIONS:
+        raise ValueError(f"version must be one of {', '.join(config.INDEX_RULES_VERSIONS)}")
+    log.mutate_state(lambda st: st.setdefault("metadata", {}).__setitem__(RULES_KEY, v))
+    return {"version": v, "versions": list(config.INDEX_RULES_VERSIONS)}
+
+
+def entry_window_v2(today: date, reentry: bool = False) -> dict:
+    """Routine entries Thursday/Friday; a re-entry (a put on the fund just ended)
+    any day. PURE."""
+    routine = today.weekday() in config.PUT_V2_ENTRY_WEEKDAYS
+    if routine:
+        return {"open": True, "kind": "routine", "why": None}
+    if reentry:
+        return {"open": True, "kind": "reentry", "why": None}
+    nxt = today + timedelta(days=(config.PUT_V2_ENTRY_WEEKDAYS[0] - today.weekday()) % 7)
+    return {"open": False, "kind": "routine", "next_day": nxt.isoformat(),
+            "why": (f"Routine put entries are Thursday or Friday (5–9 days out). The next one is "
+                    f"{nxt.strftime('%A %b %d')}; here's the put it would sell today.")}
+
+
+def is_reentry(camps: list[dict], ticker: str, today: date) -> bool:
+    """A put on this fund expired, was closed or was rolled away in the last
+    PUT_V2_REENTRY_WINDOW_DAYS — its cash re-enters any day. PURE."""
+    since = today - timedelta(days=config.PUT_V2_REENTRY_WINDOW_DAYS)
+    for c in camps:
+        if c.get("ticker") != ticker:
+            continue
+        for leg in c.get("puts") or []:
+            if leg.get("outcome") in ("expired", "closed"):
+                try:
+                    if date.fromisoformat(str(leg.get("closed") or "")[:10]) >= since:
+                        return True
+                except ValueError:
+                    continue
+    return False
+
+
+def choose_expiration_v2(contracts: list[dict], today: date, reentry: bool = False) -> str | None:
+    """Routine: the expiration 5–9 days out (the following week's). Re-entry, or
+    none in that window: the nearest at least 5 days out. PURE."""
+    days = {}
+    for e in {c.get("expiration") for c in contracts if c.get("expiration")}:
+        try:
+            days[e] = (date.fromisoformat(str(e)[:10]) - today).days
+        except ValueError:
+            continue
+    lo, hi = config.PUT_V2_DTE
+    window = [e for e, n in days.items() if lo <= n <= hi]
+    if window and not reentry:
+        return min(window, key=lambda e: days[e])
+    later = [e for e, n in days.items() if n >= config.PUT_V2_REENTRY_MIN_DTE]
+    return min(later, key=lambda e: days[e]) if later else None
+
+
+def step_down(light: str | None, iv_rank: float | None) -> dict:
+    """High IV rank moves the put one row down (green→yellow→red; red stays red).
+    Off until PUT_V2_IV_STEPDOWN_ENABLED. PURE."""
+    light = light if light in LIGHT_ORDER else "yellow"
+    on = config.PUT_V2_IV_STEPDOWN_ENABLED
+    high = iv_rank is not None and iv_rank > config.PUT_V2_IV_RANK_THRESHOLD
+    used = LIGHT_ORDER[min(2, LIGHT_ORDER.index(light) + 1)] if (on and high) else light
+    return {"light": used, "stepped": used != light, "enabled": on, "iv_rank": iv_rank, "high": high}
+
+
+def pick_strike_v2(contracts: list[dict], spot: float, expiration: str, light: str | None,
+                   target: float | None = None) -> tuple[dict | None, str | None]:
+    """The v2 strike. PURE. Returns (pick, reason-if-none).
+    GREEN: the strike nearest the price. YELLOW/RED: the HIGHEST strike whose
+    strike − premium is at or under the buy price (``target``); with no price
+    history, the strike nearest the middle of the light's delta band. The delta
+    band is a check, never the picker."""
+    light = light if light in config.PUT_V2_DELTA else "yellow"
+    dlo, dhi = config.PUT_V2_DELTA[light]
+    rows = []
+    for c in contracts:
+        k = c.get("strike")
+        if c.get("expiration") != expiration or not k:
+            continue
+        mid = _mid(c)
+        if not mid or mid <= 0:
+            continue
+        x = {**c, "premium_per_share": mid, "abs_delta": _abs_delta(c, spot)}
+        x["effective_cost"] = round(float(k) - mid, 4)
+        x["in_delta_band"] = x["abs_delta"] is not None and dlo <= x["abs_delta"] <= dhi
+        rows.append(x)
+    if not rows:
+        return None, "No put on that expiration has a usable quote."
+    if light == "green":
+        best = min(rows, key=lambda x: (abs(float(x["strike"]) - spot), float(x["strike"])))
+        best.update(rung="green", under_target=None)
+        return best, None
+    if target:
+        under = [x for x in rows if x["effective_cost"] <= target + 1e-9]
+        if not under:
+            low = min(rows, key=lambda x: x["effective_cost"])
+            return None, (f"No strike gets the shares to the buy price ${target:.2f} — the lowest "
+                          f"quoted is the {float(low['strike']):g} at ${low['effective_cost']:.2f}.")
+        best = max(under, key=lambda x: float(x["strike"]))
+        best.update(rung=light, under_target=True)
+        return best, None
+    mid_d = (dlo + dhi) / 2
+    with_d = [x for x in rows if x["abs_delta"] is not None]
+    if not with_d:
+        return None, "No buy price and no deltas on the chain to place the strike."
+    best = min(with_d, key=lambda x: (abs(x["abs_delta"] - mid_d), -float(x["strike"])))
+    best.update(rung=light, under_target=None)
+    return best, None
+
+
+def min_premium(extrinsic: float, strike: float, dte: int) -> dict:
+    """Time value as % of the strike per week vs the minimum. PURE."""
+    pct = (extrinsic / strike * 100.0 * 7.0 / max(1, dte)) if strike else 0.0
+    m = config.PUT_V2_MIN_TIME_VALUE_PCT_WEEK
+    return {"pct_per_week": round(pct, 3), "min_pct": m, "passes": pct + 1e-9 >= m,
+            "enforced": config.PUT_V2_MIN_PREMIUM_ENFORCED}
+
+
+def size_v2(free: float | None, set_aside: float, strike: float, light: str | None,
+            committed: float = 0.0, first: bool = True) -> dict:
+    """Contracts under the light's cap of free cash, ALL funds together: total put
+    collateral (already set aside + earlier puts in this suggestion + this one)
+    stays within cap × (free + set aside). One contract is always allowed when
+    free cash covers exactly one (the first put only). PURE."""
+    per = strike * LOT
+    cap = config.PUT_V2_CASH_CAP.get(light or "", config.PUT_V2_CASH_CAP["yellow"])
+    if free is None or per <= 0:
+        return {"contracts": 1, "fits": None, "limited_by": "unknown", "cap_pct": cap * 100}
+    avail = max(0.0, free - committed)
+    base = free + float(set_aside or 0)
+    budget = max(0.0, cap * base - float(set_aside or 0) - committed)
+    fits = int(avail // per)
+    n = min(fits, int(budget // per))
+    exception = False
+    if n == 0 and first and fits == 1:
+        n, exception = 1, True
+    return {"contracts": n, "fits": fits, "cap_pct": round(cap * 100, 1), "budget": round(budget, 2),
+            "limited_by": ("single_contract" if exception else "cap" if n < fits else "cash"),
+            "single_contract_exception": exception}
+
+
+def atm_iv(contracts: list[dict], spot: float, expiration: str | None) -> float | None:
+    """Implied volatility (percent) of the put nearest the price. PURE."""
+    rows = [c for c in contracts if c.get("volatility") and (expiration is None or c.get("expiration") == expiration)]
+    if not rows or not spot:
+        return None
+    try:
+        return float(min(rows, key=lambda c: abs(float(c["strike"]) - spot))["volatility"])
+    except (TypeError, ValueError):
+        return None
+
+
+# ---------------------------------------------------------------------------
 # The recommended price (Travis, 2026-12-02)
 # ---------------------------------------------------------------------------
 PENNY_TICKERS = {"SPY", "QQQ", "IWM"}
@@ -731,11 +897,19 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
             strike=open_put["strike"], expiration=open_put["expiration"], spot=spot0 or price, mid=mid,
             today=today, ex_date=(out.get("ex_dividend") or {}).get("ex_date"),
             dividend=dividend_amount(fund))
+    version = rules_version(state)
+    out["rules"] = version
+    aside = float((out["cash"] or {}).get("set_aside") or 0)
     if action == "wait":
         # spendable already has every open put's collateral set aside.
         out["more"] = more_puts(state, m, camps, pending, light, today, spendable, skip={fund},
-                                fetch_chain=fetch_chain)
+                                fetch_chain=fetch_chain, version=version, set_aside=aside)
         return out
+    window = None
+    if version == "v2":
+        reentry = is_reentry(camps, fund, today)
+        window = entry_window_v2(today, reentry)
+        out["entry_window"] = window
     # Sell a put (or need cash): read the chain for the concrete contract.
     try:
         spot, contracts = (fetch_chain or _fetch_chain)(fund)
@@ -743,7 +917,9 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
         out["put"] = None
         out["chain_error"] = str(e)
         return out
-    put, bp, err = build_put(fund, spot or price, contracts, use_cad, light, today, spendable, current)
+    put, bp, err = build_put(fund, spot or price, contracts, use_cad, light, today, spendable, current,
+                             version=version, reentry=bool(window and window["kind"] == "reentry"),
+                             set_aside=aside)
     out["buy_price"] = bp
     if put and (put.get("put_light") or {}).get("source") == "fund" and out["action"] == "sell_put":
         fl = put["fund_light"]
@@ -757,10 +933,25 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
     out["put"] = put
     if open_put:
         put["sizing"] = {**put["sizing"], "held": held}
-    if put["cash_ok"] is False:
+    if version == "v2" and window and not window["open"] and out["action"] == "sell_put":
+        # Not an entry day: show what it would sell, place nothing.
+        out["preview"], out["put"] = put, None
+        out["action"], out["why"] = "wait_day", window["why"]
+        out["more"] = []
+        return out
+    if put.get("blocked_by") == "cap":
+        cap = put["sizing"].get("cap_pct")
+        out["action"], out["why"] = "at_cap", (
+            f"{(put.get('entry_light') or 'this').capitalize()} light: at most {cap:g}% of free cash goes to "
+            f"puts, and your open puts already use that. The rest stays free for lower strikes.")
+    elif put["cash_ok"] is False:
         out["action"], out["why"] = "need_cash", (
             f"One contract needs ${put['cash_per_contract']:,.0f} of cash; you have "
             f"${spendable:,.0f} above the call reserve.")
+    elif version == "v2":
+        out["more"] = more_puts(state, m, camps, pending, light, today, spendable, skip={fund},
+                                fetch_chain=fetch_chain, version=version, set_aside=aside,
+                                committed=put["cash_required"])
     else:
         out["more"] = more_puts(state, m, camps, pending, light, today, spendable - put["cash_required"]
                                 if spendable is not None else None, skip={fund}, fetch_chain=fetch_chain)
@@ -780,7 +971,8 @@ def fund_order(metrics: dict, deck_tickers) -> list[str]:
 
 
 def more_puts(state: dict, metrics: dict, camps: list[dict], pending: list[dict], light: str | None,
-              today: date, free: float | None, skip=(), fetch_chain=None) -> list[dict]:
+              today: date, free: float | None, skip=(), fetch_chain=None, *, version: str = "v1",
+              set_aside: float = 0.0, committed: float = 0.0) -> list[dict]:
     """Puts on OTHER deck funds with the cash left after the next block's put. Each
     fund gets its own put, sized to what is still free (no cap on contracts or on
     how many funds), in allocation order; a fund with an open flywheel put or an
@@ -798,7 +990,8 @@ def more_puts(state: dict, metrics: dict, camps: list[dict], pending: list[dict]
             continue
         deed = (metrics.get("funds") or {}).get(t) or {}
         price = deed.get("price")
-        if not price or free < price * LOT:          # can't secure one contract — try a cheaper fund
+        left = free - committed if version == "v2" else free
+        if not price or left < price * LOT:          # can't secure one contract — try a cheaper fund
             continue
         cad = "weekly" if deed.get("cadence") == "weekly" else "monthly"
         try:
@@ -806,6 +999,21 @@ def more_puts(state: dict, metrics: dict, camps: list[dict], pending: list[dict]
         except Exception:  # noqa: BLE001 — skip a fund whose chain won't load
             continue
         current = next((c for c in camps if c["ticker"] == t and c["status"] == "open"), None)
+        if version == "v2":
+            # v2: only on an entry day for this fund, inside the light's cap of ALL free cash.
+            reentry = is_reentry(camps, t, today)
+            if not entry_window_v2(today, reentry)["open"]:
+                continue
+            put, bp, _err = build_put(t, spot or price, chain, cad, light, today, free, current,
+                                      version=version, reentry=reentry, set_aside=set_aside,
+                                      committed=committed, first=False)
+            if not put or not put["cash_ok"]:
+                continue
+            put["cadence"] = cad
+            put["buy_price"] = bp
+            out.append(put)
+            committed += put["cash_required"]
+            continue
         put, bp, _err = build_put(t, spot or price, chain, cad, light, today, free, current)
         if not put or not put["cash_ok"]:
             continue
@@ -816,10 +1024,29 @@ def more_puts(state: dict, metrics: dict, camps: list[dict], pending: list[dict]
     return out
 
 
+def _iv_for(fund: str, contracts: list[dict], spot: float, exp: str | None) -> dict:
+    """Today's at-the-money IV (recorded once a day) and its rank, best-effort."""
+    out = {"iv_now": None, "iv_rank": None, "days": 0}
+    try:
+        import iv_history
+        now = atm_iv(contracts, spot, exp)
+        if now is not None:
+            iv_history.record(fund, now)
+        r = iv_history.iv_rank(fund, now)
+        out.update(iv_now=r.get("iv_now"), iv_rank=r.get("iv_rank"), days=r.get("days") or 0)
+    except Exception:  # noqa: BLE001 — IV is an input to an off-by-default rule
+        pass
+    return out
+
+
 def build_put(fund: str, spot: float | None, contracts: list[dict], cadence: str, light: str | None,
-              today: date, spendable: float | None, current: dict | None = None):
-    """One fund's concrete put on its chain: (put, buy_price, error)."""
-    exp = choose_expiration(contracts, cadence, today)
+              today: date, spendable: float | None, current: dict | None = None, *,
+              version: str = "v1", reentry: bool = False, set_aside: float = 0.0,
+              committed: float = 0.0, first: bool = True):
+    """One fund's concrete put on its chain: (put, buy_price, error).
+    ``version`` "v2" runs the Rules Spec's put entry (expiration 5–9 days out,
+    green at the price, highest strike under the buy price, cash caps)."""
+    v2 = version == "v2"
     try:
         import data_handler
         df = data_handler.get_daily(fund)
@@ -828,18 +1055,36 @@ def build_put(fund: str, spot: float | None, contracts: list[dict], cadence: str
     fl = fund_light_for(fund, df) if df is not None else None
     pl = put_light(light, fl)
     light = pl["used"] or light
+    iv = sd = None
+    if v2:
+        exp = (choose_expiration(contracts, cadence, today) if cadence == "monthly"
+               else choose_expiration_v2(contracts, today, reentry))
+        iv = _iv_for(fund, contracts, spot, exp) if spot else {"iv_now": None, "iv_rank": None, "days": 0}
+        sd = step_down(light, iv["iv_rank"] if iv["days"] >= config.PUT_V2_IV_MIN_OBS else None)
+        light = sd["light"]
+    else:
+        exp = choose_expiration(contracts, cadence, today)
     try:
         bp = buy_price(df, spot, light)
     except Exception:  # noqa: BLE001
         bp = None
-    pick = pick_strike(contracts, spot, exp, light, target=(bp or {}).get("price")) if (exp and spot) else None
-    if not pick:
-        return None, bp, "No put at or just below the price with a usable quote."
+    if v2:
+        if not (exp and spot):
+            return None, bp, "No expiration at least 5 days out on the chain."
+        pick, why = pick_strike_v2(contracts, spot, exp, light,
+                                   target=None if light == "green" else (bp or {}).get("price"))
+        if not pick:
+            return None, bp, why
+    else:
+        pick = pick_strike(contracts, spot, exp, light, target=(bp or {}).get("price")) if (exp and spot) else None
+        if not pick:
+            return None, bp, "No put at or just below the price with a usable quote."
     strike = float(pick["strike"])
     prem = float(pick["premium_per_share"])
     dte = max(1, (date.fromisoformat(exp[:10]) - today).days)
-    sz = size(spendable, strike)
-    n = sz["contracts"]
+    sz = (size_v2(spendable, set_aside, strike, light, committed, first) if v2
+          else size(spendable, strike))
+    n = max(1, sz["contracts"])
     cash_req = round(strike * LOT * n, 2)
     # Yield counts only the time value: an in-the-money (green) put's intrinsic part
     # is not income — it comes back as the higher price you pay if assigned.
@@ -868,7 +1113,17 @@ def build_put(fund: str, spot: float | None, contracts: list[dict], cadence: str
         "basis_if_assigned": round(strike - prem - ((current or {}).get("net_premium") or 0) / (LOT * n), 2),
         "checks": checks_for(pick),
         "fund_light": fl, "put_light": pl,
+        "rules": "v2" if v2 else "v1",
     }
+    if v2:
+        put["cash_ok"] = (sz["contracts"] >= 1) if spendable is not None else None
+        if sz["contracts"] < 1:
+            put["blocked_by"] = sz["limited_by"]
+        put["min_premium"] = min_premium(extrinsic, strike, dte)
+        put["iv"] = {**(iv or {}), "step_down": sd, "min_obs": config.PUT_V2_IV_MIN_OBS}
+        put["delta_band"] = list(config.PUT_V2_DELTA.get(light, config.PUT_V2_DELTA["yellow"]))
+        put["entry_light"] = light
+        put["reentry"] = reentry
     try:
         put["levels"] = ma_levels(df, float(spot), cost=put["effective_cost"])
     except Exception:  # noqa: BLE001 — display only

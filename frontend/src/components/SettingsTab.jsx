@@ -120,6 +120,38 @@ function StrategyModeRow() {
 // The Autopilot master switch, for index-mode books (whose Recommendations tab,
 // where the full autopilot pop-up lives, is hidden). It only turns every
 // unattended action on or off; each auto-roll still needs its own switch below.
+// Put entry rules: v1 (before the Rules Spec) or v2 (the spec's put entry).
+function PutRules() {
+  const [s, setS] = React.useState(null);
+  const [err, setErr] = React.useState(null);
+  React.useEffect(() => { api.cspRules().then(setS).catch((e) => setErr(e.message)); }, []);
+  const pick = async (v) => {
+    setErr(null);
+    try { setS(await api.setCspRules(v)); } catch (e) { setErr(e.message); }
+  };
+  if (!s) return err ? <div className="text-xs text-rose-300">{err}</div> : null;
+  const OPTS = [
+    ["v1", "Current", "This week's put Mon–Wed; green slightly in the money; all free cash."],
+    ["v2", "Rules Spec v2", "Thursday/Friday 5–9 days out (re-entry any day); green at the price; yellow/red the highest strike under the buy price; puts use at most 80% of free cash (50% in red)."],
+  ];
+  return (
+    <div className="mb-2 rounded-xl border border-white/10 bg-slate-950/60 p-2">
+      <div className="text-[13px] font-bold text-slate-200">🌱 Put entry rules</div>
+      <div className="mt-1 grid gap-1 sm:grid-cols-2" role="radiogroup" aria-label="Put entry rules">
+        {OPTS.map(([v, label, desc]) => (
+          <button key={v} type="button" role="radio" aria-checked={s.version === v} onClick={() => pick(v)}
+                  className={`rounded-lg border p-2 text-left ${s.version === v ? "border-emerald-500/60 bg-emerald-900/20" : "border-white/10 hover:bg-white/5"}`}>
+            <div className="text-[12px] font-bold text-slate-100">{s.version === v ? "● " : "○ "}{label}</div>
+            <div className="text-[11px] text-slate-400">{desc}</div>
+          </button>
+        ))}
+      </div>
+      <div className="mt-1 text-[10px] text-slate-500">Every new put is still confirmed by you. Rolls aren't affected.</div>
+      {err && <div className="mt-1 text-[11px] text-rose-300">{err}</div>}
+    </div>
+  );
+}
+
 function AutopilotRow() {
   const [s, setS] = React.useState(null);
   const [busy, setBusy] = React.useState(false);
@@ -200,6 +232,7 @@ export default function SettingsTab({ demo, modeBusy, onToggleDemo, posture, pos
       {lean && (
         <Section id="automation" title="Automation" summary="autopilot · put & call auto-roll" defaultOpen>
           <div className="divide-y divide-slate-800"><AutopilotRow key={accountId} /></div>
+          <PutRules key={`rules-${accountId}`} />
           <PutAutoRoll key={`put-${accountId}`} />
           <CallAutoRoll key={`call-${accountId}`} />
         </Section>
