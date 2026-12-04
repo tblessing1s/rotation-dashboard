@@ -2183,3 +2183,41 @@ payment before a split by its factor (`split_adjust`) before averaging. The
 ex-dividend guard's history estimate is adjusted the same way. A cached history from
 before this change is treated as stale and refetched on the next warm-up. If the
 SPLITS call fails, the dividends are kept and the split call is retried.
+
+### Put progress and "roll or let it be assigned?" (Seed bed, read-only)
+
+`csp_autoroll.progress()` (GET /api/index/csp/progress) lists every open flywheel put
+with its progress to the 80% roll point. Captured is measured against the ask, the
+same figure the auto-roll uses. When the fund has fallen below a put's strike, the
+row also carries `decision` (`csp_autoroll.roll_or_assign`, pure and advisory).
+It compares what the 100 shares would really cost:
+
+- **assign**: strike − premium. A dividend whose ex-date falls between this expiry
+  and next week's is subtracted too, since taking the shares collects it.
+- **roll_same**: strike − premium − the roll credit.
+- **roll_down**: the cheapest next-week strike below yours (no more than 10% under
+  the fund) that still rolls for at least a $0.05 credit. It shows that strike −
+  premium − credit and the cash it frees.
+
+- **roll_out** ("down and out"): the same search across expirations up to 45 days
+  out. Later expirations hold more time value, so they can reach a lower strike
+  for a credit.
+
+A roll is recommended only when it beats assignment by at least
+max($0.10, 0.3% of the strike) per share for every week it adds. The row also
+shows the paper loss: what the shares would cost over today's price. At 5% or
+more it adds a plain note. The drop is a loss either way. A roll only trims it
+with premium. Buying the put back and selling a fresh one at today's price is
+the same money with a fresh start. Otherwise assignment is recommended: the
+shares are the goal. The why also compares against today's recommended buy price
+(`csp_flywheel.buy_price`). Nothing places an order: the auto-roll still never
+rolls a losing or debit put. Rolling stays a manual two-leg order at Schwab.
+
+**50 / 200-day averages.** `csp_flywheel.ma_levels(df, spot, cost)` is pure and
+display only. It gives each average, how far it sits from today's price, the trend
+(50-day above the 200-day = up), and where the cost if assigned sits against them,
+with a plain reading. Examples: "below both averages — no average under the price
+to lean on". It's shown as a price ladder on every open put row (`levels` from
+`progress()`) and on the new-put suggestion (`put.levels` from `build_put`).
+Averages are guides where pullbacks often pause, not floors. Nothing reads them
+for a decision.

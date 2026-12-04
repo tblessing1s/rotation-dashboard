@@ -165,6 +165,17 @@ def api_index_deposit_dismiss():
         return _err(e)
 
 
+@index_bp.route("/api/index/csp/progress")
+def api_index_csp_progress():
+    """Every open flywheel put and how far it is toward the 80% roll point
+    (csp_autoroll.progress). Read-only."""
+    try:
+        import csp_autoroll
+        return jsonify(csp_autoroll.progress())
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
 @index_bp.route("/api/index/csp")
 def api_index_csp():
     """The CSP flywheel's suggestion for the next block's fund, plus the put

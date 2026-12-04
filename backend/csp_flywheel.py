@@ -179,6 +179,61 @@ def buy_price(df, spot: float | None, light: str | None) -> dict | None:
             "spot": round(spot, 2), "discount_pct": round((spot - price) / spot * 100, 2)}
 
 
+def ma_levels(df, spot: float | None, cost: float | None = None) -> dict | None:
+    """The fund's 50- and 200-day moving averages against today's price — how far
+    it is from the levels a pullback most often stalls at — and, given ``cost``
+    (what the shares would cost you if assigned), where that sits against them.
+    PURE, display only. None without enough history for the 50-day."""
+    import indicators
+    if df is None or getattr(df, "empty", True):
+        return None
+    spot = float(spot) if spot else indicators.last(df)
+    m50 = indicators.sma(df, 50)
+    if not spot or not m50:
+        return None
+    m200 = indicators.sma(df, 200) if len(df) >= 200 else None
+
+    def gap(ma):
+        return round((ma - spot) / spot * 100.0, 1) if ma else None      # −4.0 = 4% under today
+
+    out = {"spot": round(spot, 2), "ma50": round(float(m50), 2), "ma200": round(float(m200), 2) if m200 else None,
+           "ma50_pct": gap(m50), "ma200_pct": gap(m200),
+           "above_50": spot >= m50, "above_200": (spot >= m200) if m200 else None,
+           "trend": ("up" if m50 >= m200 else "down") if m200 else None}
+    if m200 is None:
+        read = (f"Above its 50-day average (${m50:.2f}, {abs(gap(m50)):.1f}% below)." if spot >= m50 else
+                f"Below its 50-day average (${m50:.2f}). Not enough history for the 200-day.")
+    elif spot >= m50 and spot >= m200:
+        lo, hi = sorted([(m50, "50-day"), (m200, "200-day")], reverse=True)
+        read = (f"Above both averages{' in an uptrend' if m50 >= m200 else ''}. On a pullback the "
+                f"{lo[1]} (${lo[0]:.2f}, {abs(gap(lo[0])):.1f}% below) is the first level that often "
+                f"holds, then the {hi[1]} (${hi[0]:.2f}, {abs(gap(hi[0])):.1f}% below).")
+    elif spot < m50 and spot >= m200:
+        read = (f"Below its 50-day (${m50:.2f}) but above its 200-day — the 200-day (${m200:.2f}, "
+                f"{abs(gap(m200)):.1f}% below) is the next level to watch.")
+    elif spot >= m50:
+        read = (f"Back above its 50-day (${m50:.2f}) but still under its 200-day (${m200:.2f}, "
+                f"{gap(m200):.1f}% above) — a long-term downtrend until it clears that.")
+    else:
+        read = (f"Below both averages (50-day ${m50:.2f}, 200-day ${m200:.2f}) — no average under the "
+                f"price to lean on, so a drop can run further. Be choosy about the strike.")
+    if cost:
+        c = float(cost)
+        under = [nm for ma, nm in ((m50, "50-day"), (m200, "200-day")) if ma and c <= ma]
+        over = [nm for ma, nm in ((m50, "50-day"), (m200, "200-day")) if ma and c > ma]
+        out["cost"] = round(c, 2)
+        out["cost_under"] = under
+        if under and not over:
+            read += f" Your cost if assigned (${c:.2f}) is under both averages — a price the fund has been above."
+        elif under:
+            read += f" Your cost if assigned (${c:.2f}) is under the {under[0]} but above the {over[0]}."
+        else:
+            read += f" Your cost if assigned (${c:.2f}) is above both averages."
+    out["read"] = read
+    out["note"] = "Averages are guides where pullbacks often pause — not floors."
+    return out
+
+
 def rung(light: str | None) -> dict:
     return LADDER.get(light or "", LADDER["yellow"])
 
@@ -713,9 +768,10 @@ def build_put(fund: str, spot: float | None, contracts: list[dict], cadence: str
     exp = choose_expiration(contracts, cadence, today)
     try:
         import data_handler
-        bp = buy_price(data_handler.get_daily(fund), spot, light)
+        df = data_handler.get_daily(fund)
+        bp = buy_price(df, spot, light)
     except Exception:  # noqa: BLE001 — no history: the delta ladder alone picks
-        bp = None
+        df, bp = None, None
     pick = pick_strike(contracts, spot, exp, light, target=(bp or {}).get("price")) if (exp and spot) else None
     if not pick:
         return None, bp, "No put at or just below the price with a usable quote."
@@ -752,6 +808,10 @@ def build_put(fund: str, spot: float | None, contracts: list[dict], cadence: str
         "basis_if_assigned": round(strike - prem - ((current or {}).get("net_premium") or 0) / (LOT * n), 2),
         "checks": checks_for(pick),
     }
+    try:
+        put["levels"] = ma_levels(df, float(spot), cost=put["effective_cost"])
+    except Exception:  # noqa: BLE001 — display only
+        put["levels"] = None
     return put, bp, None
 
 

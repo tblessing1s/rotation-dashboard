@@ -253,6 +253,157 @@ function PlacePut({ put, onDone, onWorking, skip }) {
   );
 }
 
+// "Your puts": every open flywheel put and how far it is toward the auto-roll
+// point — captured measured against the ASK, exactly as the auto-roll does.
+const PROGRESS_TONE = {
+  ready: "border-emerald-500/60 bg-emerald-900/20",
+  rolling: "border-sky-500/60 bg-sky-900/20",
+  behind: "border-rose-600/50 bg-rose-950/20",
+  growing: "border-white/10 bg-slate-950/60",
+  no_quote: "border-white/10 bg-slate-950/60",
+};
+const PROGRESS_BADGE = {
+  ready: ["🌻 Ready to roll", "bg-emerald-500 text-slate-950"],
+  rolling: ["🔁 Rolling", "bg-sky-500 text-slate-950"],
+  behind: ["Under water", "bg-rose-500/80 text-white"],
+};
+
+// 50 / 200-day moving averages as a price ladder, highest first, with your cost
+// if assigned slotted in — how far the fund could fall before reaching each.
+export function MaLevels({ lv, compact = false }) {
+  if (!lv) return null;
+  const pct = (x) => (x == null ? "" : ` (${x > 0 ? "+" : "−"}${fmt(Math.abs(x), 1)}%)`);
+  const rows = [
+    { k: "today", label: "Today", v: lv.spot, tone: "text-slate-100 font-bold" },
+    { k: "ma50", label: "50-day avg", v: lv.ma50, p: lv.ma50_pct, tone: "text-sky-200" },
+    lv.ma200 != null && { k: "ma200", label: "200-day avg", v: lv.ma200, p: lv.ma200_pct, tone: "text-violet-200" },
+    lv.cost != null && { k: "cost", label: "Your cost if assigned", v: lv.cost,
+      p: lv.spot ? ((lv.cost - lv.spot) / lv.spot) * 100 : null, tone: "text-amber-200" },
+  ].filter(Boolean).sort((a, b) => b.v - a.v);
+  const trend = lv.trend === "up" ? "📈 50-day above 200-day (uptrend)"
+    : lv.trend === "down" ? "📉 50-day below 200-day (downtrend)" : null;
+  return (
+    <div className={`rounded-md border border-white/10 bg-slate-950/40 ${compact ? "mt-1 p-1.5" : "my-2 p-2"}`}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-[11px] text-slate-400">
+        <span className="font-bold text-slate-300">Price levels</span>
+        {trend && <span>{trend}</span>}
+      </div>
+      <div className="mt-0.5 grid grid-cols-1 text-[11px] sm:grid-cols-2">
+        {rows.map((r) => (
+          <div key={r.k} className="flex justify-between gap-2 pr-3">
+            <span className="text-slate-400">{r.label}</span>
+            <span className={r.tone}>{usd2(r.v)}<span className="text-slate-500">{r.k === "today" ? "" : pct(r.p)}</span></span>
+          </div>
+        ))}
+      </div>
+      <div className="mt-1 text-[11px] text-slate-300">{lv.read}</div>
+      <div className="text-[10px] text-slate-500">{lv.note}</div>
+    </div>
+  );
+}
+
+// Under water: roll it, or let it be assigned? Advice only — nothing trades.
+const DECISION_ICON = { assign: "📦", roll_same: "🔁", roll_down: "⬇️", roll_out: "↘️" };
+function Decision({ d }) {
+  if (!d) return null;
+  return (
+    <div className="mt-1.5 rounded-lg border border-sky-500/40 bg-sky-950/30 p-2">
+      <div className="text-[12px] font-bold text-sky-200">
+        Under water — roll it or let it be assigned?
+      </div>
+      {d.loss && (
+        <div className={`mt-1 text-[11px] ${d.loss.deep ? "font-bold text-rose-300" : "text-slate-400"}`}>
+          Taking the shares now: {usd2(d.loss.per_share)}/share over today's price · {money(d.loss.total)} down on paper ({fmt(d.loss.pct, 1)}%)
+        </div>
+      )}
+      <div className="mt-1 grid gap-1 sm:grid-cols-2 lg:grid-cols-4">
+        {d.choices.map((c) => (
+          <div key={c.kind}
+               className={`rounded-md border px-2 py-1 text-[11px] ${c.best ? "border-emerald-400/70 bg-emerald-900/25 text-slate-100" : "border-white/10 text-slate-400"}`}>
+            <div className="font-bold">{DECISION_ICON[c.kind]} {c.label}{c.best ? " ✓" : ""}</div>
+            <div>Shares cost <b className="text-slate-100">{usd2(c.cost_per_share)}</b>
+              {c.vs_market != null ? ` (${c.vs_market >= 0 ? "+" : "−"}${usd2(Math.abs(c.vs_market))} vs today's price)` : ""}</div>
+            {c.credit != null && <div>Credit {usd2(c.credit)}{c.expiration ? ` · ${c.expiration}` : ""}</div>}
+            {c.frees_cash > 0 && <div>Frees {money(c.frees_cash)} of cash</div>}
+          </div>
+        ))}
+      </div>
+      <div className="mt-1 text-[11px] text-slate-300">{d.why}</div>
+      {d.dividend_note && <div className="mt-0.5 text-[11px] text-amber-300">{d.dividend_note}</div>}
+      {d.loss?.note && <div className="mt-1 rounded-md bg-rose-950/40 p-1.5 text-[11px] text-rose-200">{d.loss.note}</div>}
+      <div className="mt-0.5 text-[10px] text-slate-500">{d.note}</div>
+    </div>
+  );
+}
+
+export function PutProgress() {
+  const [d, setD] = React.useState(null);
+  const [err, setErr] = React.useState(null);
+  React.useEffect(() => {
+    let live = true;
+    const load = () => api.cspProgress().then((x) => { if (live) { setD(x); setErr(null); } })
+      .catch((e) => { if (live) setErr(e.message); });
+    load();
+    const id = setInterval(load, 60000);
+    return () => { live = false; clearInterval(id); };
+  }, []);
+  if (err && !d) return <div className="text-xs text-rose-300">Your puts: {err}</div>;
+  if (!d || !d.puts.length) return null;
+  const cap = d.capture_pct;
+  return (
+    <div className="rounded-xl border border-white/10 bg-slate-950/40 p-2">
+      <div className="mb-1 flex items-baseline justify-between gap-2">
+        <div className="text-[13px] font-bold text-slate-200">Your puts · progress to {fmt(cap, 0)}%</div>
+        <div className="text-[11px] text-slate-400">{money(d.total_captured)} of {money(d.total_premium)} captured</div>
+      </div>
+      <div className="space-y-2">
+        {d.puts.map((p) => {
+          const pct = p.captured_pct;
+          const width = Math.max(0, Math.min(100, pct || 0));
+          const badge = PROGRESS_BADGE[p.status];
+          return (
+            <div key={`${p.ticker}-${p.strike}-${p.expiration}`} className={`rounded-lg border p-2 ${PROGRESS_TONE[p.status] || PROGRESS_TONE.growing}`}>
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                <div className="text-sm text-slate-100">
+                  <b><FundLink ticker={p.ticker} /></b> {fmt(p.strike, 2)}P
+                  <span className="text-xs text-slate-400"> · {p.expiration}{p.dte != null ? ` (${p.dte}d)` : ""} · {p.contracts}×</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {badge && <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${badge[1]}`}>{badge[0]}</span>}
+                  <span className="text-sm font-black text-slate-100">{pct == null ? "—" : `${fmt(pct, 0)}%`}</span>
+                </div>
+              </div>
+              <div className="relative mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-slate-800"
+                   role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? 0}
+                   aria-label={`${p.ticker} put ${pct == null ? "no quote" : `${fmt(pct, 0)}% captured`}`}>
+                <div className={`h-full rounded-full ${p.status === "ready" || p.status === "rolling" ? "bg-emerald-400" : "bg-lime-400/80"}`}
+                     style={{ width: `${width}%`, transition: "width 600ms ease-out" }} />
+                <div className="absolute inset-y-0 w-0.5 bg-amber-300" style={{ left: `${cap}%` }} title={`Rolls at ${fmt(cap, 0)}%`} />
+              </div>
+              <div className="mt-1 grid grid-cols-2 gap-x-3 text-[11px] text-slate-400 sm:grid-cols-4">
+                <span>Sold {usd2(p.premium_per_share)} · {money(p.premium_total)}</span>
+                <span>Buy back now {usd2(p.ask)}{p.mid != null ? ` (mid ${usd2(p.mid)})` : ""}</span>
+                <span>Captured {p.captured_dollars != null ? money(p.captured_dollars) : "—"}{p.to_go_dollars ? ` · ${money(p.to_go_dollars)} to go` : ""}</span>
+                <span>{p.spot != null ? `${p.ticker} ${usd2(p.spot)} · ${p.itm ? "in the money" : `${fmt(p.distance_pct, 1)}% above`}` : ""}</span>
+              </div>
+              <div className="mt-0.5 text-[11px] text-slate-500">{p.why}</div>
+              <MaLevels lv={p.levels} compact />
+              <Decision d={p.decision} />
+            </div>
+          );
+        })}
+      </div>
+      <div className="mt-1 text-[11px] text-slate-500">
+        Captured = what you sold it for minus what buying it back costs now (the ask), the same figure auto-roll uses.
+        {d.auto_roll?.active ? " Auto-roll is on: it rolls on its own at the line." :
+          d.auto_roll?.granted ? ` Auto-roll is on but waiting: ${(d.auto_roll.blockers || []).join(" · ")}.` :
+            " Auto-roll is off — at the line, roll it yourself or switch auto-roll on."}
+        {" "}Updates every minute.
+      </div>
+    </div>
+  );
+}
+
 export function AutoRoll() {
   const [s, setS] = React.useState(null);
   const [busy, setBusy] = React.useState(false);
@@ -414,6 +565,7 @@ export default function CspPanel({ onOpenTicket, onChanged, onFirstCall }) {
   const more = data.more || [];
   return (
     <div className="space-y-3">
+      <PutProgress key={nonce} />
       <AutoRoll />
       <Duplicates items={data.duplicates} onDone={refresh} />
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -475,6 +627,7 @@ export default function CspPanel({ onOpenTicket, onChanged, onFirstCall }) {
                 <div className="text-[10px] text-slate-500">{data.buy_price.light} light: {data.buy_price.rule}</div>
               </div>
             )}
+            <MaLevels lv={put.levels} />
             <Row label="Premium" value={`${money(put.premium_total)}`}
                  sub={`${usd2(put.premium_per_share)}/share${(put.contracts || 1) > 1 ? ` × ${put.contracts * 100} shares` : ""}`} />
             <Row label="Strike vs price" value={`${usd2(put.strike)} vs ${usd2(put.spot)}`}

@@ -277,3 +277,124 @@ def test_every_open_put_on_a_fund_is_watched(live_book, monkeypatch):
     keys = {o["key"] for o in out}
     assert keys == {f"IWM|220|{OLD_EXP}", f"IWM|215|{OLD_EXP}"}
     assert len(broker.placed) == sum(o["result"] == "placed" for o in out) >= 1
+
+
+# --- Progress toward the roll point (Seed bed "Your puts") --------------------------
+def test_leg_progress_measures_against_the_ask_like_the_auto_roll():
+    half = [_c(220, OLD_EXP, 0.70, 0.75, 0.3)]
+    p = ar.leg_progress(PUT, half, SPOT, TODAY, "IWM")
+    assert p["captured_pct"] == 50.0 and p["status"] == "growing"
+    assert p["captured_dollars"] == 75.0 and p["target_dollars"] == 120.0 and p["to_go_dollars"] == 45.0
+    assert p["roll_at_ask"] == pytest.approx(0.30) and p["dte"] == 2 and p["itm"] is False
+    assert p["captured_mid_pct"] == pytest.approx((1.5 - 0.725) / 1.5 * 100, abs=0.1)
+    ready = ar.leg_progress(PUT, CHAIN, SPOT, TODAY, "IWM")
+    assert ready["status"] == "ready" and ready["captured_pct"] == pytest.approx(83.3)
+    behind = ar.leg_progress(PUT, [_c(220, OLD_EXP, 1.9, 2.0, 0.5)], 218.0, TODAY, "IWM")
+    assert behind["status"] == "behind" and behind["itm"] is True
+    assert ar.leg_progress(PUT, [], SPOT, TODAY, "IWM")["status"] == "no_quote"
+
+
+def test_progress_lists_every_open_put(live_book, monkeypatch):
+    import executor
+    executor.execute({"action": "put_opened", "ticker": "IWM", "strike": 215, "expiration": OLD_EXP,
+                      "contracts": 2, "premium_per_share": 1.00, "strategy": "csp_flywheel",
+                      "stock_price": SPOT})
+    chain = CHAIN + [_c(215, OLD_EXP, 0.50, 0.60, 0.2)]          # 40% captured
+    out = ar.progress(now=NOW, fetch=lambda t: (SPOT, chain))
+    rows = {r["strike"]: r for r in out["puts"]}
+    assert set(rows) == {220.0, 215.0}
+    assert rows[215.0]["contracts"] == 2 and rows[215.0]["captured_pct"] == 40.0
+    assert rows[215.0]["captured_dollars"] == 80.0               # (1.00 − 0.60) × 100 × 2
+    assert rows[220.0]["status"] == "ready"
+    assert out["capture_pct"] == 80.0 and out["auto_roll"]["granted"] is False
+
+
+def test_progress_api(live_book):
+    import app as app_module
+    out = app_module.app.test_client().get("/api/index/csp/progress").get_json()
+    assert out["puts"][0]["ticker"] == "IWM" and out["puts"][0]["status"] in ("ready", "growing", "no_quote")
+
+
+# --- Under water: roll or let it be assigned? ----------------------------------------
+UW = {"strike": 220.0, "expiration": OLD_EXP, "contracts": 1, "premium": 150.0}    # sold at $1.50
+
+
+def test_roll_or_assign_none_above_the_strike():
+    assert ar.roll_or_assign(UW, CHAIN, 221.0, TODAY, "IWM") is None
+
+
+def test_roll_down_wins_when_it_lowers_the_cost_enough():
+    # Fund at 216: the 220 put is $4 in the money, ask 4.10.
+    chain = [_c(220, OLD_EXP, 4.00, 4.10, 0.9),
+             _c(220, NEW_EXP, 4.60, 4.70, 0.75),      # same strike: credit ~0.60
+             _c(218, NEW_EXP, 3.40, 3.50, 0.65),      # down 2: net ~ −0.60 -> no credit
+             _c(219, NEW_EXP, 4.15, 4.25, 0.7)]       # down 1: credit ~0.15
+    d = ar.roll_or_assign(UW, chain, 216.0, TODAY, "IWM")
+    kinds = {c["kind"]: c for c in d["choices"]}
+    assert kinds["assign"]["cost_per_share"] == pytest.approx(218.5)          # 220 − 1.50
+    assert kinds["roll_same"]["credit"] == pytest.approx(0.60, abs=0.011)
+    assert kinds["roll_same"]["cost_per_share"] == pytest.approx(217.9, abs=0.011)
+    assert kinds["roll_down"]["strike"] == 219 and kinds["roll_down"]["frees_cash"] == 100.0
+    assert kinds["roll_down"]["cost_per_share"] == pytest.approx(219 - 1.5 - 0.15, abs=0.011)
+    # edge = max(0.10, 0.3% × 220 = 0.66); roll-down 217.35 saves 1.15 vs assigning at 218.50
+    assert d["edge_per_share"] == 0.66
+    assert d["recommend"] == "roll_down"
+    assert [c["kind"] for c in d["choices"] if c["best"]] == ["roll_down"]
+
+
+def test_assignment_when_no_roll_saves_the_edge():
+    chain = [_c(220, OLD_EXP, 4.00, 4.10, 0.9), _c(220, NEW_EXP, 4.20, 4.30, 0.75)]   # credit ~0.20
+    d = ar.roll_or_assign(UW, chain, 216.0, TODAY, "IWM", buy_price=219.0)
+    assert d["recommend"] == "assign" and "not worth the extra wait" in d["why"]
+    assert "within it" in d["why"]                        # 218.50 ≤ buy price 219
+    none = ar.roll_or_assign(UW, [_c(220, OLD_EXP, 4.0, 4.1, 0.9)], 216.0, TODAY, "IWM")
+    assert none["recommend"] == "assign" and "No roll" in none["why"]
+
+
+def test_a_dividend_before_next_expiry_favours_assignment():
+    chain = [_c(220, OLD_EXP, 4.00, 4.10, 0.9), _c(220, NEW_EXP, 4.90, 5.00, 0.75)]   # credit ~0.90
+    no_div = ar.roll_or_assign(UW, chain, 216.0, TODAY, "IWM")
+    assert no_div["recommend"] == "roll_same"
+    d = ar.roll_or_assign(UW, chain, 216.0, TODAY, "IWM", dividend={"ex_date": "2026-12-08", "amount": 0.90})
+    assert d["recommend"] == "assign" and d["dividend_note"]
+    assert d["choices"][0]["cost_per_share"] == pytest.approx(220 - 1.5 - 0.9)
+
+
+def test_leg_progress_carries_the_decision_only_in_the_money():
+    chain = [_c(220, OLD_EXP, 4.00, 4.10, 0.9), _c(220, NEW_EXP, 4.90, 5.00, 0.75)]
+    assert ar.leg_progress(UW, chain, 216.0, TODAY, "IWM")["decision"]["recommend"] == "roll_same"
+    assert "decision" not in ar.leg_progress(UW, CHAIN, SPOT, TODAY, "IWM")
+
+
+def test_deep_drop_rolls_down_and_out_and_says_the_loss_plainly():
+    # Sold the 100 put for $1.50 with the fund at 110; the fund falls to 80.
+    far = "2027-01-08"                                        # five weeks out
+    put = {"strike": 100.0, "expiration": OLD_EXP, "contracts": 1, "premium": 150.0}
+    chain = [_c(100, OLD_EXP, 19.90, 20.10, 1.0),
+             _c(100, NEW_EXP, 20.20, 20.40, 0.98),            # same strike next week: credit ~0.20
+             _c(99, NEW_EXP, 19.10, 19.30, 0.98),             # down 1 next week: no credit
+             _c(95, far, 16.40, 16.60, 0.9),                  # down and out to 95: credit ~ −3.7 no
+             _c(98, far, 20.60, 20.80, 0.9)]                  # down and out to 98: credit ~0.70 (mid to mid)
+    d = ar.roll_or_assign(put, chain, 80.0, TODAY, "IWM")
+    kinds = {c["kind"]: c for c in d["choices"]}
+    assert kinds["assign"]["cost_per_share"] == pytest.approx(98.5)
+    assert kinds["roll_out"]["strike"] == 98 and kinds["roll_out"]["weeks"] == 5
+    assert kinds["roll_out"]["cost_per_share"] == pytest.approx(98 - 1.5 - 0.70, abs=0.011)
+    # Saves 2.70 over five weeks ≥ 5 × 0.30 -> roll down and out, but the loss stays on the card.
+    assert d["recommend"] == "roll_out"
+    # Only one point lower five weeks out (99 for ~0.20 → 97.30): saves 1.20 < 5 × 0.30 -> assignment.
+    weak = ar.roll_or_assign(put, chain[:2] + [_c(99, far, 20.10, 20.30, 0.9)], 80.0, TODAY, "IWM")
+    assert weak["recommend"] == "assign" and weak["loss"]["deep"]
+    assert d["loss"]["per_share"] == 18.5 and d["loss"]["total"] == 1850.0 and d["loss"]["deep"]
+    assert "doesn't erase" in d["loss"]["note"]
+
+
+def test_down_and_out_wins_when_it_saves_enough_each_week():
+    far = "2026-12-18"                                        # two weeks out
+    chain = [_c(220, OLD_EXP, 4.00, 4.10, 0.9),
+             _c(220, NEW_EXP, 4.20, 4.30, 0.75),              # credit ~0.20, not enough
+             _c(217, far, 4.80, 4.90, 0.6)]                   # down 3 for ~0.80 credit
+    d = ar.roll_or_assign(UW, chain, 216.0, TODAY, "IWM")
+    assert d["recommend"] == "roll_out"                       # 218.50 -> ~214.70: 3.80 ≥ 2 × 0.66
+    assert "2 more weeks" in d["why"]
+    assert d["loss"] and not d["loss"]["deep"]
