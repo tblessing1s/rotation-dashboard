@@ -2,6 +2,7 @@ import React from "react";
 import { api } from "../api.js";
 import { Card, Loading, ErrorState, useApi, money, fmt } from "./ui.jsx";
 import IndexLedger from "./IndexLedger.jsx";
+import FundLight from "./FundLight.jsx";
 
 // Fund deck — "title deed" cards for the index funds Travis is choosing between.
 // READ-ONLY: nothing here places an order or feeds a decision. Every income figure
@@ -124,9 +125,10 @@ export function PickBar({ ticker, chosen, onChoose }) {
 export function Deed({ deed, tone, depth, cadence, chosen, onChoose }) {
   const head = (
     <div className={`${tone.band} flex items-center justify-between px-3 py-2`}>
-      <span className="flex items-baseline gap-2">
+      <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className="text-lg font-bold tracking-wide text-white">{deed.ticker}</span>
         {deed.role && <span className="text-[11px] text-white/80">{ROLE_LABEL[deed.role] || deed.role}</span>}
+        <FundLight light={deed.light} putLight={deed.put_light} detail />
       </span>
       {deed.blocks_owned > 0 && (
         <span className="rounded bg-black/30 px-2 py-0.5 text-xs text-white">

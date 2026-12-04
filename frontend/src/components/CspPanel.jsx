@@ -3,6 +3,7 @@ import CspShadow from "./CspShadow.jsx";
 import { api } from "../api.js";
 import { money, fmt } from "./ui.jsx";
 import { FundLink } from "./FundCard.jsx";
+import FundLight from "./FundLight.jsx";
 
 // 🌱 The put flywheel on the Farm: get paid while waiting to buy a block.
 // Suggestions, plus ONE order the operator can place: "Place at Schwab" sells the
@@ -365,7 +366,8 @@ export function PutProgress() {
             <div key={`${p.ticker}-${p.strike}-${p.expiration}`} className={`rounded-lg border p-2 ${PROGRESS_TONE[p.status] || PROGRESS_TONE.growing}`}>
               <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                 <div className="text-sm text-slate-100">
-                  <b><FundLink ticker={p.ticker} /></b> {fmt(p.strike, 2)}P
+                  <b><FundLink ticker={p.ticker} /></b> {fmt(p.strike, 2)}P{" "}
+                  <FundLight light={p.fund_light} />
                   <span className="text-xs text-slate-400"> · {p.expiration}{p.dte != null ? ` (${p.dte}d)` : ""} · {p.contracts}×</span>
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -526,6 +528,7 @@ function MorePuts({ puts, light, onDone }) {
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div className="text-[15px] font-black text-slate-100">
               Sell {p.contracts} <FundLink ticker={p.ticker} /> {fmt(p.strike, 2)} put{p.contracts > 1 ? "s" : ""} · {p.expiration}
+              {" "}<FundLight light={p.fund_light} putLight={p.put_light} />
             </div>
             <div className="text-sm font-bold text-emerald-300">{money(p.premium_total)}</div>
           </div>
@@ -571,6 +574,7 @@ export default function CspPanel({ onOpenTicket, onChanged, onFirstCall }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="text-sm text-slate-200">
           {LIGHT_DOT[data.light] || "●"} Next block: <b><FundLink ticker={data.fund} /></b>{data.chosen ? " ⭐" : ""}
+          {" "}<FundLight light={data.put?.fund_light || data.fund_light} putLight={data.put?.put_light} detail />
         </div>
         <div className="flex gap-1 text-xs">
           {["weekly", "monthly"].map((c) => (

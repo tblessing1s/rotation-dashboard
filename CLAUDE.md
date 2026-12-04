@@ -166,7 +166,7 @@ Match the surrounding style; don't introduce a linter unless asked.
   allocation order (`csp_flywheel.more_puts`, the suggestion's `more`, as many funds as the cash covers,
   skipping funds with a put) — on the put
   LADDER by market light (green slightly ITM ≤3% above, |delta| ~0.60; yellow
-  at/just below ~0.45; red below ~0.35; never deep ITM). The strike is DRIVEN
+  at/just below ~0.45; red below ~0.35; never deep ITM) — the light a put follows is the WORSE of the market light and the fund's OWN CFM light (`csp_flywheel.fund_light` = Symbol Genius: close>SMA50, SMA50>SMA200, SAR, ROC10; 4/4 green, 3 yellow, ≤2 red; `put_light`), for entries, the extra-fund puts and the auto-roll's new strike alike, so a falling fund gets the red rung's low put on a green market day (`FundLight.jsx` chip on the deck cards, the Seed bed and each put). The strike is DRIVEN
   by a recommended BUY price for the shares (`csp_flywheel.buy_price`: green ≈
   today or its 10-day avg; yellow min(20-day avg, today − ½ ATR); red
   min(50-day avg, today − 1 ATR)) — strike − premium closest to it without
