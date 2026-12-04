@@ -3458,7 +3458,7 @@ def book_flywheel_profit_take(ticker: str, old_strike: float, old_expiration: st
 
 def book_flywheel_put_opened(ticker: str, strike: float, expiration: str, contracts: int,
                              premium_per_share: float, order_id: str | None = None,
-                             entry_id: str | None = None) -> dict:
+                             entry_id: str | None = None, entry_context: dict | None = None) -> dict:
     """Book a FILLED one-tap flywheel put entry (csp_entry placed it after the
     operator confirmed): put_opened, mode "live" (it WAS placed and filled at
     Schwab, so reconciliation checks it), tagged csp_flywheel with the broker
@@ -3466,7 +3466,8 @@ def book_flywheel_put_opened(ticker: str, strike: float, expiration: str, contra
     stock_price, _src = _capture_price(ticker, None, at_order_time=False)
     out = _put_opened({"expiration": expiration, "premium_per_share": premium_per_share,
                        "strategy": "csp_flywheel", "source": "csp_entry",
-                       "broker_order_id": order_id, "entry_id": entry_id},
+                       "broker_order_id": order_id, "entry_id": entry_id,
+                       "entry_context": entry_context},
                       ticker, strike, contracts, stock_price, mode="live")
     _heal_positions([ticker])
     return out
@@ -3623,6 +3624,9 @@ def _put_opened(payload, ticker, strike, contracts, stock_price, mode="logged"):
         # otherwise invisible; recorded when the operator supplies it, never
         # guessed (the provider does not expose it today).
         "collateral_venue": payload.get("collateral_venue"),
+        # The flywheel's entry snapshot (lights, delta, IV, rules version) — what
+        # the spec's per-put record and the "light turned red since entry" rule read.
+        **({"entry_context": payload["entry_context"]} if payload.get("entry_context") else {}),
         "collateral_yield_pct": payload.get("collateral_yield_pct"),
         # Which put strategy wrote it (e.g. the index-mode put flywheel, buying by
         # puts) and the broker commission, when the operator supplies them.

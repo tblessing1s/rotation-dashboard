@@ -508,6 +508,48 @@ function Sizing({ sizing }) {
     <div className="mt-1 text-[12px] text-slate-400">
       {sizing?.fits == null ? "cash unknown" : `free cash secures ${sizing.fits}`}
       {sizing?.held ? ` · ${sizing.held} already working` : ""}
+      {sizing?.cap_pct != null && (
+        <span>
+          {" "}· cap {fmt(sizing.cap_pct, 0)}% of free cash{sizing.budget != null ? ` (${money(sizing.budget)} left for puts)` : ""}
+          {sizing.limited_by === "cap" ? " — the cap sets the size" : ""}
+          {sizing.single_contract_exception ? " — one contract is always allowed" : ""}
+        </span>
+      )}
+    </div>
+  );
+}
+
+// Put entry v2 (Rules Spec): the checks behind the put — minimum premium, IV and
+// the light's delta band. Advisory lines; the minimum premium doesn't block yet.
+function V2Checks({ put }) {
+  if (put?.rules !== "v2") return null;
+  const mp = put.min_premium;
+  const iv = put.iv || {};
+  const band = put.delta_band;
+  const d = put.abs_delta;
+  const inBand = d != null && band && d >= band[0] - 1e-9 && d <= band[1] + 1e-9;
+  return (
+    <div className="mt-1 grid gap-0.5 rounded-md border border-white/10 bg-slate-950/40 p-1.5 text-[11px] text-slate-400">
+      <div className="font-bold text-slate-300">Put entry v2 checks</div>
+      {mp && (
+        <div className={mp.passes ? "" : "text-amber-300"}>
+          {mp.passes ? "✓" : "⚠️"} Time value {fmt(mp.pct_per_week, 2)}% of the strike per week
+          {" "}(minimum {fmt(mp.min_pct, 2)}%){!mp.passes && !mp.enforced ? " — shown only, not blocking yet" : ""}
+        </div>
+      )}
+      {band && (
+        <div className={inBand ? "" : "text-amber-300"}>
+          {inBand ? "✓" : "ⓘ"} Delta {d == null ? "—" : Number(d).toFixed(2)} vs the {put.entry_light} target {band[0].toFixed(2)}–{band[1].toFixed(2)}
+          {!inBand ? " — the buy price picked this strike" : ""}
+        </div>
+      )}
+      <div>
+        IV {iv.iv_now != null ? `${fmt(iv.iv_now, 1)}%` : "—"}
+        {iv.iv_rank != null ? ` · rank ${fmt(iv.iv_rank, 0)}` : ""}
+        {" "}· high-IV step-down {iv.step_down?.enabled ? (iv.step_down.stepped ? "moved this put one row down" : "on")
+          : `off until ${iv.min_obs || 200} days of IV history (${iv.days || 0} so far)`}
+      </div>
+      {put.reentry && <div>Re-entry: a put on this fund just ended, so it can be sold today.</div>}
     </div>
   );
 }
@@ -561,7 +603,7 @@ export default function CspPanel({ onOpenTicket, onChanged, onFirstCall }) {
   const refresh = () => { setNonce((n) => n + 1); onChanged?.(); };
   if (err) return <div className="text-sm text-rose-300">Puts: {err}</div>;
   if (!data) return <div className="text-sm text-slate-400">Checking the put market…</div>;
-  const put = data.put;
+  const put = data.put || data.preview;   // v2: on a non-entry day the put is a preview only
   const cur = data.current_campaign;
   const op = cur?.open_put;
   const ex = data.ex_dividend || {};
@@ -606,9 +648,10 @@ export default function CspPanel({ onOpenTicket, onChanged, onFirstCall }) {
           </div>
         )}
         {op && <EarlyWatch r={data.early_assignment} />}
-        {(data.action === "sell_put" || data.action === "need_cash") && put && (
-          <div className="mt-2">
+        {["sell_put", "need_cash", "wait_day", "at_cap"].includes(data.action) && put && (
+          <div className={`mt-2 ${data.action === "wait_day" ? "opacity-80" : ""}`}>
             <div className="text-lg font-black text-slate-100">
+              {data.action === "wait_day" ? `${data.entry_window?.next_day ? new Date(`${data.entry_window.next_day}T12:00:00`).toLocaleDateString(undefined, { weekday: "long" }) : "Entry day"}: ` : ""}
               {data.adding ? "Add" : "Sell"} {put.contracts || 1} {data.adding ? "more " : ""}{put.ticker} {fmt(put.strike, 2)} put{(put.contracts || 1) > 1 ? "s" : ""} · {put.expiration}
             </div>
             <div className="text-[12px] text-slate-400">
@@ -616,6 +659,7 @@ export default function CspPanel({ onOpenTicket, onChanged, onFirstCall }) {
               {data.adding && ` · a separate put next to your open ${fmt(op?.strike, 2)}; each rolls on its own`}
             </div>
             <Sizing sizing={put.sizing} />
+            <V2Checks put={put} />
             {data.buy_price && (
               <div className="my-2 rounded-lg border border-sky-500/40 bg-sky-950/30 p-2">
                 <div className="text-[11px] text-slate-400">Recommended buy price for the shares</div>
@@ -626,7 +670,8 @@ export default function CspPanel({ onOpenTicket, onChanged, onFirstCall }) {
                 <div className="text-[12px] text-slate-300">
                   This put buys at <b>{usd2(put.effective_cost)}</b> after premium
                   {" "}({put.effective_vs_spot_pct > 0 ? "+" : ""}{fmt(put.effective_vs_spot_pct, 1)}% vs today's {usd2(put.spot)})
-                  {put.under_buy_price ? " ✓ at or under your price" : " — nothing gets under it today; this is the closest"}
+                  {put.rules === "v2" && put.entry_light === "green" ? " — green: the strike nearest the price (the buy price isn't used)"
+                    : put.under_buy_price ? " ✓ at or under your price" : " — nothing gets under it today; this is the closest"}
                 </div>
                 <div className="text-[10px] text-slate-500">{data.buy_price.light} light: {data.buy_price.rule}</div>
               </div>

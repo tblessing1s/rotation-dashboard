@@ -2092,3 +2092,23 @@ FUND_DECK_DEFAULT_LT_TAX_RATE_PCT = 15.0       # PROPOSED_DEFAULT — an estimat
 # a future edit to one can't silently diverge from the other.
 assert EOD_MAX_AGE_HOURS == DATA_STALE_HOURS, (
     "EOD_MAX_AGE_HOURS must mirror DATA_STALE_HOURS")
+
+
+# ---- Index put entry v2 (Rules Spec, 2026-12-04) ----------------------------
+# A per-book switch picks the put-entry rules: "v1" = the rules before the spec
+# (entry week, ITM green ladder, all free cash), "v2" = the spec's put entry. Code
+# constants, not UI settings: changing one is a reviewed change (CLAUDE.md).
+INDEX_RULES_VERSIONS = ("v1", "v2")
+INDEX_RULES_DEFAULT = "v1"
+PUT_V2_ENTRY_WEEKDAYS = (3, 4)          # routine entries Thursday, Friday (Mon=0)
+PUT_V2_DTE = (5, 9)                     # the following week's expiration
+PUT_V2_REENTRY_MIN_DTE = 5              # re-entry (any day): nearest expiration ≥ 5 days
+PUT_V2_REENTRY_WINDOW_DAYS = 7          # a put on the fund ended this recently -> re-entry
+# Target |delta| bands, shown as a check — the buy price picks yellow/red strikes.
+PUT_V2_DELTA = {"green": (0.45, 0.55), "yellow": (0.35, 0.40), "red": (0.20, 0.30)}
+PUT_V2_CASH_CAP = {"green": 0.80, "yellow": 0.80, "red": 0.50}   # of free cash, all funds together
+PUT_V2_MIN_TIME_VALUE_PCT_WEEK = 0.25   # % of strike per week, time value only
+PUT_V2_MIN_PREMIUM_ENFORCED = False     # shown, not blocking, until the chain log is read
+PUT_V2_IV_RANK_THRESHOLD = 50.0         # IV rank above this -> one row down (red stays red)
+PUT_V2_IV_STEPDOWN_ENABLED = False      # off until each fund has a year of IV history
+PUT_V2_IV_MIN_OBS = 200                 # daily IV readings needed before the rank is used

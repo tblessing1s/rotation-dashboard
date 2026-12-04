@@ -272,6 +272,26 @@ def api_index_csp_autoroll():
         return _err(e)
 
 
+@index_bp.route("/api/index/csp/rules", methods=["GET", "POST"])
+def api_index_csp_rules():
+    """Which put-entry rules this book runs (POST {version: "v1"|"v2"}): v1 = the
+    rules before the Rules Spec, v2 = the spec's put entry. Entries stay manual
+    either way."""
+    try:
+        import config
+        import csp_flywheel
+        import logging_handler as log
+        if request.method == "POST":
+            body = request.get_json(silent=True) or {}
+            return jsonify(csp_flywheel.set_rules_version(str(body.get("version") or "")))
+        return jsonify({"version": csp_flywheel.rules_version(log.load_state()),
+                        "versions": list(config.INDEX_RULES_VERSIONS)})
+    except ValueError as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
 @index_bp.route("/api/index/calls/autoroll", methods=["GET", "POST"])
 def api_index_call_autoroll():
     """The covered-call auto-roll grant (POST {enabled: bool}) and its status. On,

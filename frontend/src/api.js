@@ -608,6 +608,10 @@ export const api = {
   setCallAutoroll: (enabled) =>
     request("/api/index/calls/autoroll", { method: "POST", body: JSON.stringify({ enabled }) }),
   cspAutoroll: () => request("/api/index/csp/autoroll"),
+  // Which put-entry rules the book runs: v1 (before the Rules Spec) or v2.
+  cspRules: () => request("/api/index/csp/rules"),
+  setCspRules: (version) =>
+    request("/api/index/csp/rules", { method: "POST", body: JSON.stringify({ version }) }),
   // Every open flywheel put and its progress toward the 80% roll point.
   cspProgress: () => request("/api/index/csp/progress"),
   setCspAutoroll: (enabled) =>
