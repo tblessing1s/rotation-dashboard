@@ -277,3 +277,39 @@ def test_every_open_put_on_a_fund_is_watched(live_book, monkeypatch):
     keys = {o["key"] for o in out}
     assert keys == {f"IWM|220|{OLD_EXP}", f"IWM|215|{OLD_EXP}"}
     assert len(broker.placed) == sum(o["result"] == "placed" for o in out) >= 1
+
+
+# --- Progress toward the roll point (Seed bed "Your puts") --------------------------
+def test_leg_progress_measures_against_the_ask_like_the_auto_roll():
+    half = [_c(220, OLD_EXP, 0.70, 0.75, 0.3)]
+    p = ar.leg_progress(PUT, half, SPOT, TODAY, "IWM")
+    assert p["captured_pct"] == 50.0 and p["status"] == "growing"
+    assert p["captured_dollars"] == 75.0 and p["target_dollars"] == 120.0 and p["to_go_dollars"] == 45.0
+    assert p["roll_at_ask"] == pytest.approx(0.30) and p["dte"] == 2 and p["itm"] is False
+    assert p["captured_mid_pct"] == pytest.approx((1.5 - 0.725) / 1.5 * 100, abs=0.1)
+    ready = ar.leg_progress(PUT, CHAIN, SPOT, TODAY, "IWM")
+    assert ready["status"] == "ready" and ready["captured_pct"] == pytest.approx(83.3)
+    behind = ar.leg_progress(PUT, [_c(220, OLD_EXP, 1.9, 2.0, 0.5)], 218.0, TODAY, "IWM")
+    assert behind["status"] == "behind" and behind["itm"] is True
+    assert ar.leg_progress(PUT, [], SPOT, TODAY, "IWM")["status"] == "no_quote"
+
+
+def test_progress_lists_every_open_put(live_book, monkeypatch):
+    import executor
+    executor.execute({"action": "put_opened", "ticker": "IWM", "strike": 215, "expiration": OLD_EXP,
+                      "contracts": 2, "premium_per_share": 1.00, "strategy": "csp_flywheel",
+                      "stock_price": SPOT})
+    chain = CHAIN + [_c(215, OLD_EXP, 0.50, 0.60, 0.2)]          # 40% captured
+    out = ar.progress(now=NOW, fetch=lambda t: (SPOT, chain))
+    rows = {r["strike"]: r for r in out["puts"]}
+    assert set(rows) == {220.0, 215.0}
+    assert rows[215.0]["contracts"] == 2 and rows[215.0]["captured_pct"] == 40.0
+    assert rows[215.0]["captured_dollars"] == 80.0               # (1.00 − 0.60) × 100 × 2
+    assert rows[220.0]["status"] == "ready"
+    assert out["capture_pct"] == 80.0 and out["auto_roll"]["granted"] is False
+
+
+def test_progress_api(live_book):
+    import app as app_module
+    out = app_module.app.test_client().get("/api/index/csp/progress").get_json()
+    assert out["puts"][0]["ticker"] == "IWM" and out["puts"][0]["status"] in ("ready", "growing", "no_quote")

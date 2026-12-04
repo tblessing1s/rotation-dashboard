@@ -253,6 +253,87 @@ function PlacePut({ put, onDone, onWorking, skip }) {
   );
 }
 
+// "Your puts": every open flywheel put and how far it is toward the auto-roll
+// point — captured measured against the ASK, exactly as the auto-roll does.
+const PROGRESS_TONE = {
+  ready: "border-emerald-500/60 bg-emerald-900/20",
+  rolling: "border-sky-500/60 bg-sky-900/20",
+  behind: "border-rose-600/50 bg-rose-950/20",
+  growing: "border-white/10 bg-slate-950/60",
+  no_quote: "border-white/10 bg-slate-950/60",
+};
+const PROGRESS_BADGE = {
+  ready: ["🌻 Ready to roll", "bg-emerald-500 text-slate-950"],
+  rolling: ["🔁 Rolling", "bg-sky-500 text-slate-950"],
+  behind: ["Under water", "bg-rose-500/80 text-white"],
+};
+
+export function PutProgress() {
+  const [d, setD] = React.useState(null);
+  const [err, setErr] = React.useState(null);
+  React.useEffect(() => {
+    let live = true;
+    const load = () => api.cspProgress().then((x) => { if (live) { setD(x); setErr(null); } })
+      .catch((e) => { if (live) setErr(e.message); });
+    load();
+    const id = setInterval(load, 60000);
+    return () => { live = false; clearInterval(id); };
+  }, []);
+  if (err && !d) return <div className="text-xs text-rose-300">Your puts: {err}</div>;
+  if (!d || !d.puts.length) return null;
+  const cap = d.capture_pct;
+  return (
+    <div className="rounded-xl border border-white/10 bg-slate-950/40 p-2">
+      <div className="mb-1 flex items-baseline justify-between gap-2">
+        <div className="text-[13px] font-bold text-slate-200">Your puts · progress to {fmt(cap, 0)}%</div>
+        <div className="text-[11px] text-slate-400">{money(d.total_captured)} of {money(d.total_premium)} captured</div>
+      </div>
+      <div className="space-y-2">
+        {d.puts.map((p) => {
+          const pct = p.captured_pct;
+          const width = Math.max(0, Math.min(100, pct || 0));
+          const badge = PROGRESS_BADGE[p.status];
+          return (
+            <div key={`${p.ticker}-${p.strike}-${p.expiration}`} className={`rounded-lg border p-2 ${PROGRESS_TONE[p.status] || PROGRESS_TONE.growing}`}>
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                <div className="text-sm text-slate-100">
+                  <b><FundLink ticker={p.ticker} /></b> {fmt(p.strike, 2)}P
+                  <span className="text-xs text-slate-400"> · {p.expiration}{p.dte != null ? ` (${p.dte}d)` : ""} · {p.contracts}×</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {badge && <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${badge[1]}`}>{badge[0]}</span>}
+                  <span className="text-sm font-black text-slate-100">{pct == null ? "—" : `${fmt(pct, 0)}%`}</span>
+                </div>
+              </div>
+              <div className="relative mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-slate-800"
+                   role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? 0}
+                   aria-label={`${p.ticker} put ${pct == null ? "no quote" : `${fmt(pct, 0)}% captured`}`}>
+                <div className={`h-full rounded-full ${p.status === "ready" || p.status === "rolling" ? "bg-emerald-400" : "bg-lime-400/80"}`}
+                     style={{ width: `${width}%`, transition: "width 600ms ease-out" }} />
+                <div className="absolute inset-y-0 w-0.5 bg-amber-300" style={{ left: `${cap}%` }} title={`Rolls at ${fmt(cap, 0)}%`} />
+              </div>
+              <div className="mt-1 grid grid-cols-2 gap-x-3 text-[11px] text-slate-400 sm:grid-cols-4">
+                <span>Sold {usd2(p.premium_per_share)} · {money(p.premium_total)}</span>
+                <span>Buy back now {usd2(p.ask)}{p.mid != null ? ` (mid ${usd2(p.mid)})` : ""}</span>
+                <span>Captured {p.captured_dollars != null ? money(p.captured_dollars) : "—"}{p.to_go_dollars ? ` · ${money(p.to_go_dollars)} to go` : ""}</span>
+                <span>{p.spot != null ? `${p.ticker} ${usd2(p.spot)} · ${p.itm ? "in the money" : `${fmt(p.distance_pct, 1)}% above`}` : ""}</span>
+              </div>
+              <div className="mt-0.5 text-[11px] text-slate-500">{p.why}</div>
+            </div>
+          );
+        })}
+      </div>
+      <div className="mt-1 text-[11px] text-slate-500">
+        Captured = what you sold it for minus what buying it back costs now (the ask), the same figure auto-roll uses.
+        {d.auto_roll?.active ? " Auto-roll is on: it rolls on its own at the line." :
+          d.auto_roll?.granted ? ` Auto-roll is on but waiting: ${(d.auto_roll.blockers || []).join(" · ")}.` :
+            " Auto-roll is off — at the line, roll it yourself or switch auto-roll on."}
+        {" "}Updates every minute.
+      </div>
+    </div>
+  );
+}
+
 export function AutoRoll() {
   const [s, setS] = React.useState(null);
   const [busy, setBusy] = React.useState(false);
@@ -414,6 +495,7 @@ export default function CspPanel({ onOpenTicket, onChanged, onFirstCall }) {
   const more = data.more || [];
   return (
     <div className="space-y-3">
+      <PutProgress key={nonce} />
       <AutoRoll />
       <Duplicates items={data.duplicates} onDone={refresh} />
       <div className="flex flex-wrap items-center justify-between gap-2">

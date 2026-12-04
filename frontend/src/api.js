@@ -608,6 +608,8 @@ export const api = {
   setCallAutoroll: (enabled) =>
     request("/api/index/calls/autoroll", { method: "POST", body: JSON.stringify({ enabled }) }),
   cspAutoroll: () => request("/api/index/csp/autoroll"),
+  // Every open flywheel put and its progress toward the 80% roll point.
+  cspProgress: () => request("/api/index/csp/progress"),
   setCspAutoroll: (enabled) =>
     request("/api/index/csp/autoroll", { method: "POST", body: JSON.stringify({ enabled }) }),
   // The CSP flywheel's suggestion + put campaigns (suggestions only).

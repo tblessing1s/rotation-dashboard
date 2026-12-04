@@ -269,6 +269,93 @@ def _fill_prices(order: dict, rec: dict) -> tuple[float, float | None]:
     return debit, prem
 
 
+def leg_progress(put: dict, contracts: list[dict], spot: float | None, today: date,
+                 ticker: str = "") -> dict:
+    """How far one open flywheel put is toward the auto-roll point. PURE.
+
+    Captured is measured exactly as the auto-roll measures it — against the ASK
+    (what buying it back would cost now) — plus the mid for reference. Returns the
+    put's figures, the quote, captured %/$ and what's left to the CAPTURE_PCT line."""
+    n = int(put.get("contracts") or 1)
+    prem_total = float(put.get("premium") or 0)
+    prem_ps = prem_total / (100.0 * n) if n else 0.0
+    exp = str(put.get("expiration") or "")[:10]
+    try:
+        dte = (date.fromisoformat(exp) - today).days
+    except ValueError:
+        dte = None
+    out = {"ticker": ticker, "strike": float(put.get("strike") or 0), "expiration": exp, "dte": dte,
+           "contracts": n, "opened": put.get("opened"), "premium_total": round(prem_total, 2),
+           "premium_per_share": round(prem_ps, 4), "target_pct": CAPTURE_PCT,
+           "target_dollars": round(prem_total * CAPTURE_PCT / 100.0, 2),
+           "spot": round(float(spot), 2) if spot else None}
+    if spot:
+        out["itm"] = float(spot) < out["strike"]
+        out["distance_pct"] = round((float(spot) - out["strike"]) / out["strike"] * 100, 2) if out["strike"] else None
+    q = next((c for c in contracts or [] if str(c.get("expiration"))[:10] == exp
+              and abs(float(c.get("strike") or 0) - out["strike"]) < 1e-6), None)
+    if q is None or q.get("ask") is None:
+        return {**out, "status": "no_quote", "captured_pct": None,
+                "why": "No live quote on this put right now."}
+    ask, bid, mid = float(q["ask"]), q.get("bid"), _mid_of(q)
+    cap = captured_pct(prem_ps, ask)
+    got = round((prem_ps - ask) * 100 * n, 2)
+    out.update({"ask": ask, "bid": bid, "mid": mid, "captured_pct": cap,
+                "captured_mid_pct": captured_pct(prem_ps, mid) if mid is not None else None,
+                "captured_dollars": got,
+                "to_go_dollars": round(max(0.0, out["target_dollars"] - got), 2),
+                # The buy-back ask at which it reaches the line.
+                "roll_at_ask": round(prem_ps * (1 - CAPTURE_PCT / 100.0), 4)})
+    if cap is not None and cap >= CAPTURE_PCT:
+        out.update(status="ready", why=f"{cap:.0f}% captured — at the {CAPTURE_PCT:.0f}% roll point.")
+    elif cap is not None and cap < 0:
+        out.update(status="behind", why=f"Worth more than you sold it for right now ({cap:.0f}%).")
+    else:
+        out.update(status="growing", why=f"{(cap or 0):.0f}% captured — rolls at {CAPTURE_PCT:.0f}% "
+                                         f"(when the ask is ${out['roll_at_ask']:.2f} or less).")
+    return out
+
+
+def _mid_of(c: dict) -> float | None:
+    return cf._mid(c)
+
+
+def progress(state: dict | None = None, now: datetime | None = None, fetch=None) -> dict:
+    """Every open flywheel put with its live progress toward the roll point, for
+    the Seed bed. Read-only: quotes come from the cached chains."""
+    import fund_deck
+    now = now or datetime.now(ET)
+    state = state if state is not None else log.load_state()
+    fetch = fetch or cf._fetch_chain
+    tickers = {f["ticker"] for g in fund_deck.fund_sets(state) for f in g["funds"]}
+    camps = cf.campaigns(log.derived_executions(state), tickers)
+    working = _orders(state)
+    st = status(state)
+    chains, puts = {}, []
+    for c, put in ((c, p) for c in camps for p in cf.open_legs(c)):
+        t = c["ticker"]
+        if t not in chains:
+            try:
+                chains[t] = fetch(t)
+            except Exception as e:  # noqa: BLE001 — that fund just shows without a quote
+                logger.warning("put progress: %s chain unavailable: %s", t, e)
+                chains[t] = (None, [])
+        spot, contracts = chains[t]
+        row = leg_progress(put, contracts, spot, now.date(), t)
+        key = f"{t}|{float(put['strike']):g}|{str(put['expiration'])[:10]}"
+        if key in working:
+            w = working[key]
+            row.update(status="rolling", why=f"Auto-roll order working ({w.get('kind')}) at ${float(w.get('limit') or 0):.2f}.")
+        puts.append(row)
+    puts.sort(key=lambda r: (str(r["expiration"]), r["ticker"], r["strike"]))
+    tot_prem = sum(r["premium_total"] for r in puts)
+    tot_got = sum(r.get("captured_dollars") or 0 for r in puts if r.get("captured_pct") is not None)
+    return {"puts": puts, "capture_pct": CAPTURE_PCT, "auto_roll": {"granted": st["granted"], "active": st["active"],
+            "blockers": st.get("blockers", [])},
+            "total_premium": round(tot_prem, 2), "total_captured": round(tot_got, 2),
+            "as_of": now.isoformat()}
+
+
 def run(now: datetime | None = None, client=None) -> list[dict]:
     """One pass for the ACTIVE account. Returns what it did (for logs/tests)."""
     import account_gate
