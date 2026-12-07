@@ -20,6 +20,16 @@ def api_fund_deck():
         return _err(e)
 
 
+@fund_deck_bp.route("/api/fund-deck/wheel-ready", methods=["GET"])
+def api_fund_deck_wheel_ready():
+    """The Wheel-ready badge for every deck fund (wheel_ready.py; display only)."""
+    try:
+        import wheel_ready
+        return jsonify(wheel_ready.for_deck())
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
 @fund_deck_bp.route("/api/fund-deck/settings", methods=["GET"])
 def api_fund_deck_settings():
     try:

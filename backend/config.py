@@ -2112,3 +2112,12 @@ PUT_V2_MIN_PREMIUM_ENFORCED = False     # shown, not blocking, until the chain l
 PUT_V2_IV_RANK_THRESHOLD = 50.0         # IV rank above this -> one row down (red stays red)
 PUT_V2_IV_STEPDOWN_ENABLED = False      # off until each fund has a year of IV history
 PUT_V2_IV_MIN_OBS = 200                 # daily IV readings needed before the rank is used
+
+
+# ---- Wheel-ready badge (wheel_ready.py, Fund Deck, display only) ------------
+WHEEL_SPREAD_MAX_PCT = 5.0        # bid–ask under 5% of the mid ...
+WHEEL_SPREAD_MAX_ABS = 0.05       # ... or a nickel or less (cheap options)
+WHEEL_MIN_OPEN_INTEREST = 500     # at the strike you'd sell
+WHEEL_BLOCK_MAX_PCT = 30.0        # one contract ≤ 30% of investable cash
+WHEEL_IV_RANK_BAND = (30.0, 70.0) # elevated, not panicked
+WHEEL_CACHE_SECONDS = 1800        # chains are re-read at most every 30 min for the badge

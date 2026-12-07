@@ -3,6 +3,7 @@ import { api } from "../api.js";
 import { Card, Loading, ErrorState, useApi, money, fmt } from "./ui.jsx";
 import IndexLedger from "./IndexLedger.jsx";
 import FundLight from "./FundLight.jsx";
+import WheelReady from "./WheelReady.jsx";
 
 // Fund deck — "title deed" cards for the index funds Travis is choosing between.
 // READ-ONLY: nothing here places an order or feeds a decision. Every income figure
@@ -122,13 +123,14 @@ export function PickBar({ ticker, chosen, onChoose }) {
   );
 }
 
-export function Deed({ deed, tone, depth, cadence, chosen, onChoose }) {
+export function Deed({ deed, tone, depth, cadence, chosen, onChoose, wheel }) {
   const head = (
     <div className={`${tone.band} flex items-center justify-between px-3 py-2`}>
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className="text-lg font-bold tracking-wide text-white">{deed.ticker}</span>
         {deed.role && <span className="text-[11px] text-white/80">{ROLE_LABEL[deed.role] || deed.role}</span>}
         <FundLight light={deed.light} putLight={deed.put_light} detail />
+        <WheelReady wheel={wheel} />
       </span>
       {deed.blocks_owned > 0 && (
         <span className="rounded bg-black/30 px-2 py-0.5 text-xs text-white">
@@ -654,6 +656,10 @@ function FundsEditor({ data, onSaved }) {
 
 export default function FundDeck() {
   const { data, error, loading, reload } = useApi(() => api.fundDeck(), []);
+  const [wheel, setWheel] = React.useState({});
+  React.useEffect(() => {
+    api.wheelReady().then((w) => setWheel(w?.funds || {})).catch(() => {});
+  }, []);
   const choose = async (t) => {
     await api.saveAllocationSettings({ chosen_fund: t });
     reload();
@@ -747,7 +753,7 @@ export default function FundDeck() {
             <div className="grid items-start gap-3 sm:grid-cols-2">
               {s.deeds.map((deed) => (
                 <Deed key={deed.ticker} deed={deed} tone={tone} depth={d} cadence={cadence}
-                      chosen={data.chosen_fund} onChoose={choose} />
+                      chosen={data.chosen_fund} onChoose={choose} wheel={wheel[deed.ticker]} />
               ))}
             </div>
           </div>
