@@ -573,6 +573,7 @@ export const api = {
   logout: () => request("/api/logout", { method: "POST" }),
   // Fund deck — read-only "title deed" cards for the index funds + its settings.
   fundDeck: () => request("/api/fund-deck"),
+  wheelReady: () => request("/api/fund-deck/wheel-ready"),
   // Index-accumulation ledger: contributions, doodads (display only) and their
   // compensating reversals — each an appended event, never an edit.
   indexLedger: () => request("/api/index/ledger"),

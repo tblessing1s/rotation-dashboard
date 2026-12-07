@@ -244,7 +244,12 @@ Match the surrounding style; don't introduce a linter unless asked.
   price); `real_prices` sets each real fill against the model and, with ≥3 fills,
   re-runs the replay at the iv/realized ratio they imply ("calibrated"). It never changes `CAPTURE_PCT` or `LADDER` — that is a reviewed change. The Fund Deck (`fund_deck.py`,
   `swap_opportunities.py`) is read-only with zero authority, like the shadow
-  metrics. Plan + decisions: `docs/audit/index-accumulation-phase0.md`.
+  metrics; each deck card's WHEEL-READY badge (`wheel_ready.py`, GET
+  /api/fund-deck/wheel-ready, chains cached 30 min, `WHEEL_*` in config) scores seven
+  tests for starting a CSP there — own it, liquid weeklies (spread ≤ max(5% of mid, $0.05),
+  OI ≥ 500), one block ≤ 30% of cash, trend (light green/yellow + above the 200-day),
+  premium, IV rank 30–70, no ex-date before expiry — as ready / almost / wait /
+  not-for-puts, display only (it never steers the Seed bed). Plan + decisions: `docs/audit/index-accumulation-phase0.md`.
 - **Optional deps:** `pywebpush` (web-push) and `boto3` (S3 backup) are lazily
   imported and not required for the test suite. `pywebpush`'s `http-ece` sub-dep
   may fail to build in some containers; that's expected and non-fatal.
