@@ -46,6 +46,7 @@ _TTL = int(os.environ.get("WEEKLIES_TTL", str(config.WEEKLIES_CACHE_TTL)))
 # docstring: long enough to stop a sweep re-probing dead names, short enough that
 # a transient outage clears on its own.
 _UNKNOWN_TTL = config.WEEKLIES_UNKNOWN_TTL
+_FALSE_TTL = 24 * 3600
 # 40 days guarantees the window always contains at least one monthly (3rd-Friday)
 # expiration — consecutive monthlies are ≤35 days apart — so a monthly-only name
 # resolves to False (not an undeterminable None), while weeklies still show up.
@@ -67,6 +68,27 @@ def _third_friday(year: int, month: int) -> date:
     weeks = calendar.monthcalendar(year, month)
     fridays = [w[calendar.FRIDAY] for w in weeks if w[calendar.FRIDAY] != 0]
     return date(year, month, fridays[2])
+
+
+def _is_weekly(d: date) -> bool:
+    """Any expiration that isn't the standard monthly is a weekly (or daily).
+    The monthly is the 3rd Friday — or the Thursday before it when that Friday is
+    a market holiday. NOT just "a Friday": when a Friday is a holiday (Christmas
+    and New Year's Day 2026/27, Good Friday) that week's weekly expires on the
+    Thursday, and Mon/Wed dailies are weeklies too. Counting only Fridays read a
+    fund whose next listed weeklies were holiday Thursdays as monthly-only (SCHD,
+    December 2026)."""
+    third = _third_friday(d.year, d.month)
+    return d != third and d != third - timedelta(days=1)
+
+
+def _ttl_for(val: bool | None) -> int:
+    """True is near-permanent (a week); a "monthly only" False is re-checked
+    daily so one odd listing can't hide a fund's weeklies for a week; None
+    (undeterminable) keeps its short TTL."""
+    if val is None:
+        return _UNKNOWN_TTL
+    return _TTL if val else min(_TTL, _FALSE_TTL)
 
 
 def _overrides() -> dict[str, bool]:
@@ -111,8 +133,7 @@ def _detect(ticker: str) -> bool | None:
         if d < today or (d - today).days > _LOOKAHEAD_DAYS:
             continue
         saw_expiration = True
-        # A Friday that isn't the month's 3rd Friday is a weekly expiration.
-        if d.weekday() == calendar.FRIDAY and d != _third_friday(d.year, d.month):
+        if _is_weekly(d):
             return True
     # Saw only monthly (3rd-Friday) expirations -> monthly-only. Saw nothing in
     # the window -> undeterminable.
@@ -138,7 +159,7 @@ def has_weeklies(ticker: str, refresh: bool = False) -> bool | None:
     if not refresh:
         hit = _cache.get(t)
         if hit is not None:
-            ttl = _TTL if hit[1] is not None else _UNKNOWN_TTL
+            ttl = _ttl_for(hit[1])
             if time.time() - hit[0] < ttl:
                 return hit[1]
     val = _detect(t)
@@ -159,7 +180,7 @@ def cached(ticker: str) -> tuple[bool, bool | None]:
     hit = _cache.get(t)
     if hit is None:
         return False, None
-    ttl = _TTL if hit[1] is not None else _UNKNOWN_TTL
+    ttl = _ttl_for(hit[1])
     if time.time() - hit[0] >= ttl:
         return False, None
     return True, hit[1]

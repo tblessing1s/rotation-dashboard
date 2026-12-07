@@ -50,6 +50,7 @@ import statistics
 from datetime import date, datetime, timedelta
 
 import config
+import math
 
 STRATEGY = "csp_flywheel"
 LOT = config.SHARES_PER_LOT
@@ -535,19 +536,28 @@ def round_tick(x: float, tick: float, down: bool = True) -> float:
     return round(n * tick, 2)
 
 
-def model_put_price(spot: float, strike: float, dte: int, iv_pct: float | None) -> float | None:
-    """Black–Scholes put value from the chain's implied volatility."""
+def model_put_price(spot: float, strike: float, dte: int, iv_pct: float | None,
+                    dividend: float | None = None, ex_days: int | None = None) -> float | None:
+    """Black–Scholes put value from the chain's implied volatility. A dividend
+    whose ex-date falls on or before the expiration comes off the price first
+    (escrowed-dividend model): the shares drop by about the dividend on the
+    ex-date, so the put is worth about that much more — ignoring it read a fund
+    going ex-dividend this week (SCHD/EEM in December) as quoted far above fair."""
     import indicators
     if not (spot and strike and dte and iv_pct) or iv_pct <= 0:
         return None
+    s = float(spot)
+    if dividend and ex_days is not None and 0 <= ex_days <= dte:
+        s -= float(dividend) * math.exp(-config.RISK_FREE_RATE * ex_days / 365.0)
     try:
-        return round(indicators._bs_put_price(float(spot), float(strike), max(dte, 1) / 365.0,
+        return round(indicators._bs_put_price(s, float(strike), max(dte, 1) / 365.0,
                                               config.RISK_FREE_RATE, float(iv_pct) / 100.0), 4)
     except Exception:  # noqa: BLE001
         return None
 
 
-def entry_price(c: dict, spot: float, dte: int, ticker: str) -> dict:
+def entry_price(c: dict, spot: float, dte: int, ticker: str, dividend: dict | None = None,
+                today: date | None = None) -> dict:
     """Selling a put: target = the mid; floor = mid − ¼ of the spread (never
     below the bid); the natural is the bid; plus the model's fair value and a
     warning when the market mid is more than 15% away from it."""
@@ -559,13 +569,34 @@ def entry_price(c: dict, spot: float, dte: int, ticker: str) -> dict:
     spread = (ask - bid) if (bid is not None and ask is not None) else 0.0
     target = round_tick(mid, tk, down=True)
     floor = max(bid or 0.0, round_tick(mid - spread / 4.0, tk, down=False))
-    model = model_put_price(spot, c.get("strike"), dte, c.get("volatility"))
+    div_amt, ex_days, div_used = None, None, None
+    if dividend and dividend.get("ex_date") and dividend.get("amount"):
+        try:
+            ex_days = (date.fromisoformat(str(dividend["ex_date"])[:10]) - (today or date.today())).days
+            div_amt = float(dividend["amount"])
+        except (TypeError, ValueError):
+            div_amt, ex_days = None, None
+        if div_amt and ex_days is not None and 0 <= ex_days <= dte:
+            div_used = {"amount": round(div_amt, 4), "ex_date": str(dividend["ex_date"])[:10],
+                        "source": dividend.get("source")}
+    model = model_put_price(spot, c.get("strike"), dte, c.get("volatility"),
+                            div_amt if div_used else None, ex_days if div_used else None)
     dev = round((mid - model) / model * 100, 1) if model else None
     return {"target": target, "floor": round(min(floor, target), 2), "natural": bid, "tick": tk,
             "model": round(model, 2) if model is not None else None, "model_dev_pct": dev,
+            "model_dividend": div_used,
             "model_warning": (f"The market mid is {abs(dev):.0f}% {'above' if dev > 0 else 'below'} "
                               "the model's fair value — the quote may be stale; check it before trading."
                               if dev is not None and abs(dev) > MODEL_DEV_MAX_PCT else None)}
+
+
+def _dividend_for(ticker: str, today: date) -> dict | None:
+    """The next dividend (cache-only) for the model price; None when unknown."""
+    try:
+        import index_roll_rules
+        return index_roll_rules.dividend_for(ticker, today)
+    except Exception:  # noqa: BLE001 — the model just prices without it
+        return None
 
 
 def roll_price(old: dict, new: dict, ticker: str) -> dict:
@@ -1095,7 +1126,7 @@ def build_put(fund: str, spot: float | None, contracts: list[dict], cadence: str
         "effective_cost": round(strike - prem, 2),
         "under_buy_price": pick.get("under_target"),
         "effective_vs_spot_pct": round((strike - prem - float(spot)) / float(spot) * 100, 2),
-        "price": entry_price(pick, float(spot), dte, fund),
+        "price": entry_price(pick, float(spot), dte, fund, _dividend_for(fund, today), today),
         "ticker": fund, "strike": strike, "expiration": exp[:10], "dte": dte, "contracts": n,
         "symbol": pick.get("symbol"),
         "sizing": sz, "cash_per_contract": round(strike * LOT, 2),
