@@ -106,7 +106,10 @@ def test_recommended_entry_price():
     nickel = cf.entry_price({"strike": 50, "bid": 3.10, "ask": 3.40, "volatility": 20, "dte": 7}, 50, 7, "SCHA")
     assert nickel["tick"] == 0.05 and nickel["target"] == 3.25
     stale = cf.entry_price({"strike": 220, "bid": 3.0, "ask": 3.2, "volatility": 18.0, "dte": 2}, SPOT, 2, "IWM")
-    assert stale["model_warning"] and stale["model_dev_pct"] > 15
+    assert stale["model_warning"] and stale["model_dev_pct"] > 15 and stale["model_blocks"] is False
+    assert "in your favour" in stale["model_warning"] and "18%" in stale["model_warning"]
+    cheap = cf.entry_price({"strike": 220, "bid": 0.30, "ask": 0.34, "volatility": 18.0, "dte": 2}, SPOT, 2, "IWM")
+    assert cheap["model_dev_pct"] < -15 and cheap["model_blocks"] is True and "stale" in cheap["model_warning"]
 
 
 def test_recommended_roll_price_is_a_credit_with_a_floor():
