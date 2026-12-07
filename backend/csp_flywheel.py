@@ -560,7 +560,10 @@ def entry_price(c: dict, spot: float, dte: int, ticker: str, dividend: dict | No
                 today: date | None = None) -> dict:
     """Selling a put: target = the mid; floor = mid − ¼ of the spread (never
     below the bid); the natural is the bid; plus the model's fair value and a
-    warning when the market mid is more than 15% away from it."""
+    warning when the market mid is more than 15% away from it. Only a mid BELOW
+    the model (selling cheap on a possibly stale quote) blocks the one-tap entry
+    (``model_blocks``); a mid above it is a warning — the model's volatility input
+    was the usual culprit (EEM/SCHD, December 2026), and it stopped real entries."""
     bid, ask = c.get("bid"), c.get("ask")
     mid = _mid(c)
     if mid is None:
@@ -582,12 +585,24 @@ def entry_price(c: dict, spot: float, dte: int, ticker: str, dividend: dict | No
     model = model_put_price(spot, c.get("strike"), dte, c.get("volatility"),
                             div_amt if div_used else None, ex_days if div_used else None)
     dev = round((mid - model) / model * 100, 1) if model else None
+    iv = c.get("volatility")
+    iv_txt = f" (model uses Schwab's {float(iv):.0f}% volatility)" if iv else ""
+    warning, blocks = None, False
+    if dev is not None and dev > MODEL_DEV_MAX_PCT:
+        # The market pays MORE than the model: in the seller's favour. Usually the
+        # model's volatility input is low, not the quote — so warn, never refuse
+        # (the tap re-reads a fresh quote, and the limit never goes below the floor).
+        warning = (f"The market mid is {dev:.0f}% above the model's fair value{iv_txt}. Selling above "
+                   "the model is in your favour; check the bid/ask at Schwab matches before you tap.")
+    elif dev is not None and dev < -MODEL_DEV_MAX_PCT:
+        # The market pays LESS than the model: you'd sell cheap on a possibly stale quote.
+        warning = (f"The market mid is {abs(dev):.0f}% below the model's fair value{iv_txt} — the quote "
+                   "may be stale; check it before trading.")
+        blocks = True
     return {"target": target, "floor": round(min(floor, target), 2), "natural": bid, "tick": tk,
             "model": round(model, 2) if model is not None else None, "model_dev_pct": dev,
-            "model_dividend": div_used,
-            "model_warning": (f"The market mid is {abs(dev):.0f}% {'above' if dev > 0 else 'below'} "
-                              "the model's fair value — the quote may be stale; check it before trading."
-                              if dev is not None and abs(dev) > MODEL_DEV_MAX_PCT else None)}
+            "model_iv": float(iv) if iv else None, "model_dividend": div_used,
+            "model_warning": warning, "model_blocks": blocks}
 
 
 def _dividend_for(ticker: str, today: date) -> dict | None:

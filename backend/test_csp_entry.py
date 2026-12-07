@@ -90,8 +90,11 @@ def test_validate_refuses_a_moved_or_oversized_ticket():
     with pytest.raises(ce.EntryRefused, match="cash"):
         ce.validate(_sug(cash_ok=False), "IWM", 220, EXP, 1)
     with pytest.raises(ce.EntryRefused, match="stale"):
-        ce.validate(_sug(price={"target": 2.1, "floor": 2.0, "tick": 0.01,
+        ce.validate(_sug(price={"target": 2.1, "floor": 2.0, "tick": 0.01, "model_blocks": True,
                                 "model_warning": "the quote may be stale"}), "IWM", 220, EXP, 1)
+    # a mid ABOVE the model only warns — the entry goes through
+    assert ce.validate(_sug(price={"target": 2.1, "floor": 2.0, "tick": 0.01, "model_blocks": False,
+                                   "model_warning": "68% above the model"}), "IWM", 220, EXP, 1)
     with pytest.raises(ce.EntryRefused, match="open until"):
         ce.validate({"action": "wait", "why": "Your 220 put is open until 12-11."}, "IWM", 220, EXP, 1)
 

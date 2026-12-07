@@ -12,7 +12,8 @@ stands at that moment. It re-reads the suggestion (a fresh chain) and refuses if
   * the suggestion isn't "sell a put" any more, or moved (another fund, strike or
     week than the one confirmed), or the cash no longer secures it;
   * more contracts than the suggestion sized, or the quote looks stale (mid more
-    than 15% from the model) or has no bid/ask;
+    than 15% BELOW the model — selling cheap) or has no bid/ask. A mid ABOVE the
+    model only warns: it favours the seller and the limit never goes below the floor;
   * an entry for that fund is already working.
 
 Price: SELL_TO_OPEN at the suggested limit (the mid), stepping one tick toward the
@@ -127,7 +128,7 @@ def validate(sug: dict, ticker: str, strike: float, expiration: str, contracts: 
     price = put.get("price") or {}
     if not price.get("target"):
         raise EntryRefused("No usable quote on that put right now.")
-    if price.get("model_warning"):
+    if price.get("model_blocks"):
         raise EntryRefused(price["model_warning"])
     chk = put.get("checks") or {}
     if chk.get("bid") is None or chk.get("ask") is None:
