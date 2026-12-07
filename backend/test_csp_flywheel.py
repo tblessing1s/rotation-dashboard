@@ -620,3 +620,17 @@ def test_a_red_fund_gets_the_low_put_on_a_green_market(monkeypatch):
     monkeypatch.setattr(data_handler, "get_daily", lambda t: rising)
     green, _bp, _err = cf.build_put("IWM", SPOT, LADDER_CHAIN, "weekly", "green", TODAY, 50000.0)
     assert green["put_light"]["used"] == "green" and green["strike"] > put["strike"]
+
+
+def test_model_fair_value_counts_a_dividend_before_expiry():
+    import csp_flywheel as cf
+    c = {"strike": 28.0, "bid": 0.55, "ask": 0.65, "volatility": 14.0}
+    today = date(2026, 12, 7)
+    plain = cf.entry_price(c, 28.0, 8, "SCHD", today=today)
+    with_div = cf.entry_price(c, 28.0, 8, "SCHD",
+                              {"ex_date": "2026-12-09", "amount": 0.26, "source": "provider"}, today)
+    assert plain["model_warning"] and plain["model_dividend"] is None
+    assert with_div["model"] > plain["model"] + 0.1
+    assert with_div["model_dividend"]["ex_date"] == "2026-12-09"
+    after = cf.entry_price(c, 28.0, 8, "SCHD", {"ex_date": "2026-12-20", "amount": 0.26}, today)
+    assert after["model_dividend"] is None and after["model"] == plain["model"]   # ex after expiry

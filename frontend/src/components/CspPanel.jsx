@@ -715,6 +715,7 @@ export default function CspPanel({ onOpenTicket, onChanged, onFirstCall }) {
                 <div className="text-[11px] text-slate-400">
                   Don't go below {usd2(put.price.floor)} · natural (bid) {usd2(put.price.natural)}
                   {put.price.model != null && ` · model fair value ${usd2(put.price.model)}`}
+                  {put.price.model_dividend && ` (counts the ${usd2(put.price.model_dividend.amount)} dividend, ex ${put.price.model_dividend.ex_date.slice(5)})`}
                 </div>
                 {put.price.model_warning && <div className="mt-1 text-[11px] text-amber-300">⚠️ {put.price.model_warning}</div>}
               </div>
