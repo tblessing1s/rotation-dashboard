@@ -163,3 +163,27 @@ def test_a_resolved_answer_still_holds_for_the_long_ttl(monkeypatch):
     weeklies._cache["AAPL"] = (ts - weeklies._UNKNOWN_TTL - 1, val)
     assert weeklies.has_weeklies("AAPL") is True
     assert probes == ["AAPL"], "a resolved answer expired on the unknown TTL"
+
+
+def test_holiday_thursday_weeklies_count_as_weeklies():
+    # Christmas and New Year's Day 2026/27 are Fridays: those weeklies expire Thursday.
+    assert weeklies._is_weekly(date(2026, 12, 24)) is True
+    assert weeklies._is_weekly(date(2026, 12, 31)) is True
+    assert weeklies._is_weekly(date(2026, 12, 14)) is True          # a Monday daily
+    assert weeklies._is_weekly(date(2026, 12, 18)) is False         # the monthly
+    assert weeklies._is_weekly(date(2025, 4, 17)) is False          # Good Friday 4/18/2025 was the 3rd Friday: monthly moved to Thursday
+
+
+def test_detect_true_when_the_only_weeklies_are_thursdays(monkeypatch):
+    _reset()
+    thursdays = [f - timedelta(days=1) for f in _fridays_ahead(5)]
+    thursdays = [t for t in thursdays if weeklies._is_weekly(t)]
+    monkeypatch.setattr(weeklies.schwab_api, "configured", lambda: True)
+    monkeypatch.setattr(weeklies.data_handler, "client",
+                        lambda: _FakeClient(_monthlies_in_window() + thursdays[:2]))
+    assert weeklies._detect("SCHD") is True
+
+
+def test_a_monthly_only_answer_is_rechecked_daily():
+    assert weeklies._ttl_for(False) <= 24 * 3600 < weeklies._ttl_for(True)
+    assert weeklies._ttl_for(None) == weeklies._UNKNOWN_TTL
