@@ -2115,9 +2115,11 @@ PUT_V2_IV_MIN_OBS = 200                 # daily IV readings needed before the ra
 
 
 # ---- Wheel-ready badge (wheel_ready.py, Fund Deck, display only) ------------
-WHEEL_SPREAD_MAX_PCT = 5.0        # bid–ask under 5% of the mid ...
-WHEEL_SPREAD_MAX_ABS = 0.05       # ... or a nickel or less (cheap options)
-WHEEL_MIN_OPEN_INTEREST = 500     # at the strike you'd sell
+WHEEL_SPREAD_MAX_PCT = 10.0       # bid–ask within 10% of the mid ...
+WHEEL_SPREAD_MAX_ABS = 0.10       # ... or a dime or less (cheap options)
+WHEEL_SPREAD_HOPELESS_X = 3.0     # wider than 3× that limit = "not for puts"
+WHEEL_MIN_OPEN_INTEREST = 500     # summed over the expiration's strikes within ±5% of the price
+WHEEL_OI_BAND_PCT = 5.0
 WHEEL_BLOCK_MAX_PCT = 30.0        # one contract ≤ 30% of investable cash
 WHEEL_IV_RANK_BAND = (30.0, 70.0) # elevated, not panicked
 WHEEL_CACHE_SECONDS = 1800        # chains are re-read at most every 30 min for the badge

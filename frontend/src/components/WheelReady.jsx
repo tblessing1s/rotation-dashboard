@@ -12,6 +12,8 @@ const VERDICT = {
   not_ready: { icon: "⚪", word: "Not yet", tone: "border-slate-500/50 bg-slate-800/60 text-slate-300" },
   not_for_puts: { icon: "🚫", word: "Not for puts", tone: "border-rose-500/50 bg-rose-900/30 text-rose-200" },
 };
+const MISS = { own: "not in deck", liquid: "thin options", block: "block size", trend: "trend",
+  premium: "premium", iv: "volatility", exdiv: "ex-dividend" };
 const MARK = { pass: "✅", fail: "❌", warn: "⚠️", unknown: "⚪" };
 
 export default function WheelReady({ wheel, className = "" }) {
@@ -19,7 +21,7 @@ export default function WheelReady({ wheel, className = "" }) {
   if (!wheel) return null;
   const v = VERDICT[wheel.verdict] || VERDICT.not_ready;
   const extra = wheel.verdict === "wait" ? " (trend)"
-    : wheel.verdict === "almost" && wheel.misses?.length ? ` (${wheel.misses[0]})` : "";
+    : wheel.verdict === "almost" && wheel.misses?.length ? ` (${MISS[wheel.misses[0]] || wheel.misses[0]})` : "";
   const tp = wheel.target_put;
   return (
     <>

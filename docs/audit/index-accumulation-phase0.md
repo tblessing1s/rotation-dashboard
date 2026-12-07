@@ -2287,11 +2287,13 @@ open points:
 `wheel_ready.py` scores each deck fund on seven tests for starting the wheel with
 a cash-secured put, measured on the v2 target put (5–9 days out, |delta| at the
 middle of the light's band): own it (in the deck); liquid weekly options
-(bid–ask ≤ max(5% of mid, $0.05), open interest ≥ 500); one block's collateral
+(bid–ask ≤ max(10% of mid, $0.10); open interest ≥ 500 summed over the
+expiration's strikes within ±5% of the price; a put with no live bid reads unknown); one block's collateral
 ≤ 30% of investable cash (spendable + set aside); trend (fund light green/yellow
 and price above its 200-day); premium ≥ the 0.25%/week minimum; IV rank 30–70
 (unknown until enough history); no ex-dividend date before the expiry. Verdict:
-**not for puts** if liquidity fails, **wait** if trend fails, **ready** with no
+**not for puts** only with no weekly options or a spread over 3× the limit
+(a thin market is an ordinary miss), **wait** if trend fails, **ready** with no
 misses, **almost** with one, else **not yet**. Unknowns are not scored. Thresholds
 are the `WHEEL_*` config constants. Zero authority: the Seed bed's suggestions are
 unchanged.
