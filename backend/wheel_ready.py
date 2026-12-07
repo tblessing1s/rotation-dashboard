@@ -3,7 +3,8 @@ the wheel on? Seven tests, scored on live data. DISPLAY ONLY: zero authority, it
 never changes which fund gets the next block or what the Seed bed suggests.
 
   1. own      it's in your deck (a fund you chose to hold)
-  2. liquid   weekly expirations, bid–ask ≤ max(5% of mid, $0.05), open interest ≥ 500
+  2. liquid   bid–ask on the target put ≤ max(10% of mid, $0.10); open interest ≥ 500
+              summed over that expiration's strikes within ±5% of the price
   3. block    one contract (strike × 100) ≤ 30% of investable cash
   4. trend    fund light green/yellow and price above its 200-day average
   5. premium  time value ≥ 0.25% of the strike per week at the target strike
@@ -13,7 +14,9 @@ never changes which fund gets the next block or what the Seed bed suggests.
 The "target strike" is the put nearest the middle of the fund's light's v2 delta
 band on the 5–9 day expiration. Verdicts: READY (every scored test passes),
 ALMOST (one non-structural miss), WAIT (trend fails — fine fund, wrong time),
-NOT_FOR_PUTS (liquidity fails — buy the shares instead).
+NOT_FOR_PUTS (no weekly options, or a spread over 3× the limit — buy the shares
+instead). A merely thin market is an ordinary miss. A put with no live bid reads
+"unknown", never a fail.
 """
 from __future__ import annotations
 
@@ -65,23 +68,38 @@ def assess(*, ticker: str, in_deck: bool, spot: float | None, contracts: list[di
     color = (light or {}).get("color")
     put = target_put(contracts or [], spot, color, today) if (spot and contracts) else None
 
-    # 2. Liquidity
+    # 2. Liquidity — the spread on the put you'd sell, and open interest summed
+    # near the money at that expiration (a single strike a week out rarely has
+    # much yet, even on SPY). A quote with no bid reads "unknown", not a fail.
+    hopeless = False
     if weekly is False:
+        hopeless = True
         checks.append(_check("liquid", "fail", "No weekly options — buy the shares directly instead."))
     elif put is None:
         checks.append(_check("liquid", "unknown", "No option chain read yet."))
+    elif not put.get("bid") or float(put["bid"]) <= 0 or float(put["ask"]) < float(put["bid"]):
+        checks.append(_check("liquid", "unknown",
+                             f"{float(put['strike']):g} put has no live bid right now — reads again when the market quotes it."))
     else:
         bid, ask = float(put["bid"]), float(put["ask"])
-        mid = (bid + ask) / 2 if ask >= bid else None
+        mid = (bid + ask) / 2
         spread = ask - bid
-        sp_pct = spread / mid * 100 if mid else None
-        oi = put.get("open_interest")
-        ok_spread = mid and (spread <= config.WHEEL_SPREAD_MAX_ABS + 1e-9
-                             or sp_pct <= config.WHEEL_SPREAD_MAX_PCT + 1e-9)
+        sp_pct = spread / mid * 100
+        limit = max(config.WHEEL_SPREAD_MAX_ABS, mid * config.WHEEL_SPREAD_MAX_PCT / 100)
+        ok_spread = spread <= limit + 1e-9
+        hopeless = spread > limit * config.WHEEL_SPREAD_HOPELESS_X + 1e-9
+        band = float(spot) * config.WHEEL_OI_BAND_PCT / 100
+        ois = [c.get("open_interest") for c in (contracts or [])
+               if c.get("expiration") == put["expiration"] and c.get("strike") is not None
+               and abs(float(c["strike"]) - float(spot)) <= band]
+        known = [float(x) for x in ois if x is not None]
+        oi = sum(known) if known else None
         ok_oi = oi is None or oi >= config.WHEEL_MIN_OPEN_INTEREST
-        detail = (f"{float(put['strike']):g} put: ${bid:.2f} × ${ask:.2f}"
-                  + (f" ({sp_pct:.0f}% of mid)" if sp_pct is not None else "")
-                  + (f", open interest {int(oi):,}" if oi is not None else ""))
+        detail = (f"{float(put['strike']):g} put: ${bid:.2f} × ${ask:.2f} — spread ${spread:.2f} "
+                  f"({sp_pct:.0f}% of mid; ≤ ${limit:.2f} wanted)"
+                  + (f"; open interest near the money {int(oi):,}" if oi is not None else ""))
+        if not ok_oi:
+            detail += f" (≥ {config.WHEEL_MIN_OPEN_INTEREST:,} wanted)"
         checks.append(_check("liquid", "pass" if (ok_spread and ok_oi) else "fail", detail))
 
     # 3. Block fits
@@ -138,13 +156,13 @@ def assess(*, ticker: str, in_deck: bool, spot: float | None, contracts: list[di
     passed = sum(1 for c in scored if c["status"] == "pass")
     misses = [c["key"] for c in scored if c["status"] in ("fail", "warn")]
     status = {c["key"]: c["status"] for c in checks}
-    if status["liquid"] == "fail":
+    if hopeless:
         verdict = "not_for_puts"
     elif status["trend"] == "fail":
         verdict = "wait"
     elif not misses and status["liquid"] == "pass":
         verdict = "ready"
-    elif len(misses) <= 1 and status["liquid"] == "pass":
+    elif len(misses) <= 1 and status["liquid"] != "unknown":
         verdict = "almost"
     else:
         verdict = "not_ready"

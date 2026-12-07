@@ -45,12 +45,32 @@ def test_a_liquid_rising_affordable_fund_is_ready():
     assert r["authority"] == "none"
 
 
-def test_wide_spread_or_no_weeklies_is_not_for_puts():
-    wide = _assess(contracts=_chain(bid=1.00, ask=2.26))
+def test_hopeless_spread_or_no_weeklies_is_not_for_puts():
+    wide = _assess(contracts=_chain(bid=1.00, ask=2.26))         # 220 put 1.90 x 3.16: way over $0.25
     assert wide["verdict"] == "not_for_puts"
     assert "of mid" in next(c for c in wide["checks"] if c["key"] == "liquid")["detail"]
     assert _assess(weekly=False)["verdict"] == "not_for_puts"
-    assert _assess(contracts=_chain(oi=40))["verdict"] == "not_for_puts"
+
+
+def test_a_dime_wide_dollar_put_still_passes():
+    # an EFA-style $1 put quoted a dime wide is normal, not a failure
+    r = _assess(contracts=[_c(220, EXP, 0.95, 1.05, 0.50, oi=300, dte=8),
+                           _c(219, EXP, 0.70, 0.80, 0.42, oi=300, dte=8)])
+    liq = next(c for c in r["checks"] if c["key"] == "liquid")
+    assert liq["status"] == "pass" and "near the money 600" in liq["detail"]
+
+
+def test_thin_market_is_a_miss_not_hopeless():
+    r = _assess(contracts=_chain(oi=40))                          # 3 strikes × 40 = 120 < 500
+    assert r["verdict"] == "almost" and r["misses"] == ["liquid"]
+    r = _assess(contracts=_chain(bid=1.60, ask=1.90))            # 220 put 2.50 x 2.80: 11% of mid
+    assert r["verdict"] == "almost"
+
+
+def test_no_live_bid_is_unknown():
+    r = _assess(contracts=[_c(220, EXP, 0.0, 2.10, 0.50, dte=8)])
+    liq = next(c for c in r["checks"] if c["key"] == "liquid")
+    assert liq["status"] == "unknown" and r["verdict"] != "not_for_puts"
 
 
 def test_a_falling_fund_is_wait():
