@@ -211,3 +211,5 @@ def test_after_the_roll_the_panel_shows_the_whole_campaign_cost_and_no_more_roll
     assert d["choices"][0]["cost_per_share"] == pytest.approx(camp["basis_if_assigned"], abs=0.01)
     assert "already used its roll" in d["why"] and "cost" in d["earlier_note"]
     assert row["levels"] is None or row["levels"].get("cost") == pytest.approx(camp["basis_if_assigned"], abs=0.01)
+    assert row["cushion"]["cost"] == pytest.approx(camp["basis_if_assigned"], abs=0.01)
+    assert row["cushion"]["zone"] == "between"

@@ -319,6 +319,37 @@ function rollConfirm(p, c) {
     + `When it fills, it's logged for you.`);
 }
 
+const CUSHION_STYLE = {
+  above: ["✅", "border-emerald-500/50 text-emerald-200"],
+  between: ["🛬", "border-sky-500/50 text-sky-200"],
+  under: ["⚠️", "border-rose-500/60 text-rose-200"],
+};
+
+// Zone + the gap between the fund's price and what the shares would cost if
+// assigned (whole campaign), net of a dividend that drops the price before expiry.
+function Cushion({ c }) {
+  if (!c) return null;
+  const [icon, cls] = CUSHION_STYLE[c.zone] || CUSHION_STYLE.between;
+  const gap = c.after_dividend ?? c.per_share;
+  const word = gap >= 0 ? "Cushion" : "Short by";
+  return (
+    <div className={`mt-1 rounded-md border-l-2 bg-slate-900/50 px-2 py-1 text-[11px] ${cls}`}>
+      <div className="font-bold">{icon} {c.label}</div>
+      <div className="text-slate-300">
+        {word} <b className="text-slate-100">{usd2(Math.abs(gap))}/share</b> ({fmt(Math.abs(c.pct), 1)}%) · {money(Math.abs(c.total))}
+        {" "}— price {usd2(c.spot)} vs your cost if assigned {usd2(c.cost)} (strike {fmt(c.strike, 2)})
+      </div>
+      {c.dividend && (
+        <div className="text-slate-400">
+          Counts the {usd2(c.dividend.amount)} dividend{c.dividend.estimated ? " (estimated)" : ""}: the price should drop by about that on
+          the ex-date {c.dividend.ex_date}, before this put expires — {usd2(c.per_share)}/share today.
+        </div>
+      )}
+      {c.thin && <div className="text-amber-300">Thin: a small dip puts the shares above what they're worth. Watch it into expiry.</div>}
+    </div>
+  );
+}
+
 function Decision({ d, p, roll, onRoll, onCancel, busy }) {
   if (!d) return null;
   const working = p?.roll_working;
@@ -471,6 +502,7 @@ export function PutProgress() {
                 <span>{p.spot != null ? `${p.ticker} ${usd2(p.spot)} · ${p.itm ? "in the money" : `${fmt(p.distance_pct, 1)}% above`}` : ""}</span>
               </div>
               <div className="mt-0.5 text-[11px] text-slate-500">{p.why}</div>
+              <Cushion c={p.cushion} />
               {p.lots?.length > 1 && (
                 <div className="mt-1 text-[11px] text-slate-400">
                   <b className="text-slate-300">{p.lots.length} fills combined</b> · average {usd2(p.premium_per_share)}/share:{" "}
