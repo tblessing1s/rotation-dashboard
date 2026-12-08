@@ -142,6 +142,85 @@ def _leg_from_transfer_item(item: dict) -> dict:
     return leg
 
 
+def transaction_fees(txn: dict, items: list | None = None) -> float:
+    """What Schwab charged on one trade transaction (commission + regulatory
+    fees), as a positive dollar figure. PURE.
+
+    Fee rows are ``transferItems`` carrying a ``feeType``; Schwab gives them a
+    CURRENCY instrument (or none) — the old filter skipped any item with an
+    assetType, so a live feed's fees read $0. When no fee rows are itemized, the
+    fee is the gap between the instrument legs' cash and the transaction's
+    ``netAmount`` (a sale nets less than its legs, a purchase costs more)."""
+    items = items if items is not None else (txn.get("transferItems") or txn.get("transactionItems") or [])
+    fee_rows = [it for it in items if (it.get("feeType") or "").strip()
+                and str((it.get("instrument") or {}).get("assetType") or "CURRENCY").upper() == "CURRENCY"]
+    if fee_rows:
+        return round(abs(sum(_num(it.get("cost"), 0.0) or 0.0 for it in fee_rows)), 2)
+    net = _num(txn.get("netAmount"))
+    legs = [it for it in items if str((it.get("instrument") or {}).get("assetType") or "").upper()
+            in ({"OPTION"} | _EQUITY_LIKE)]
+    if net is None or not legs or any(_num(it.get("cost")) is None for it in legs):
+        return 0.0
+    gap = round(sum(_num(it.get("cost"), 0.0) for it in legs) - net, 2)
+    return gap if 0 < gap < 100 else 0.0
+
+
+# ---------------------------------------------------------------------------
+# Fees on the app's own fills (Travis, 2026-12-09: "record the commission on
+# each fill"). The app books a fill from the ORDER status, which carries no fees;
+# the transactions feed does. Each put fill the app placed (tagged with its
+# broker order id) gets its share of that order's fees as an appended
+# txn_correction — the log is never rewritten.
+# ---------------------------------------------------------------------------
+FEE_ACTIONS = ("put_opened", "put_closed")
+
+
+def fee_corrections(feed: list, executions: list[dict]) -> list[dict]:
+    """txn_correction records setting each app-placed put fill's ``commission``
+    to its share of its Schwab order's fees: the order's fees ÷ the contracts on
+    all its legs, × the fill's contracts. ``executions`` is the CORRECTED view
+    (log.derived_executions), so a fill already carrying that figure is skipped —
+    idempotent. PURE."""
+    records, _errors = parse_feed(feed)
+    fees: dict[str, float] = {}
+    legs: dict[str, float] = {}
+    for r in records:
+        oid = r.get("order_id")
+        if not oid:
+            continue
+        fees[oid] = fees.get(oid, 0.0) + float(r.get("fees") or 0.0)
+        legs[oid] = legs.get(oid, 0.0) + sum(abs(float(l.get("amount") or 0)) for l in r["legs"]
+                                             if l.get("asset_type") == "OPTION")
+    out = []
+    for e in executions:
+        oid = str(e.get("broker_order_id") or "")
+        if e.get("action") not in FEE_ACTIONS or not oid or not fees.get(oid) or not legs.get(oid):
+            continue
+        n = int(e.get("contracts") or 0)
+        share = round(fees[oid] / legs[oid] * n, 2)
+        if n <= 0 or abs(float(e.get("commission") or 0) - share) < 0.005:
+            continue
+        out.append({"action": "txn_correction", "ticker": e.get("ticker"), "corrects": str(e.get("id")),
+                    "changes": {"commission": share}, "reason": f"Schwab fees on order {oid}",
+                    "source": "schwab_fees"})
+    return out
+
+
+def apply_fee_corrections(state: dict, feed: list) -> int:
+    """Append the fee corrections to ``state`` (already held under the store
+    lock by the caller). Returns how many fills were corrected."""
+    import logging_handler as log
+    corr = fee_corrections(feed, log.derived_executions(state))
+    for c in corr:
+        c.setdefault("id", log._next_exec_id(state))
+        c.setdefault("date", _utcnow())
+        c["live_transmitted"] = None
+        state.setdefault("executions", []).append(c)
+    if corr:
+        log.recompute_derived(state)
+    return len(corr)
+
+
 def parse_transaction(txn: dict) -> tuple[dict | None, str | None]:
     """Normalize one Schwab transaction. Returns ``(record, None)`` on success or
     ``(None, reason)`` when it is not an ingestable trade / cannot be understood.
@@ -184,8 +263,7 @@ def parse_transaction(txn: dict) -> tuple[dict | None, str | None]:
             return None, (f"transaction {txn_id} has an unrecognized instrument type "
                           f"({', '.join(unrecognized)}) — not ingested; needs a code fix")
         return None, None  # a TRADE with no option/equity leg (e.g. a pure fee row)
-    fees = sum(_num(it.get("cost"), 0.0) or 0.0 for it in items
-               if (it.get("feeType") or "").upper() and not (it.get("instrument") or {}).get("assetType"))
+    fees = transaction_fees(txn, items)
     return {
         "transaction_id": str(txn_id),
         "order_id": str(order_id) if order_id is not None else None,
@@ -982,6 +1060,14 @@ def _enrich_proposals_from_journal(report: dict) -> None:
                             f"{journal.get('stock_price_source') or 'order'})")
 
 
+def _safe_fees(state: dict, feed: list) -> int:
+    try:
+        return apply_fee_corrections(state, feed)
+    except Exception as e:  # noqa: BLE001 — fees never fail an ingestion run
+        logger.warning("fee corrections failed: %s", e)
+        return 0
+
+
 def run_ingestion(state: dict | None = None, persist: bool = True,
                   feed: list | None = None, lookback_days: int | None = None) -> dict:
     """Pull the Schwab transactions feed, classify it, and (by default) persist
@@ -1019,6 +1105,7 @@ def run_ingestion(state: dict | None = None, persist: bool = True,
         _enrich_proposals_from_journal(report)
         if persist:
             _persist_report(state, report)
+            report["fees_recorded"] = _safe_fees(state, feed)
         return report
 
     def _classify_and_persist(fresh: dict) -> dict:
@@ -1027,6 +1114,7 @@ def run_ingestion(state: dict | None = None, persist: bool = True,
         _enrich_proposals_from_journal(rep)
         if persist:
             _persist_report(fresh, rep)
+            rep["fees_recorded"] = _safe_fees(fresh, feed)
         return rep
 
     if persist:

@@ -369,6 +369,12 @@ function Decision({ d, p, roll, onRoll, onCancel, busy }) {
         <div className="mt-1 text-[11px] text-amber-300">Can't roll from here right now: {roll.blockers.join(" · ")}.</div>
       )}
       <div className="mt-1 text-[11px] text-slate-300">{d.why}</div>
+      {d.earlier_note && <div className="mt-0.5 text-[11px] text-slate-400">{d.earlier_note}</div>}
+      {d.roll_used && (
+        <div className="mt-0.5 text-[11px] text-amber-300">
+          This put already used its one roll, so there's no roll to place. Let it be assigned, then sell calls at or above your cost.
+        </div>
+      )}
       {d.dividend_note && <div className="mt-0.5 text-[11px] text-amber-300">{d.dividend_note}</div>}
       {d.loss?.note && <div className="mt-1 rounded-md bg-rose-950/40 p-1.5 text-[11px] text-rose-200">{d.loss.note}</div>}
       <div className="mt-0.5 text-[10px] text-slate-500">{d.note}</div>
