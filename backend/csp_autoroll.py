@@ -518,6 +518,51 @@ def _mid_of(c: dict) -> float | None:
     return cf._mid(c)
 
 
+CUSHION_THIN_PCT = 1.0          # a cushion under this % of the price reads "thin"
+
+
+def cushion(put: dict, spot: float | None, today: date, earlier: float = 0.0,
+            dividend: dict | None = None) -> dict | None:
+    """Which zone an open put is in and how far the fund's price sits above what
+    the shares would cost if assigned (strike − this put's premium − the
+    campaign's earlier puts, ``campaign_earlier``). PURE, display only.
+
+    * above   — the fund is over the strike: on track to expire;
+    * between — under the strike but over the cost: assignment buys below market;
+    * under   — under the cost: the shares would cost more than they're worth.
+    A dividend whose ex-date falls after today and on/before the expiration drops
+    the price by about its amount before expiry, so ``after_dividend`` shows the
+    cushion net of it (the zone uses that price)."""
+    if not spot:
+        return None
+    k = float(put.get("strike") or 0)
+    n = int(put.get("contracts") or 1)
+    if not k or not n:
+        return None
+    spot = float(spot)
+    cost = round(k - float(put.get("premium") or 0) / (100.0 * n) - float(earlier or 0), 4)
+    div = None
+    exp = str(put.get("expiration") or "")[:10]
+    if dividend and dividend.get("ex_date") and dividend.get("amount") and exp:
+        ex = str(dividend["ex_date"])[:10]
+        if today.isoformat() < ex <= exp:
+            div = {"ex_date": ex, "amount": round(float(dividend["amount"]), 4),
+                   "estimated": dividend.get("source") == "estimated"}
+    eff = spot - (div["amount"] if div else 0.0)
+    per = round(spot - cost, 4)
+    after = round(eff - cost, 4) if div else None
+    use = after if div else per
+    zone = "above" if eff >= k else ("between" if use >= 0 else "under")
+    pct = round(use / spot * 100.0, 2)
+    label = {"above": "Above the strike — on track to expire",
+             "between": "Assignment would buy below market",
+             "under": "Under your cost — the shares would cost more than they're worth"}[zone]
+    return {"zone": zone, "label": label, "cost": round(cost, 2), "strike": k, "spot": round(spot, 2),
+            "per_share": round(per, 2), "after_dividend": round(after, 2) if after is not None else None,
+            "pct": pct, "total": round(use * 100 * n, 2), "dividend": div,
+            "thin": zone != "under" and pct < CUSHION_THIN_PCT}
+
+
 def campaign_earlier(camp: dict | None, open_contracts: int | None = None) -> float:
     """Per share of the open puts: what the campaign's EARLIER puts netted —
     premium − fees − buy-back debits of closed/expired legs, less the open legs'
@@ -544,6 +589,14 @@ def _levels(ticker: str, spot, put: dict, cost: float | None = None) -> dict | N
             n = int(put.get("contracts") or 1)
             cost = float(put["strike"]) - float(put.get("premium") or 0) / (100.0 * n)
         return cf.ma_levels(data_handler.get_daily(ticker), spot, cost=cost)
+    except Exception:  # noqa: BLE001 — display only
+        return None
+
+
+def _dividend(ticker: str) -> dict | None:
+    try:
+        import index_roll_rules
+        return index_roll_rules.dividend_for(ticker)
     except Exception:  # noqa: BLE001 — display only
         return None
 
@@ -640,6 +693,7 @@ def progress(state: dict | None = None, now: datetime | None = None, fetch=None)
                 float(put["strike"]) - float(put.get("premium") or 0) / (100.0 * int(put.get("contracts") or 1)) - earlier)
         row["levels"] = _levels(t, spot, put, cost=cost)
         row["earlier_per_share"] = earlier
+        row["cushion"] = cushion(put, spot, now.date(), earlier, extra.get("dividend") or _dividend(t))
         row["fund_light"] = cf.fund_light_for(t)
         if len(put.get("lots") or []) > 1:
             row["lots"] = sorted(put["lots"], key=lambda x: str(x.get("opened") or ""))

@@ -435,3 +435,21 @@ def test_campaign_earlier():
                      {"outcome": "open", "contracts": 3, "premium": 549.0, "commission": 1.0}]}
     assert ar.campaign_earlier(camp) == pytest.approx((186 - 2 - 492 - 1) / 300, abs=1e-4)
     assert ar.campaign_earlier(None) == 0.0
+
+
+def test_cushion_zones_and_dividend():
+    put = {"strike": 58.5, "expiration": "2026-12-18", "contracts": 3, "premium": 549.0}
+    today = date(2026, 12, 8)
+    c = ar.cushion(put, 58.32, today, earlier=-1.02)
+    assert c["zone"] == "between" and c["cost"] == pytest.approx(57.69)
+    assert c["per_share"] == pytest.approx(0.63) and c["total"] == pytest.approx(189.0) and c["thin"] is False
+    div = {"ex_date": "2026-12-14", "amount": 0.35, "source": "provider"}
+    d = ar.cushion(put, 58.32, today, earlier=-1.02, dividend=div)
+    assert d["after_dividend"] == pytest.approx(0.28) and d["thin"] and d["dividend"]["amount"] == 0.35
+    assert d["total"] == pytest.approx(84.0)
+    # an ex-date after expiry doesn't drop the price before it
+    assert ar.cushion(put, 58.32, today, -1.02, {"ex_date": "2026-12-21", "amount": 0.35})["dividend"] is None
+    assert ar.cushion(put, 59.0, today)["zone"] == "above"
+    u = ar.cushion(put, 57.0, today, earlier=-1.02)
+    assert u["zone"] == "under" and u["per_share"] == pytest.approx(-0.69) and not u["thin"]
+    assert ar.cushion(put, None, today) is None
