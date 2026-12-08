@@ -415,3 +415,23 @@ def test_same_strike_and_expiry_puts_show_as_one_averaged_position():
     row = ar.leg_progress(g, [], 58.9, TODAY, "EEM")
     assert row["premium_per_share"] == pytest.approx(0.6125)          # 245 / 400 shares
     assert out[1][1]["contracts"] == 1 and "lots" in out[1][1]
+
+
+def test_roll_or_assign_counts_the_earlier_puts_and_respects_a_used_roll():
+    chain = [_c(220, OLD_EXP, 4.00, 4.10, 0.9), _c(220, NEW_EXP, 4.60, 4.70, 0.75)]
+    d = ar.roll_or_assign(UW, chain, 216.0, TODAY, "IWM", earlier=-1.02)
+    kinds = {c["kind"]: c for c in d["choices"]}
+    assert kinds["assign"]["cost_per_share"] == pytest.approx(220 - 1.50 + 1.02)
+    assert kinds["roll_same"]["cost_per_share"] == pytest.approx(220 - 1.50 + 1.02 - 0.60, abs=0.011)
+    assert "−$1.02/share" in d["earlier_note"] and d["roll_used"] is False
+    used = ar.roll_or_assign(UW, chain, 216.0, TODAY, "IWM", earlier=-1.02, rolls_left=0)
+    assert [c["kind"] for c in used["choices"]] == ["assign"] and used["recommend"] == "assign"
+    assert used["roll_used"] is True and "already used its roll" in used["why"]
+    assert ar.roll_or_assign(UW, chain, 216.0, TODAY, "IWM")["earlier_note"] is None
+
+
+def test_campaign_earlier():
+    camp = {"puts": [{"outcome": "closed", "contracts": 3, "premium": 186.0, "commission": 2.0, "debit": 492.0},
+                     {"outcome": "open", "contracts": 3, "premium": 549.0, "commission": 1.0}]}
+    assert ar.campaign_earlier(camp) == pytest.approx((186 - 2 - 492 - 1) / 300, abs=1e-4)
+    assert ar.campaign_earlier(None) == 0.0

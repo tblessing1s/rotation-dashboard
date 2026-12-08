@@ -185,3 +185,29 @@ def test_refused_while_another_order_works_and_outside_hours(eem):
     import csp_entry
     with pytest.raises(csp_entry.EntryRefused, match="roll is working"):
         csp_entry.place("EEM", 58, NEW, 1, now=NOW, client=broker)
+
+
+def test_after_the_roll_the_panel_shows_the_whole_campaign_cost_and_no_more_rolls(eem):
+    import csp_autoroll as ar
+    broker = RollBroker()
+    rec = _place(broker)
+    broker.fill(rec["order_id"], 3, 1.64, 1.83)                 # bought back 1.64, sold 1.83
+    cr.run(NOW.replace(minute=1), client=broker)
+    camp = _camp()
+    earlier = ar.campaign_earlier(camp)
+    # The 59.5 puts: premium kept minus the $1.64 buy-back, per share of the open 58.5 put.
+    closed = [p for p in camp["puts"] if p["outcome"] != "open"]
+    want = (sum(p["premium"] - p["commission"] - p["debit"] for p in closed)) / 300
+    assert earlier == pytest.approx(want, abs=1e-4) and earlier < 0
+    assert 58.5 - 1.83 - earlier == pytest.approx(camp["basis_if_assigned"], abs=1e-3)
+
+    chain = [{"strike": 58.5, "expiration": NEW, "bid": 1.75, "ask": 1.83, "symbol": "x"},
+             {"strike": 58.5, "expiration": "2026-12-24", "bid": 2.05, "ask": 2.15, "symbol": "y"},
+             {"strike": 58.0, "expiration": "2026-12-24", "bid": 1.80, "ask": 1.90, "symbol": "z"}]
+    out = ar.progress(now=NOW, fetch=lambda t: (58.32, chain))
+    row = next(r for r in out["puts"] if r["ticker"] == "EEM")
+    d = row["decision"]
+    assert d["roll_used"] is True and [c["kind"] for c in d["choices"]] == ["assign"]
+    assert d["choices"][0]["cost_per_share"] == pytest.approx(camp["basis_if_assigned"], abs=0.01)
+    assert "already used its roll" in d["why"] and "cost" in d["earlier_note"]
+    assert row["levels"] is None or row["levels"].get("cost") == pytest.approx(camp["basis_if_assigned"], abs=0.01)

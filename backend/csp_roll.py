@@ -91,6 +91,9 @@ def validate(row: dict | None, new_strike: float, new_expiration: str, contracts
     chosen roll; raises RollRefused / RollMoved."""
     if not row:
         raise RollRefused("That put isn't open any more.")
+    if used >= config.PUT_DEFENSIVE_ROLLS_MAX:
+        raise RollRefused("This put already used its roll (one per put, then take assignment) — "
+                          "let it be assigned, or buy it back.")
     dec = row.get("decision")
     if not dec:
         raise RollMoved(f"The fund is back above the {row['strike']:g} strike — there's nothing to roll "
@@ -109,9 +112,6 @@ def validate(row: dict | None, new_strike: float, new_expiration: str, contracts
         raise RollRefused(f"It has to roll for at least a ${cf.MIN_ROLL_CREDIT:.2f} credit — never a debit.")
     if int(contracts or 0) != int(row.get("contracts") or 0):
         raise RollRefused(f"Roll all {row.get('contracts')} contracts together — the whole position goes on one order.")
-    if used >= config.PUT_DEFENSIVE_ROLLS_MAX:
-        raise RollRefused("This put already used its roll (one per put, then take assignment) — "
-                          "let it be assigned, or buy it back.")
     return choice
 
 

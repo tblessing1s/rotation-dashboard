@@ -271,7 +271,8 @@ def _fill_prices(order: dict, rec: dict) -> tuple[float, float | None]:
 
 def leg_progress(put: dict, contracts: list[dict], spot: float | None, today: date,
                  ticker: str = "", monthly: bool = False, buy_price: float | None = None,
-                 dividend: dict | None = None) -> dict:
+                 dividend: dict | None = None, earlier: float = 0.0,
+                 rolls_left: int | None = None) -> dict:
     """How far one open flywheel put is toward the auto-roll point. PURE.
 
     Captured is measured exactly as the auto-roll measures it — against the ASK
@@ -309,7 +310,8 @@ def leg_progress(put: dict, contracts: list[dict], spot: float | None, today: da
                 "roll_at_ask": round(prem_ps * (1 - CAPTURE_PCT / 100.0), 4)})
     if spot and float(spot) < out["strike"]:
         out["decision"] = roll_or_assign(put, contracts, float(spot), today, ticker, monthly=monthly,
-                                         buy_price=buy_price, dividend=dividend)
+                                         buy_price=buy_price, dividend=dividend, earlier=earlier,
+                                         rolls_left=rolls_left)
     if cap is not None and cap >= CAPTURE_PCT:
         out.update(status="ready", why=f"{cap:.0f}% captured — at the {CAPTURE_PCT:.0f}% roll point.")
     elif cap is not None and cap < 0:
@@ -334,7 +336,8 @@ DEEP_LOSS_PCT = 5.0            # the shares would cost this much over today's pr
 
 def roll_or_assign(put: dict, contracts: list[dict], spot: float, today: date, ticker: str = "",
                    monthly: bool = False, buy_price: float | None = None,
-                   dividend: dict | None = None) -> dict | None:
+                   dividend: dict | None = None, earlier: float = 0.0,
+                   rolls_left: int | None = None) -> dict | None:
     """For a put the fund has fallen through (spot below the strike): compare what
     the 100 shares would really cost — strike minus the premium you've collected —
     if you let it be assigned now, vs rolling it to next week at the same strike or
@@ -348,14 +351,22 @@ def roll_or_assign(put: dict, contracts: list[dict], spot: float, today: date, t
                   least $0.05 credit — new strike − premium − credit; frees cash.
     Recommends the cheapest roll only when it beats assignment by at least
     max(ROLL_EDGE_MIN, ROLL_EDGE_PCT% of the strike) per share; otherwise
-    assignment (the shares are the goal)."""
+    assignment (the shares are the goal).
+
+    ``earlier`` is what the campaign's EARLIER puts netted per share of this put
+    (premium − fees − buy-backs; negative after a roll that cost more to close
+    than it brought in — ``campaign_earlier``), so every cost here is the whole
+    campaign's, not just this put's. ``rolls_left`` 0 (the put already used its
+    roll, config.PUT_DEFENSIVE_ROLLS_MAX) leaves assignment as the only choice."""
     k = float(put.get("strike") or 0)
     if not spot or not k or float(spot) >= k:
         return None
     spot = float(spot)
     n = int(put.get("contracts") or 1)
-    prem_ps = float(put.get("premium") or 0) / (100.0 * n)
+    earlier = float(earlier or 0.0)
+    prem_ps = float(put.get("premium") or 0) / (100.0 * n) + earlier
     exp = str(put.get("expiration") or "")[:10]
+    no_roll = rolls_left is not None and rolls_left <= 0
     old = next((c for c in contracts or [] if str(c.get("expiration"))[:10] == exp
                 and abs(float(c.get("strike") or 0) - k) < 1e-6), None)
     nxt = next_expiration(contracts or [], exp, monthly) if exp else None
@@ -378,7 +389,7 @@ def roll_or_assign(put: dict, contracts: list[dict], spot: float, today: date, t
                 "vs_market": round(assign_cost - spot, 4),
                 "label": f"Let it be assigned at {k:g}"}]
     rolls = []
-    if old is not None and nxt:
+    if old is not None and nxt and not no_roll:
         for c in contracts:
             if str(c.get("expiration"))[:10] != nxt[:10]:
                 continue
@@ -399,7 +410,7 @@ def roll_or_assign(put: dict, contracts: list[dict], spot: float, today: date, t
     # Down AND out: later expirations hold more time value, so they can reach a
     # lower strike for a credit. Keep the one that gets the shares cheapest.
     out_rolls = []
-    if old is not None and exp:
+    if old is not None and exp and not no_roll:
         exp_d = date.fromisoformat(exp)
         later = sorted({str(c.get("expiration"))[:10] for c in contracts or [] if c.get("expiration")})
         for e in later:
@@ -454,7 +465,10 @@ def roll_or_assign(put: dict, contracts: list[dict], spot: float, today: date, t
                f"(${assign_cost:.2f}), for {wk} more week{'s' if wk != 1 else ''} with the cash tied up.")
     else:
         pick = choices[0]
-        if not rolls:
+        if no_roll:
+            why = (f"This put already used its roll (one per put), so let it be assigned: 100 shares at {k:g}, "
+                   f"${assign_cost:.2f} after all the premium in this campaign.")
+        elif not rolls:
             why = (f"No roll to next week pays a credit, so let it be assigned: 100 shares at {k:g}, "
                    f"${assign_cost:.2f} after the premium.")
         else:
@@ -486,8 +500,14 @@ def roll_or_assign(put: dict, contracts: list[dict], spot: float, today: date, t
                 f"recommended price — the same money, a fresh start. If you take the shares, the "
                 f"covered calls stay at or above your cost, so they pay you while you wait for a recovery "
                 f"(broad index funds have recovered from drops before, but not on a schedule).")
+    earlier_note = None
+    if abs(earlier) >= 0.005:
+        earlier_note = (f"Costs include your earlier puts on this fund since the campaign began: "
+                        + (f"+${earlier:.2f}/share of premium they kept." if earlier > 0 else
+                           f"−${-earlier:.2f}/share they cost (buying back for more than they were sold for)."))
     return {"recommend": pick["kind"], "why": why, "choices": choices, "dividend_note": div_note,
-            "loss": loss,
+            "loss": loss, "earlier_per_share": round(earlier, 4), "earlier_note": earlier_note,
+            "roll_used": no_roll,
             "edge_per_share": round(edge, 2), "spot": spot, "next_expiration": nxt[:10] if nxt else None,
             "note": ("Auto-roll never rolls a losing put. A roll here goes only on your tap (\"Roll at "
                      "Schwab\"): buy to close this put and sell the new one in ONE order for a net credit — "
@@ -496,6 +516,24 @@ def roll_or_assign(put: dict, contracts: list[dict], spot: float, today: date, t
 
 def _mid_of(c: dict) -> float | None:
     return cf._mid(c)
+
+
+def campaign_earlier(camp: dict | None, open_contracts: int | None = None) -> float:
+    """Per share of the open puts: what the campaign's EARLIER puts netted —
+    premium − fees − buy-back debits of closed/expired legs, less the open legs'
+    fees (their premium is counted on the put itself). PURE. With one open put
+    this makes strike − its premium − earlier == the campaign's basis_if_assigned."""
+    if not camp:
+        return 0.0
+    legs = camp.get("puts") or []
+    shut = [p for p in legs if p.get("outcome") != "open"]
+    live = [p for p in legs if p.get("outcome") == "open"]
+    n = open_contracts if open_contracts is not None else sum(int(p.get("contracts") or 0) for p in live)
+    if not n:
+        return 0.0
+    net = (sum(float(p.get("premium") or 0) - float(p.get("commission") or 0) - float(p.get("debit") or 0)
+               for p in shut) - sum(float(p.get("commission") or 0) for p in live))
+    return round(net / (100.0 * n), 4)
 
 
 def _levels(ticker: str, spot, put: dict, cost: float | None = None) -> dict | None:
@@ -569,10 +607,13 @@ def progress(state: dict | None = None, now: datetime | None = None, fetch=None)
     state = state if state is not None else log.load_state()
     fetch = fetch or cf._fetch_chain
     tickers = {f["ticker"] for g in fund_deck.fund_sets(state) for f in g["funds"]}
-    camps = cf.campaigns(log.derived_executions(state), tickers)
+    execs = log.derived_executions(state)
+    camps = cf.campaigns(execs, tickers)
     working = _orders(state)
+    import config
     import csp_roll
     op_rolls = csp_roll._orders(state)
+    open_camp = {c["ticker"]: c for c in camps if c.get("status") == "open"}
     st = status(state)
     chains, puts = {}, []
     legs = group_legs([(c["ticker"], p) for c in camps for p in cf.open_legs(c)])
@@ -584,14 +625,21 @@ def progress(state: dict | None = None, now: datetime | None = None, fetch=None)
                 logger.warning("put progress: %s chain unavailable: %s", t, e)
                 chains[t] = (None, [])
         spot, contracts = chains[t]
-        extra = {}
+        camp = open_camp.get(t)
+        earlier = campaign_earlier(camp)
+        extra = {"earlier": earlier}
         if spot and float(spot) < float(put["strike"]):
-            extra = _decision_inputs(t, float(spot))
+            extra.update(_decision_inputs(t, float(spot)))
+            used = csp_roll.rolls_used(execs, t, (camp or {}).get("started"))
+            extra["rolls_left"] = max(0, config.PUT_DEFENSIVE_ROLLS_MAX - used)
         row = leg_progress(put, contracts, spot, now.date(), t, **extra)
         # One cost on the card: the roll check's when there is one (it nets a dividend you'd collect).
         assign = next((c for c in ((row.get("decision") or {}).get("choices") or [])
                        if c["kind"] == "assign"), None)
-        row["levels"] = _levels(t, spot, put, cost=assign["cost_per_share"] if assign else None)
+        cost = (assign["cost_per_share"] if assign else
+                float(put["strike"]) - float(put.get("premium") or 0) / (100.0 * int(put.get("contracts") or 1)) - earlier)
+        row["levels"] = _levels(t, spot, put, cost=cost)
+        row["earlier_per_share"] = earlier
         row["fund_light"] = cf.fund_light_for(t)
         if len(put.get("lots") or []) > 1:
             row["lots"] = sorted(put["lots"], key=lambda x: str(x.get("opened") or ""))
