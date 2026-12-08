@@ -391,7 +391,7 @@ def roll_or_assign(put: dict, contracts: list[dict], spot: float, today: date, t
             cost = round(k2 - prem_ps - pr["target"], 4)
             rolls.append({"kind": "roll_same" if abs(k2 - k) < 1e-6 else "roll_down",
                           "strike": k2, "expiration": nxt[:10], "credit": pr["target"],
-                          "floor": pr["floor"], "natural": pr.get("natural"),
+                          "floor": pr["floor"], "natural": pr.get("natural"), "tick": pr.get("tick"),
                           "cost_per_share": cost, "vs_market": round(cost - spot, 4),
                           "frees_cash": round((k - k2) * 100 * n, 2),
                           "label": (f"Roll to next week's {k2:g}" if abs(k2 - k) < 1e-6
@@ -422,6 +422,7 @@ def roll_or_assign(put: dict, contracts: list[dict], spot: float, today: date, t
                 cost = round(k2 - prem_ps - pr["target"], 4)
                 out_rolls.append({"kind": "roll_out", "strike": k2, "expiration": e, "weeks": weeks,
                                   "credit": pr["target"], "floor": pr["floor"], "natural": pr.get("natural"),
+                                  "tick": pr.get("tick"),
                                   "cost_per_share": cost, "vs_market": round(cost - spot, 4),
                                   "frees_cash": round((k - k2) * 100 * n, 2),
                                   "label": f"Roll down and out to {k2:g} ({e}, {weeks} wk)"})
@@ -488,9 +489,9 @@ def roll_or_assign(put: dict, contracts: list[dict], spot: float, today: date, t
     return {"recommend": pick["kind"], "why": why, "choices": choices, "dividend_note": div_note,
             "loss": loss,
             "edge_per_share": round(edge, 2), "spot": spot, "next_expiration": nxt[:10] if nxt else None,
-            "note": ("Advice only. Rolling is a manual order at Schwab (auto-roll never rolls a losing put): "
-                     "buy to close this put and sell next week's in ONE order for a net credit. Decide on "
-                     "expiration day — the numbers move with the fund.")}
+            "note": ("Auto-roll never rolls a losing put. A roll here goes only on your tap (\"Roll at "
+                     "Schwab\"): buy to close this put and sell the new one in ONE order for a net credit — "
+                     "never a debit, one roll per put. The numbers move with the fund.")}
 
 
 def _mid_of(c: dict) -> float | None:
@@ -570,6 +571,8 @@ def progress(state: dict | None = None, now: datetime | None = None, fetch=None)
     tickers = {f["ticker"] for g in fund_deck.fund_sets(state) for f in g["funds"]}
     camps = cf.campaigns(log.derived_executions(state), tickers)
     working = _orders(state)
+    import csp_roll
+    op_rolls = csp_roll._orders(state)
     st = status(state)
     chains, puts = {}, []
     legs = group_legs([(c["ticker"], p) for c in camps for p in cf.open_legs(c)])
@@ -596,6 +599,12 @@ def progress(state: dict | None = None, now: datetime | None = None, fetch=None)
         if key in working:
             w = working[key]
             row.update(status="rolling", why=f"Auto-roll order working ({w.get('kind')}) at ${float(w.get('limit') or 0):.2f}.")
+        mine = next((r for r in op_rolls.values() if r["ticker"] == t and abs(r["old"]["strike"] - float(put["strike"])) < 1e-6
+                     and r["old"]["expiration"] == str(put["expiration"])[:10]), None)
+        if mine:
+            row["roll_working"] = mine
+            row.update(status="rolling", why=(f"Your roll to the {mine['new']['strike']:g} put ({mine['new']['expiration']}) "
+                                              f"is working at Schwab for a ${float(mine.get('limit') or 0):.2f} credit."))
         puts.append(row)
     puts.sort(key=lambda r: (str(r["expiration"]), r["ticker"], r["strike"]))
     tot_prem = sum(r["premium_total"] for r in puts)
@@ -685,6 +694,8 @@ def run(now: datetime | None = None, client=None) -> list[dict]:
     # 2. Open flywheel puts with no working order: roll / close at 80%.
     state = log.load_state()
     working = _orders(state)
+    import csp_roll
+    operator_rolls = {r["ticker"] for r in csp_roll._orders(state).values()}
     tickers = {f["ticker"] for g in fund_deck.fund_sets(state) for f in g["funds"]}
     camps = cf.campaigns(log.derived_executions(state), tickers)
     light = fund_deck.current_regime()
@@ -694,7 +705,7 @@ def run(now: datetime | None = None, client=None) -> list[dict]:
     chains = {}
     for c, put in ((c, p) for c in camps for p in cf.open_legs(c)):
         key = f"{c['ticker']}|{put['strike']:g}|{put['expiration']}"
-        if key in working or _cooling(state, key, now):
+        if key in working or _cooling(state, key, now) or c["ticker"] in operator_rolls:
             continue
         t = c["ticker"]
         try:

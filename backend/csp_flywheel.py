@@ -814,6 +814,17 @@ def campaigns(executions: list[dict], tickers: set[str] | None = None) -> list[d
                     and str(p["expiration"]) == str(e.get("expiration"))), None)
         if leg is None:
             continue
+        n_ev = int(e.get("contracts") or 0)
+        if a == "put_closed" and 0 < n_ev < leg["contracts"]:
+            # Part of a lot closed (a partly filled roll or buy-back): split it, so
+            # the rest stays open with its share of the premium.
+            frac = n_ev / leg["contracts"]
+            part = {**leg, "contracts": n_ev, "premium": round(leg["premium"] * frac, 2),
+                    "commission": round(leg["commission"] * frac, 2)}
+            leg.update(contracts=leg["contracts"] - n_ev, premium=round(leg["premium"] - part["premium"], 2),
+                       commission=round(leg["commission"] - part["commission"], 2))
+            camp["puts"].append(part)
+            leg = part
         leg["commission"] = round(leg["commission"] + float(e.get("commission") or 0), 2)
         if a == "put_closed":
             leg["debit"] = round(float(e.get("debit_total") or 0), 2)

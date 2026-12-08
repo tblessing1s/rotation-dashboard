@@ -615,6 +615,10 @@ export const api = {
     request("/api/index/csp/rules", { method: "POST", body: JSON.stringify({ version }) }),
   // Every open flywheel put and its progress toward the 80% roll point.
   cspProgress: () => request("/api/index/csp/progress"),
+  cspRoll: () => request("/api/index/csp/roll"),
+  placeCspRoll: (t) => request("/api/index/csp/roll", { method: "POST", body: JSON.stringify(t) }),
+  cancelCspRoll: (rollId) =>
+    request("/api/index/csp/roll/cancel", { method: "POST", body: JSON.stringify({ roll_id: rollId }) }),
   setCspAutoroll: (enabled) =>
     request("/api/index/csp/autoroll", { method: "POST", body: JSON.stringify({ enabled }) }),
   // The CSP flywheel's suggestion + put campaigns (suggestions only).

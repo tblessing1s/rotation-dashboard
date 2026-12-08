@@ -356,6 +356,53 @@ def api_index_csp_entry_cancel():
         return _err(e)
 
 
+@index_bp.route("/api/index/csp/roll", methods=["GET", "POST"])
+def api_index_csp_roll():
+    """"Roll at Schwab" for an under-water flywheel put (csp_roll.py). GET: whether
+    a tap can place now and the working rolls (each GET also checks them at Schwab
+    and books any fill). POST {ticker, strike, expiration, new_strike,
+    new_expiration, contracts}: the operator's confirmed tap — re-validated against
+    the put's current roll-or-assign offer, then placed as one credit order."""
+    try:
+        import csp_roll
+        if request.method == "POST":
+            body = request.get_json(silent=True) or {}
+            for k in ("ticker", "strike", "expiration", "new_strike", "new_expiration", "contracts"):
+                if body.get(k) in (None, ""):
+                    raise ValueError(f"missing {k}")
+            try:
+                rec = csp_roll.place(body["ticker"], float(body["strike"]), str(body["expiration"]),
+                                     float(body["new_strike"]), str(body["new_expiration"]),
+                                     int(body["contracts"]))
+            except csp_roll.RollMoved as e:
+                return _err(e, 409)
+            return jsonify({"placed": rec, **csp_roll.status()})
+        events = []
+        try:
+            events = csp_roll.run()
+        except Exception as e:  # noqa: BLE001 — a status read never fails on a poll error
+            events = [{"result": "error", "why": str(e)}]
+        return jsonify({**csp_roll.status(), "events": events})
+    except ValueError as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+@index_bp.route("/api/index/csp/roll/cancel", methods=["POST"])
+def api_index_csp_roll_cancel():
+    """Cancel a working roll ({roll_id}); a part that filled first is still booked."""
+    try:
+        import csp_roll
+        body = request.get_json(silent=True) or {}
+        csp_roll.cancel(str(body.get("roll_id") or ""))
+        return jsonify(csp_roll.status())
+    except ValueError as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
 @index_bp.route("/api/index/calls/ticket")
 def api_index_call_ticket():
     """The Farm's one-tap call: ?ticker=&kind=roll|first[&strike=&expiration=] ->

@@ -855,6 +855,13 @@ def _maybe_csp_autoroll(now: datetime) -> None:
                 logger.info("csp entry (%s): %s", _account_label(account_id), r)
         except Exception as e:  # noqa: BLE001
             logger.error("csp entry watch failed for account %s: %s", _account_label(account_id), e)
+        try:
+            # Under-water put rolls the operator tapped: book fills, walk the credit.
+            import csp_roll
+            for r in csp_roll.run(now):
+                logger.info("csp roll (%s): %s", _account_label(account_id), r)
+        except Exception as e:  # noqa: BLE001
+            logger.error("csp roll watch failed for account %s: %s", _account_label(account_id), e)
 
     for_each_account("csp auto-roll", one)
 

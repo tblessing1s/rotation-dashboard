@@ -2297,3 +2297,22 @@ and price above its 200-day); premium ≥ the 0.25%/week minimum; IV rank 30–7
 misses, **almost** with one, else **not yet**. Unknowns are not scored. Thresholds
 are the `WHEEL_*` config constants. Zero authority: the Seed bed's suggestions are
 unchanged.
+
+## Roll at Schwab (operator-placed roll of an under-water put)
+
+`csp_roll.py`. The Seed bed's roll-or-assign choices each get a "Roll at Schwab"
+button. The operator's confirmed tap is the only authority. The auto-roll still
+never rolls a losing put. The tap re-reads the put's row on a fresh chain and
+places the chosen roll as ONE two-leg NET_CREDIT order (buy to close + sell to
+open) at the mid-to-mid credit, stepping one tick toward the floor every 2
+minutes (3 steps, never under $0.05), then cancelling. Refused when: not
+index/live/connected or outside 9:45–15:45 ET; the put isn't open or under
+water; the roll isn't on offer any more (409); not the whole position; a higher
+strike; under a $0.05 credit; the campaign already used its roll
+(`PUT_DEFENSIVE_ROLLS_MAX` = 1, the Rules Spec's "one roll, then take
+assignment"); or an entry / auto-roll / roll order is working on the fund.
+Fills book automatically via `executor.book_flywheel_defensive_roll`: one
+put_closed per open lot (reason `closed_manual`, `roll_kind: "defensive"`) and
+one put_opened for the new put, all mode live with the broker order id. A
+partly filled roll books its part; `csp_flywheel.campaigns` splits a lot that
+closes only in part, so the rest stays open with its share of the premium.

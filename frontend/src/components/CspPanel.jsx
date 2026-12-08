@@ -305,8 +305,23 @@ export function MaLevels({ lv, compact = false }) {
 
 // Under water: roll it, or let it be assigned? Advice only — nothing trades.
 const DECISION_ICON = { assign: "📦", roll_same: "🔁", roll_down: "⬇️", roll_out: "↘️" };
-function Decision({ d }) {
+// "Roll at Schwab": the operator's confirmed tap sends the roll as ONE credit
+// order (csp_roll.py) — the whole position, same strike or lower, never under a
+// $0.05 credit, one roll per put — and its fill is logged automatically.
+function rollConfirm(p, c) {
+  return window.confirm(
+    `Place a REAL order at Schwab?\n\nRoll ${p.contracts} ${p.ticker} put${p.contracts > 1 ? "s" : ""} in ONE order:\n`
+    + `• Buy to close ${p.contracts} × ${p.strike} put (${p.expiration})\n`
+    + `• Sell to open ${p.contracts} × ${c.strike} put (${c.expiration})\n\n`
+    + `Net CREDIT limit ${usd2(c.credit)}/share (mid to mid). If it doesn't fill, the app lowers it one tick every `
+    + `2 minutes (3 times at most), never below ${usd2(c.floor ?? 0.05)}, then cancels. Never a debit.\n\n`
+    + `If assigned then, the shares cost ${usd2(c.cost_per_share)}. This uses the put's one roll — after it, the plan is assignment.\n`
+    + `When it fills, it's logged for you.`);
+}
+
+function Decision({ d, p, roll, onRoll, onCancel, busy }) {
   if (!d) return null;
+  const working = p?.roll_working;
   return (
     <div className="mt-1.5 rounded-lg border border-sky-500/40 bg-sky-950/30 p-2">
       <div className="text-[12px] font-bold text-sky-200">
@@ -326,9 +341,33 @@ function Decision({ d }) {
               {c.vs_market != null ? ` (${c.vs_market >= 0 ? "+" : "−"}${usd2(Math.abs(c.vs_market))} vs today's price)` : ""}</div>
             {c.credit != null && <div>Credit {usd2(c.credit)}{c.expiration ? ` · ${c.expiration}` : ""}</div>}
             {c.frees_cash > 0 && <div>Frees {money(c.frees_cash)} of cash</div>}
+            {c.kind !== "assign" && onRoll && !working && (
+              <button type="button" onClick={() => onRoll(p, c)} disabled={busy || !roll?.ready}
+                      className={`mt-1 w-full rounded-full px-2 py-1 text-[11px] font-bold disabled:opacity-50 ${c.best ? "bg-emerald-500 text-slate-950" : "border border-sky-400/60 text-sky-200"}`}>
+                {busy ? "Placing…" : `Roll at Schwab · ${usd2(c.credit)} credit`}
+              </button>
+            )}
           </div>
         ))}
       </div>
+      {working && (
+        <div className="mt-1 flex flex-wrap items-center justify-between gap-2 rounded-md border border-sky-500/50 bg-sky-950/40 px-2 py-1 text-[11px] text-sky-200">
+          <span>
+            ⏳ Rolling at Schwab: {working.ordered}× {fmt(working.old.strike, 2)}P → {fmt(working.new.strike, 2)}P {working.new.expiration} for
+            a {usd2(working.limit)} credit (step {working.steps + 1} of {(roll?.max_steps || 3) + 1})
+            {working.filled ? ` · ${working.filled} filled and logged` : ""}
+            {working.canceling ? " · repricing…" : working.user_cancel ? " · cancel queued" : ""}
+          </span>
+          {!working.user_cancel && onCancel && (
+            <button type="button" onClick={() => onCancel(working.roll_id)} disabled={busy}
+                    className="rounded-full border border-slate-600 px-2 py-0.5 text-slate-200 disabled:opacity-50">Cancel</button>
+          )}
+          {working.cancel_error && <div className="w-full text-amber-300">⚠️ {working.cancel_error}</div>}
+        </div>
+      )}
+      {roll && !roll.ready && !working && (
+        <div className="mt-1 text-[11px] text-amber-300">Can't roll from here right now: {roll.blockers.join(" · ")}.</div>
+      )}
       <div className="mt-1 text-[11px] text-slate-300">{d.why}</div>
       {d.dividend_note && <div className="mt-0.5 text-[11px] text-amber-300">{d.dividend_note}</div>}
       {d.loss?.note && <div className="mt-1 rounded-md bg-rose-950/40 p-1.5 text-[11px] text-rose-200">{d.loss.note}</div>}
@@ -340,14 +379,51 @@ function Decision({ d }) {
 export function PutProgress() {
   const [d, setD] = React.useState(null);
   const [err, setErr] = React.useState(null);
+  const [roll, setRoll] = React.useState(null);
+  const [rollBusy, setRollBusy] = React.useState(false);
+  const [rollMsg, setRollMsg] = React.useState(null);
+  const load = React.useCallback(() => api.cspProgress().then((x) => { setD(x); setErr(null); })
+    .catch((e) => setErr(e.message)), []);
   React.useEffect(() => {
-    let live = true;
-    const load = () => api.cspProgress().then((x) => { if (live) { setD(x); setErr(null); } })
-      .catch((e) => { if (live) setErr(e.message); });
     load();
     const id = setInterval(load, 60000);
-    return () => { live = false; clearInterval(id); };
-  }, []);
+    return () => clearInterval(id);
+  }, [load]);
+  const underWater = (d?.puts || []).some((p) => p.decision);
+  const prevRolls = React.useRef(0);
+  const loadRoll = React.useCallback(() => api.cspRoll().then((r) => {
+    const filled = (r.events || []).find((e) => e.result === "filled");
+    if (filled) setRollMsg(`✅ ${filled.ticker} put rolled — ${filled.contracts} contract${filled.contracts > 1 ? "s" : ""}, logged in your book.`);
+    const n = (r.orders || []).length;
+    if (prevRolls.current !== n) load();
+    prevRolls.current = n;
+    setRoll(r);
+  }).catch(() => {}), [load]);
+  React.useEffect(() => { if (underWater) loadRoll(); }, [underWater, loadRoll]);
+  React.useEffect(() => {
+    if (!(roll?.orders || []).length) return undefined;
+    const id = setInterval(loadRoll, 15000);
+    return () => clearInterval(id);
+  }, [(roll?.orders || []).length, loadRoll]);
+  const onRoll = async (p, c) => {
+    if (!rollConfirm(p, c)) return;
+    setRollBusy(true); setRollMsg(null);
+    try {
+      const r = await api.placeCspRoll({ ticker: p.ticker, strike: p.strike, expiration: p.expiration,
+                                         new_strike: c.strike, new_expiration: c.expiration, contracts: p.contracts });
+      prevRolls.current = (r.orders || []).length;
+      setRoll(r);
+      await load();
+    } catch (e) {
+      setRollMsg(`⚠️ ${e.message}`);
+      if (/on offer|back above|dropped/.test(e.message)) load();
+    } finally { setRollBusy(false); }
+  };
+  const onCancel = async (id) => {
+    setRollBusy(true);
+    try { setRoll(await api.cancelCspRoll(id)); await loadRoll(); } catch (e) { setRollMsg(`⚠️ ${e.message}`); }
+    finally { setRollBusy(false); }
+  };
   if (err && !d) return <div className="text-xs text-rose-300">Your puts: {err}</div>;
   if (!d || !d.puts.length) return null;
   const cap = d.capture_pct;
@@ -398,11 +474,12 @@ export function PutProgress() {
                 </div>
               )}
               <MaLevels lv={p.levels} compact />
-              <Decision d={p.decision} />
+              <Decision d={p.decision} p={p} roll={roll} onRoll={onRoll} onCancel={onCancel} busy={rollBusy} />
             </div>
           );
         })}
       </div>
+      {rollMsg && <div className={`mt-1 text-[11px] ${rollMsg.startsWith("✅") ? "text-emerald-300" : "text-rose-300"}`}>{rollMsg}</div>}
       <div className="mt-1 text-[11px] text-slate-500">
         Captured = what you sold it for minus what buying it back costs now (the ask), the same figure auto-roll uses.
         {d.auto_roll?.active ? " Auto-roll is on: it rolls on its own at the line." :

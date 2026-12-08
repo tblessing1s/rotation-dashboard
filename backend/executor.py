@@ -3413,7 +3413,7 @@ def _put_extras(payload: dict) -> dict:
         if fee < 0 or fee != fee:
             raise ValueError("commission can't be negative")
         out["commission"] = round(fee, 2)
-    for k in ("roll_id", "broker_order_id", "booked_by", "entry_id"):
+    for k in ("roll_id", "broker_order_id", "booked_by", "entry_id", "roll_kind"):
         v = str(payload.get(k) or "").strip()
         if v:
             out[k] = v[:80]
@@ -3453,6 +3453,46 @@ def book_flywheel_profit_take(ticker: str, old_strike: float, old_expiration: st
                               "source": "csp_autoroll", **common},
                              ticker, new["strike"], contracts, stock_price, mode="live")
     _heal_positions([ticker])
+    return {"closed": closed, "opened": opened}
+
+
+def book_flywheel_defensive_roll(ticker: str, old_strike: float, old_expiration: str, contracts: int,
+                                 debit_per_share: float, new_strike: float, new_expiration: str,
+                                 premium_per_share: float, order_id: str | None = None,
+                                 roll_id: str | None = None, lots: list[int] | None = None) -> dict:
+    """Book a FILLED operator roll of an under-water flywheel put (csp_roll placed
+    it after the operator confirmed, always for a net credit): one put_closed per
+    open fill (lot) at the old strike/expiration — newest first, the order
+    ``csp_flywheel.campaigns`` matches them in — then ONE put_opened for the new
+    put. All mode "live", tagged csp_flywheel with the broker order id, one roll id
+    and ``roll_kind: "defensive"`` (the one-roll-per-campaign rule counts those).
+    ``lots`` are the open fills' contract counts, newest first (the caller reads
+    them from the campaign — the decision path never imports the strategy layer).
+    Never places anything itself; the order already filled."""
+    stock_price, _src = _capture_price(ticker, None, at_order_time=False)
+    t = str(ticker).upper()
+    common = {"strategy": "csp_flywheel", "roll_id": roll_id, "broker_order_id": order_id,
+              "roll_kind": "defensive"}
+    left = int(contracts)
+    closed = []
+    for lot in lots or []:
+        if left <= 0:
+            break
+        n = min(left, int(lot or 0))
+        if n <= 0:
+            continue
+        closed.append(_put_closed({"reason": "closed_manual", "expiration": old_expiration,
+                                   "debit_per_share": debit_per_share, **common},
+                                  t, old_strike, n, stock_price, mode="live"))
+        left -= n
+    if left > 0:   # the log knew fewer lots than were filled — close the rest in one
+        closed.append(_put_closed({"reason": "closed_manual", "expiration": old_expiration,
+                                   "debit_per_share": debit_per_share, **common},
+                                  t, old_strike, left, stock_price, mode="live"))
+    opened = _put_opened({"expiration": new_expiration, "premium_per_share": premium_per_share,
+                          "source": "csp_roll", **common},
+                         t, new_strike, int(contracts), stock_price, mode="live")
+    _heal_positions([t])
     return {"closed": closed, "opened": opened}
 
 
@@ -3666,10 +3706,12 @@ def _put_closed(payload, ticker, strike, contracts, stock_price, mode="logged"):
     an unrecognized reason is rejected BEFORE anything is appended — the same
     discipline `_validate_exit_reason` applies to share exits.
 
-    There is deliberately NO roll path. A put roll is a DEBIT and a Martingale
-    structure: it converts a bounded mistake into an unbounded one by paying to
-    take on more downside in the same name. If the position needs defending,
-    CLOSE it. This is not an omission to be filled in later.
+    There is deliberately NO debit roll path. A put rolled for a DEBIT is a
+    Martingale structure: it converts a bounded mistake into an unbounded one by
+    paying to take on more downside in the same name. The only rolls booked here
+    are CREDIT rolls — the auto-roll's profit take (csp_autoroll) and the
+    operator's confirmed roll of an under-water put to the same or a LOWER strike
+    (csp_roll: never more contracts, never a debit, one per campaign).
     """
     import scan_verdict
     reason = (payload.get("reason") or "").strip()
