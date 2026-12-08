@@ -2113,6 +2113,12 @@ PUT_V2_IV_RANK_THRESHOLD = 50.0         # IV rank above this -> one row down (re
 PUT_V2_IV_STEPDOWN_ENABLED = False      # off until each fund has a year of IV history
 PUT_V2_IV_MIN_OBS = 200                 # daily IV readings needed before the rank is used
 
+# ---- Operator put roll ("Roll at Schwab", csp_roll.py) ------------------------
+# An under-water put's roll, placed only on the operator's confirmed tap: credit
+# only (≥ csp_flywheel.MIN_ROLL_CREDIT), same or lower strike, the whole position.
+# The Rules Spec's playbook allows ONE roll per put campaign before assignment.
+PUT_DEFENSIVE_ROLLS_MAX = 1
+
 
 # ---- Wheel-ready badge (wheel_ready.py, Fund Deck, display only) ------------
 WHEEL_SPREAD_MAX_PCT = 10.0       # bid–ask within 10% of the mid ...

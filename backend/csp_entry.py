@@ -151,6 +151,9 @@ def place(ticker: str, strike: float, expiration: str, contracts: int, now: date
     t = str(ticker).upper()
     if any(r["ticker"] == t for r in _orders(state).values()):
         raise EntryRefused(f"A {t} put entry is already working — wait for it or cancel it.")
+    import csp_roll
+    if any(r["ticker"] == t for r in csp_roll._orders(state).values()):
+        raise EntryRefused(f"A {t} put roll is working — wait for it to finish first.")
     # The tapped fund's chain is read fresh; the others may come from the short cache.
     fetch_chain = fetch_chain or (lambda x: cf._fetch_chain(x, fresh=str(x).upper() == t))
     sug = cf.suggest(state, today=now.date(), fetch_chain=fetch_chain)

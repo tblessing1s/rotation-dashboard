@@ -1,0 +1,187 @@
+"""csp_roll — "Roll at Schwab" for an under-water flywheel put (operator tap only)."""
+import os
+import sys
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+sys.path.insert(0, os.path.dirname(__file__))
+
+import pytest  # noqa: E402
+
+import csp_flywheel as cf  # noqa: E402
+import csp_roll as cr  # noqa: E402
+import logging_handler as log  # noqa: E402
+from test_csp_entry import live_book  # noqa: E402,F401
+
+ET = ZoneInfo("America/New_York")
+NOW = datetime(2026, 12, 8, 11, 0, tzinfo=ET)          # Tuesday
+OLD, NEW = "2026-12-11", "2026-12-18"
+SPOT = 57.94
+
+
+def _chain():
+    return [{"strike": 59.5, "expiration": OLD, "bid": 1.78, "ask": 1.86, "symbol": "EEM   261211P00059500"},
+            {"strike": 58.5, "expiration": NEW, "bid": 1.92, "ask": 2.00, "symbol": "EEM   261218P00058500"},
+            {"strike": 59.5, "expiration": NEW, "bid": 2.52, "ask": 2.62, "symbol": "EEM   261218P00059500"}]
+
+
+def _row(choices=None, contracts=3):
+    choices = choices if choices is not None else [
+        {"kind": "assign", "strike": 59.5, "expiration": OLD, "credit": None, "label": "Let it be assigned"},
+        {"kind": "roll_down", "strike": 58.5, "expiration": NEW, "credit": 0.14, "floor": 0.06,
+         "label": "Roll down to next week's 58.5"}]
+    return {"ticker": "EEM", "strike": 59.5, "expiration": OLD, "contracts": contracts,
+            "decision": {"choices": choices}}
+
+
+def _progress(row):
+    return lambda state, now, fetch: {"puts": [row] if row else []}
+
+
+class RollBroker:
+    def __init__(self):
+        self.placed, self.cancelled, self.status = [], [], {}
+
+    def place_order(self, account_hash, order):
+        oid = f"R{len(self.placed) + 1}"
+        self.placed.append((oid, order))
+        self.status[oid] = {"status": "WORKING", "price": order.get("price"), "filledQuantity": 0,
+                            "quantity": order["orderLegCollection"][0]["quantity"],
+                            "orderLegCollection": order["orderLegCollection"]}
+        return {"orderId": oid}
+
+    def get_order(self, account_hash, oid):
+        return self.status[oid]
+
+    def cancel_order(self, account_hash, oid):
+        self.cancelled.append(oid)
+        self.status[oid]["status"] = "CANCELED"
+        return {}
+
+    def fill(self, oid, qty, debit, prem):
+        s = self.status[oid]
+        s["filledQuantity"] = qty
+        s["orderActivityCollection"] = [{"executionLegs": [{"legId": 1, "quantity": qty, "price": debit},
+                                                           {"legId": 2, "quantity": qty, "price": prem}]}]
+        if qty == s["quantity"]:
+            s["status"] = "FILLED"
+
+
+@pytest.fixture
+def eem(live_book):  # noqa: F811
+    import executor
+    for prem in (0.64, 0.63, 0.59):                       # three 1-contract fills, as on the screen
+        executor.book_flywheel_put_opened("EEM", 59.5, OLD, 1, prem, order_id=f"E{prem}")
+    return live_book
+
+
+def _place(broker, row=None, **kw):
+    args = dict(ticker="EEM", strike=59.5, expiration=OLD, new_strike=58.5, new_expiration=NEW, contracts=3,
+                now=NOW, client=broker, fetch=lambda t: (SPOT, _chain()), progress=_progress(row or _row()))
+    args.update(kw)
+    return cr.place(**args)
+
+
+def _camp():
+    return next(c for c in cf.campaigns(log.derived_executions(log.load_state())) if c["ticker"] == "EEM")
+
+
+def test_validate_rules():
+    assert cr.validate(_row(), 58.5, NEW, 3, 0)["kind"] == "roll_down"
+    with pytest.raises(cr.RollMoved):
+        cr.validate(_row(), 58.0, "2026-12-24", 3, 0)                        # not on offer now
+    with pytest.raises(cr.RollMoved, match="back above"):
+        cr.validate({**_row(), "decision": None}, 58.5, NEW, 3, 0)
+    with pytest.raises(cr.RollRefused, match="all 3"):
+        cr.validate(_row(), 58.5, NEW, 2, 0)
+    with pytest.raises(cr.RollRefused, match="already used its roll"):
+        cr.validate(_row(), 58.5, NEW, 3, 1)
+    low = _row([{"kind": "roll_down", "strike": 58.5, "expiration": NEW, "credit": 0.03, "label": "x"}])
+    with pytest.raises(cr.RollRefused, match="never a debit"):
+        cr.validate(low, 58.5, NEW, 3, 0)
+    up = _row([{"kind": "roll_down", "strike": 60.5, "expiration": NEW, "credit": 0.5, "label": "x"}])
+    with pytest.raises(cr.RollRefused, match="same strike or lower"):
+        cr.validate(up, 60.5, NEW, 3, 0)
+    with pytest.raises(cr.RollRefused, match="isn't open"):
+        cr.validate(None, 58.5, NEW, 3, 0)
+
+
+def test_tap_sends_one_credit_order_and_the_fill_books_every_lot(eem):
+    broker = RollBroker()
+    rec = _place(broker)
+    oid, order = broker.placed[0]
+    legs = order["orderLegCollection"]
+    assert order["orderType"] == "NET_CREDIT" and float(order["price"]) == 0.14
+    assert [(l["instruction"], l["quantity"], l["instrument"]["symbol"]) for l in legs] == [
+        ("BUY_TO_CLOSE", 3, "EEM   261211P00059500"), ("SELL_TO_OPEN", 3, "EEM   261218P00058500")]
+    assert rec["order_id"] == oid and cr.status(now=NOW)["orders"][0]["roll_id"] == rec["roll_id"]
+    broker.fill(oid, 3, 1.83, 1.98)
+    out = cr.run(NOW.replace(minute=1), client=broker)
+    assert out[0]["result"] == "filled" and out[0]["contracts"] == 3
+    ex = log.load_state()["executions"]
+    closed = [e for e in ex if e["action"] == "put_closed"]
+    opened = [e for e in ex if e["action"] == "put_opened" and e.get("roll_kind") == "defensive"]
+    assert [e["contracts"] for e in closed] == [1, 1, 1] and all(e["debit_per_share"] == 1.83 for e in closed)
+    assert all(e["roll_kind"] == "defensive" and e["mode"] == "live" and e["roll_id"] == rec["roll_id"] for e in closed)
+    (o,) = opened
+    assert (o["strike"], o["expiration"], o["contracts"], o["premium_per_share"]) == (58.5, NEW, 3, 1.98)
+    camp = _camp()
+    assert [(p["strike"], p["contracts"]) for p in cf.open_legs(camp)] == [(58.5, 3)]
+    assert cr.status(now=NOW)["orders"] == []
+    # The campaign has used its one roll.
+    assert cr.rolls_used(log.derived_executions(log.load_state()), "EEM", camp["started"]) == 1
+
+
+def test_a_second_roll_in_the_same_campaign_is_refused(eem):
+    broker = RollBroker()
+    rec = _place(broker)
+    broker.fill(rec["order_id"], 3, 1.83, 1.98)
+    cr.run(NOW.replace(minute=1), client=broker)
+    row = {**_row(), "strike": 58.5, "expiration": NEW,
+           "decision": {"choices": [{"kind": "roll_down", "strike": 57.5, "expiration": "2026-12-24",
+                                     "credit": 0.1, "label": "x"}]}}
+    with pytest.raises(cr.RollRefused, match="already used its roll"):
+        _place(broker, row=row, strike=58.5, expiration=NEW, new_strike=57.5, new_expiration="2026-12-24")
+
+
+def test_partial_fill_books_its_part_then_steps_the_rest(eem):
+    broker = RollBroker()
+    rec = _place(broker)
+    oid = rec["order_id"]
+    broker.fill(oid, 2, 1.83, 1.98)
+    cr.run(NOW.replace(minute=1), client=broker)
+    cr.run(NOW.replace(minute=1, second=20), client=broker)            # same fill seen again
+    camp = _camp()
+    assert sorted((p["strike"], p["contracts"]) for p in cf.open_legs(camp)) == [(58.5, 2), (59.5, 1)]
+    cr.run(NOW.replace(minute=2), client=broker)                       # cancel the rest
+    cr.run(NOW.replace(minute=2, second=30), client=broker)            # re-place 1 a tick lower
+    oid2, order2 = broker.placed[1]
+    assert order2["orderLegCollection"][0]["quantity"] == 1 and float(order2["price"]) == 0.13
+    broker.fill(oid2, 1, 1.80, 1.93)
+    out = cr.run(NOW.replace(minute=3), client=broker)
+    assert out[0]["result"] == "filled" and out[0]["contracts"] == 3
+    assert sorted((p["strike"], p["contracts"]) for p in cf.open_legs(_camp())) == [(58.5, 1), (58.5, 2)]
+
+
+def test_never_under_the_floor_and_cancel_books_nothing_extra(eem):
+    broker = RollBroker()
+    rec = _place(broker)
+    for i in range(1, 6):
+        cr.run(NOW.replace(minute=3 * i), client=broker)
+        cr.run(NOW.replace(minute=3 * i, second=30), client=broker)
+    prices = [float(o["price"]) for _, o in broker.placed]
+    assert prices[0] == 0.14 and min(prices) >= rec["price"]["floor"] >= cf.MIN_ROLL_CREDIT
+    assert len(broker.placed) <= 1 + cr.MAX_STEPS and cr.status(now=NOW)["orders"] == []
+    assert not [e for e in log.load_state()["executions"] if e["action"] == "put_closed"]
+
+
+def test_refused_while_another_order_works_and_outside_hours(eem):
+    broker = RollBroker()
+    with pytest.raises(cr.RollRefused, match="9:45"):
+        _place(broker, now=NOW.replace(hour=9, minute=30))
+    _place(broker)
+    with pytest.raises(cr.RollRefused, match="already working"):
+        _place(broker)
+    import csp_entry
+    with pytest.raises(csp_entry.EntryRefused, match="roll is working"):
+        csp_entry.place("EEM", 58, NEW, 1, now=NOW, client=broker)
