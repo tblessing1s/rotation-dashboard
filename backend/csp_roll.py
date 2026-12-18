@@ -8,7 +8,7 @@ roll-or-assign check (``csp_autoroll.roll_or_assign``) is offering at that
 moment. The auto-roll still never rolls a losing put. It re-reads the put's row
 on a fresh chain and refuses if
   * the book isn't in index mode, live trading is off / demo, Schwab isn't
-    connected, or it's outside 9:45–15:45 ET (``csp_entry.blockers``);
+    connected, or it's outside 9:45 ET–the close (``csp_entry.blockers``);
   * the put isn't open, isn't under water any more, or that roll isn't on offer
     (409 — review and tap again);
   * it isn't the WHOLE position (every contract at that strike and expiration);
@@ -323,7 +323,7 @@ def run(now: datetime | None = None, client=None) -> list[dict]:
             remaining = rec["ordered"] - rec["filled"]
             again = (st != "FILLED" and rec.get("canceling") and not rec.get("user_cancel") and remaining > 0
                      and rec["steps"] < MAX_STEPS and rec["limit"] > rec["price"]["floor"]
-                     and csp_autoroll.in_window(now))
+                     and csp_autoroll.in_tap_window(now))
             if again:
                 nxt = {**rec, "contracts": remaining,
                        "limit": round(max(rec["price"]["floor"], rec["limit"] - rec["price"]["tick"]), 2),

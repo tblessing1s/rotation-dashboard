@@ -8,7 +8,7 @@ THE OPERATOR'S TAP IS THE AUTHORITY. Nothing here ever places an order on its ow
 stands at that moment. It re-reads the suggestion (a fresh chain) and refuses if
   * the book isn't in INDEX_ACCUMULATION mode, live trading is off / demo, or
     Schwab isn't connected;
-  * it's outside 9:45–15:45 ET on a trading day (never the first/last 15 min);
+  * it's outside 9:45 ET–the close on a trading day (4:00, or 1:00 on an early-close day);
   * the suggestion isn't "sell a put" any more, or moved (another fund, strike or
     week than the one confirmed), or the cash no longer secures it;
   * more contracts than the suggestion sized, or the quote looks stale (mid more
@@ -89,8 +89,8 @@ def blockers(state: dict | None = None, now: datetime | None = None) -> list[str
         out.append("Live trading is off (or this is demo data)")
     elif not schwab_api.configured():
         out.append("Schwab isn't connected")
-    if not csp_autoroll.in_window(_now(now)):
-        out.append("Orders go 9:45–3:45 ET on trading days")
+    if not csp_autoroll.in_tap_window(_now(now)):
+        out.append(csp_autoroll.tap_window_text(_now(now)))
     return out
 
 
@@ -333,7 +333,7 @@ def run(now: datetime | None = None, client=None) -> list[dict]:
             remaining = rec["ordered"] - rec["filled"]
             again = (rec.get("canceling") and not rec.get("user_cancel") and remaining > 0
                      and rec["steps"] < MAX_STEPS and rec["limit"] > rec["price"]["floor"]
-                     and csp_autoroll.in_window(now))
+                     and csp_autoroll.in_tap_window(now))
             if again:
                 nxt = {**rec, "contracts": remaining, "limit": round(max(rec["price"]["floor"],
                                                                          rec["limit"] - rec["price"]["tick"]), 2),
