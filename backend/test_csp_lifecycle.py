@@ -826,11 +826,11 @@ def test_the_weekly_bar_is_a_named_constant():
 # §Stage 3 — the executor re-checks the FULL veto set at the ticket
 # ---------------------------------------------------------------------------
 def _next_weekly():
+    # The real weekly: next Friday, or Thursday when Friday is a market holiday
+    # (Christmas 2026 fell on a Friday and a bare Friday failed the trading-day check).
     from datetime import timedelta as _td
-    d = _date.today() + _td(days=1)
-    while d.weekday() != 4:                   # Friday
-        d += _td(days=1)
-    return d.isoformat()
+    import market_calendar
+    return market_calendar.weekly_expiration_on_or_after(_date.today() + _td(days=1)).isoformat()
 
 
 def test_the_ticket_re_enforces_the_veto_set(placement_on, monkeypatch):
