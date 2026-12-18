@@ -453,3 +453,27 @@ def test_cushion_zones_and_dividend():
     u = ar.cushion(put, 57.0, today, earlier=-1.02)
     assert u["zone"] == "under" and u["per_share"] == pytest.approx(-0.69) and not u["thin"]
     assert ar.cushion(put, None, today) is None
+
+
+def test_tap_window_runs_to_the_close_and_auto_rolls_keep_15_minutes():
+    fri = datetime(2026, 12, 18, 15, 50, tzinfo=ET)                   # 2:50 PM Central
+    assert ar.in_tap_window(fri) and not ar.in_window(fri)
+    assert ar.in_tap_window(fri.replace(minute=59))
+    assert not ar.in_tap_window(fri.replace(hour=16, minute=0))       # the close
+    assert not ar.in_tap_window(fri.replace(hour=9, minute=40))
+    assert ar.tap_window_text(fri) == "Orders go 9:45–4:00 ET on trading days"
+    # Christmas Eve closes at 1:00 PM ET: taps until then, auto-rolls until 12:45.
+    eve = datetime(2026, 12, 24, 12, 50, tzinfo=ET)
+    assert ar.in_tap_window(eve) and not ar.in_window(eve)
+    assert ar.in_window(eve.replace(minute=45))
+    assert not ar.in_tap_window(eve.replace(hour=13, minute=5))
+    assert ar.tap_window_text(eve) == "Orders go 9:45–1:00 ET on trading days (early close today)"
+    assert not ar.in_tap_window(datetime(2026, 12, 25, 11, 0, tzinfo=ET))   # Christmas
+
+
+def test_early_close_days():
+    import market_calendar as mc
+    assert mc.early_close_days(2026) == {date(2026, 11, 27), date(2026, 12, 24)}   # Jul 3 2026 is the holiday
+    assert date(2025, 7, 3) in mc.early_close_days(2025)
+    assert mc.close_time(date(2026, 12, 18)) == (16, 0) and mc.close_time(date(2026, 12, 24)) == (13, 0)
+    assert mc.close_time(date(2026, 12, 25)) is None

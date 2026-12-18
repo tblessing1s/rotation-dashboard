@@ -9,7 +9,8 @@ so `option_chain` needs to know which Fridays the market is closed.
 No third-party calendar library is a dependency, so the standard NYSE holiday
 set is computed here (dates are exact and observance rules are the NYSE ones).
 Only *full-day* closures matter for expiration; early-close half-days (e.g. the
-day after Thanksgiving) still settle options normally and are not modelled.
+day after Thanksgiving) still settle options normally — ``close_time`` knows
+them, for the order windows.
 """
 from __future__ import annotations
 
@@ -106,6 +107,21 @@ def is_market_holiday(d: date) -> bool:
 def is_trading_day(d: date) -> bool:
     """True if `d` is a weekday the market is open (not a weekend or holiday)."""
     return d.weekday() < calendar.SATURDAY and not is_market_holiday(d)
+
+
+def early_close_days(year: int) -> frozenset[date]:
+    """NYSE 1:00 PM ET early closes: the day after Thanksgiving, Christmas Eve and
+    July 3 — each only when it is itself a trading day."""
+    days = {_nth_weekday(year, 11, calendar.THURSDAY, 4) + timedelta(days=1),
+            date(year, 12, 24), date(year, 7, 3)}
+    return frozenset(d for d in days if is_trading_day(d))
+
+
+def close_time(d: date) -> tuple[int, int] | None:
+    """The regular session's close in ET as (hour, minute); None when closed."""
+    if not is_trading_day(d):
+        return None
+    return (13, 0) if d in early_close_days(d.year) else (16, 0)
 
 
 def next_trading_day(d: date) -> date:

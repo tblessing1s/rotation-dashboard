@@ -120,14 +120,41 @@ def captured_pct(premium_per_share: float, ask: float | None) -> float | None:
     return round((premium_per_share - ask) / premium_per_share * 100, 1)
 
 
-def in_window(now: datetime) -> bool:
+def _session(now: datetime):
+    """(now in ET as (h, m), today's close (h, m)) — close None when the market is shut."""
     import market_calendar
     now = now.astimezone(ET)
-    if not market_calendar.is_trading_day(now.date()):
+    return (now.hour, now.minute), market_calendar.close_time(now.date())
+
+
+def in_window(now: datetime) -> bool:
+    """The UNATTENDED window (auto-rolls): 9:45 ET to 15 minutes before the close
+    (15:45, or 12:45 on a 1:00 PM early-close day)."""
+    t, close = _session(now)
+    if close is None:
         return False
     (h1, m1), (h2, m2) = WINDOW
-    t = (now.hour, now.minute)
-    return (h1, m1) <= t <= (h2, m2)
+    ch, cm = close
+    end = min((h2, m2), (ch - 1, cm + 45) if cm < 15 else (ch, cm - 15))
+    return (h1, m1) <= t <= end
+
+
+def in_tap_window(now: datetime) -> bool:
+    """The OPERATOR's window (one-tap entry, Roll at Schwab): 9:45 ET up to the
+    close itself (4:00, or 1:00 on an early-close day). An order still working
+    at the close expires unfilled and is reported."""
+    t, close = _session(now)
+    if close is None:
+        return False
+    return WINDOW[0] <= t < close
+
+
+def tap_window_text(now: datetime) -> str:
+    """'Orders go 9:45–4:00 ET on trading days' (1:00 on an early-close day)."""
+    _t, close = _session(now)
+    h, m = close or (16, 0)
+    early = " (early close today)" if close and close < (16, 0) else ""
+    return f"Orders go 9:45–{h - 12 if h > 12 else h}:{m:02d} ET on trading days{early}"
 
 
 def next_expiration(contracts: list[dict], old_exp: str, monthly: bool) -> str | None:

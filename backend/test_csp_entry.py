@@ -195,7 +195,7 @@ def test_broker_error_leaves_nothing_working(live_book):
 def test_entry_api_rejects_a_moved_suggestion(live_book, monkeypatch):
     import app as app_module
     import csp_autoroll
-    monkeypatch.setattr(csp_autoroll, "in_window", lambda now: True)
+    monkeypatch.setattr(csp_autoroll, "in_tap_window", lambda now: True)
     c = app_module.app.test_client()
     r = c.post("/api/index/csp/entry", json={"ticker": "IWM", "strike": 219, "expiration": EXP, "contracts": 1})
     assert r.status_code == 409 and "moved" in r.get_json()["error"]
