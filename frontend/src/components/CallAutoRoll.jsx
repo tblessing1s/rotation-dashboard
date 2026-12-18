@@ -1,6 +1,7 @@
 import React from "react";
 import { api } from "../api.js";
 import { fmt } from "./ui.jsx";
+import { localizeAll } from "../marketTime.js";
 
 // The covered-call auto-roll switch (call_autoroll.py). Off by default; when on —
 // and Autopilot + live trading are on — calls due at their capture point are
@@ -38,7 +39,7 @@ export default function CallAutoRoll() {
         </button>
       </div>
       {s.granted && s.blockers.length > 0 && (
-        <div className="mt-1 text-[11px] text-amber-300">Not running yet: {s.blockers.join(" · ")}.</div>
+        <div className="mt-1 text-[11px] text-amber-300">Not running yet: {localizeAll(s.blockers).join(" · ")}.</div>
       )}
       {last.map((x) => (
         <div key={`${x.at}-${x.ticker}-${x.from}`} className={`mt-1 text-[11px] ${x.result === "placed" ? "text-sky-300" : "text-slate-400"}`}>

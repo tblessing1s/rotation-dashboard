@@ -4,6 +4,7 @@ import { api } from "../api.js";
 import { money, fmt } from "./ui.jsx";
 import { FundLink } from "./FundCard.jsx";
 import FundLight from "./FundLight.jsx";
+import { localizeAll } from "../marketTime.js";
 
 // 🌱 The put flywheel on the Farm: get paid while waiting to buy a block.
 // Suggestions, plus ONE order the operator can place: "Place at Schwab" sells the
@@ -244,7 +245,7 @@ function PlacePut({ put, onDone, onWorking, skip }) {
               {busy ? "Placing…" : `Place at Schwab · ${usd2(put.price?.target)}`}
             </button>
           </div>
-          {!s.ready && <div className="mt-1 text-[11px] text-amber-300">Can't place from here right now: {s.blockers.join(" · ")}.</div>}
+          {!s.ready && <div className="mt-1 text-[11px] text-amber-300">Can't place from here right now: {localizeAll(s.blockers).join(" · ")}.</div>}
           {s.ready && <div className="mt-1 text-[11px] text-slate-400">You confirm first. It's logged automatically when it fills.</div>}
         </>
       )}
@@ -397,7 +398,7 @@ function Decision({ d, p, roll, onRoll, onCancel, busy }) {
         </div>
       )}
       {roll && !roll.ready && !working && (
-        <div className="mt-1 text-[11px] text-amber-300">Can't roll from here right now: {roll.blockers.join(" · ")}.</div>
+        <div className="mt-1 text-[11px] text-amber-300">Can't roll from here right now: {localizeAll(roll.blockers).join(" · ")}.</div>
       )}
       <div className="mt-1 text-[11px] text-slate-300">{d.why}</div>
       {d.earlier_note && <div className="mt-0.5 text-[11px] text-slate-400">{d.earlier_note}</div>}
@@ -521,7 +522,7 @@ export function PutProgress() {
       <div className="mt-1 text-[11px] text-slate-500">
         Captured = what you sold it for minus what buying it back costs now (the ask), the same figure auto-roll uses.
         {d.auto_roll?.active ? " Auto-roll is on: it rolls on its own at the line." :
-          d.auto_roll?.granted ? ` Auto-roll is on but waiting: ${(d.auto_roll.blockers || []).join(" · ")}.` :
+          d.auto_roll?.granted ? ` Auto-roll is on but waiting: ${localizeAll(d.auto_roll.blockers).join(" · ")}.` :
             " Auto-roll is off — at the line, roll it yourself or switch auto-roll on."}
         {" "}Updates every minute.
       </div>
@@ -560,7 +561,7 @@ export function AutoRoll() {
         </button>
       </div>
       {s.granted && s.blockers.length > 0 && (
-        <div className="mt-1 text-[11px] text-amber-300">Not running yet: {s.blockers.join(" · ")}.</div>
+        <div className="mt-1 text-[11px] text-amber-300">Not running yet: {localizeAll(s.blockers).join(" · ")}.</div>
       )}
       {(s.orders || []).map((o) => (
         <div key={o.roll_id} className="mt-1 text-[11px] text-sky-300">
