@@ -694,6 +694,11 @@ def progress(state: dict | None = None, now: datetime | None = None, fetch=None)
     import csp_roll
     op_rolls = csp_roll._orders(state)
     open_camp = {c["ticker"]: c for c in camps if c.get("status") == "open"}
+    import csp_outcomes
+    try:
+        pending = csp_outcomes.pending_assignments(state)
+    except Exception:  # noqa: BLE001 — display only
+        pending = []
     st = status(state)
     chains, puts = {}, []
     legs = group_legs([(c["ticker"], p) for c in camps for p in cf.open_legs(c)])
@@ -720,6 +725,20 @@ def progress(state: dict | None = None, now: datetime | None = None, fetch=None)
                 float(put["strike"]) - float(put.get("premium") or 0) / (100.0 * int(put.get("contracts") or 1)) - earlier)
         row["levels"] = _levels(t, spot, put, cost=cost)
         row["earlier_per_share"] = earlier
+        exp_s = str(put["expiration"])[:10]
+        if exp_s < now.date().isoformat() or (exp_s == now.date().isoformat() and (now.hour, now.minute) >= (16, 0)):
+            # Past expiry: nothing to roll — Schwab settles it overnight (assigned or
+            # expired). Offer the outcome instead of the roll-or-assign check.
+            row.pop("decision", None)
+            row["expired"] = True
+            row["assignment"] = next((a for a in pending if (a.get("ticker") or "").upper() == t), None)
+            itm = bool(spot) and float(spot) < float(put["strike"])
+            row.update(status="expired", why=(
+                "Expired. Schwab shows it assigned — confirm it below." if row["assignment"] else
+                ("Expired in the money, so it's likely assigned. Schwab usually posts that overnight or the next "
+                 "morning; it shows here to confirm when it does, or tap below if you already see the shares."
+                 if itm else
+                 "Expired. It records itself as expired once Schwab's holdings show the put gone.")))
         row["cushion"] = cushion(put, spot, now.date(), earlier, extra.get("dividend") or _dividend(t))
         row["fund_light"] = cf.fund_light_for(t)
         if len(put.get("lots") or []) > 1:

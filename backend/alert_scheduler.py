@@ -570,6 +570,7 @@ def _tick() -> None:
     _maybe_hot_refresh(now)
     _maybe_tier_poll(now)
     _maybe_interval_reconcile(now)
+    _maybe_post_expiry_ingest(now)  # evenings/weekends: catch an assignment Schwab posts after the close
     _maybe_cancel_stale_orders(now)  # backstop when the placing tab never got to cancel
     _maybe_warm_scan(now)  # keep the full-universe scan cache warm between slots
     _maybe_dry_powder_scan(now)  # dry-powder CSP shadow sweep — logs only, never places an order
@@ -905,6 +906,69 @@ def _maybe_interval_reconcile(now: datetime) -> None:
             logger.error("interval transaction ingestion failed for account %s: %s", label, e)
 
     for_each_account("interval reconciliation", run)
+
+
+POST_EXPIRY_INGEST_MINUTES = 60
+_last_post_expiry_ingest: datetime | None = None
+
+
+def expired_open_puts(today, after_close: bool = False) -> list[dict]:
+    """Flywheel puts still open in the ACTIVE book whose expiration has passed
+    (or is today, once the market has closed): Schwab settles them overnight."""
+    import csp_flywheel as cf
+    import logging_handler as log
+    out = []
+    for c in cf.campaigns(log.derived_executions(log.load_state())):
+        for p in cf.open_legs(c):
+            exp = str(p.get("expiration") or "")[:10]
+            if exp and (exp < today.isoformat() or (after_close and exp == today.isoformat())):
+                out.append({"ticker": c["ticker"], "strike": p["strike"], "expiration": exp})
+    return out
+
+
+def _maybe_post_expiry_ingest(now: datetime) -> None:
+    """OUTSIDE the reconcile window (evenings, weekends): Schwab posts option
+    assignments after the close — a Friday expiry usually overnight or on
+    Saturday — so a book holding a flywheel put past its expiration gets
+    reconciliation + transaction ingestion hourly until it's settled. Ingestion
+    only PROPOSES the assignment (one tap, never auto-booked); the fresh holdings
+    let csp_outcomes record a worthless expiry."""
+    global _last_post_expiry_ingest
+    if not reconcile_interval_enabled() or _reconcile_window(now):
+        return
+    last = _last_post_expiry_ingest
+    if last is not None and (now - last).total_seconds() / 60.0 < POST_EXPIRY_INGEST_MINUTES:
+        return
+    import schwab_api
+    if not (schwab_api.configured() or config.demo_enabled()):
+        return
+    _last_post_expiry_ingest = now
+    et = now.astimezone(ET) if now.tzinfo else now
+    after_close = et.strftime("%H:%M") >= "16:00"
+
+    def run(account_id):
+        label = _account_label(account_id)
+        try:
+            due = expired_open_puts(et.date(), after_close)
+        except Exception as e:  # noqa: BLE001
+            logger.error("post-expiry check failed for account %s: %s", label, e)
+            return
+        if not due:
+            return
+        try:
+            import reconcile
+            reconcile.run_reconciliation()
+        except Exception as e:  # noqa: BLE001
+            logger.error("post-expiry reconciliation failed for account %s: %s", label, e)
+        try:
+            import transaction_ingest
+            ing = transaction_ingest.run_ingestion()
+            logger.info("post-expiry ingestion (%s): %d put(s) past expiry, %d assignment proposal(s)",
+                        label, len(due), len(ing.get("assignment_proposals") or []))
+        except Exception as e:  # noqa: BLE001
+            logger.error("post-expiry ingestion failed for account %s: %s", label, e)
+
+    for_each_account("post-expiry ingestion", run)
 
 
 def _maybe_cancel_stale_orders(now: datetime) -> None:

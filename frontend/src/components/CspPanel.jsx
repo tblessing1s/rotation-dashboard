@@ -81,7 +81,7 @@ function Outcome({ fund, put, onDone }) {
       </button>
       <button type="button" disabled={!!busy} onClick={() => book("assigned")}
               className="rounded-full bg-amber-400 px-3 py-1.5 text-xs font-bold text-slate-950 disabled:opacity-50">
-        {busy === "assigned" ? "…" : "I was assigned (100 shares)"}
+        {busy === "assigned" ? "…" : `I was assigned (${(put.contracts || 1) * 100} shares)`}
       </button>
       {err && <div className="w-full text-xs text-rose-300">{err}</div>}
     </div>
@@ -503,7 +503,15 @@ export function PutProgress() {
                 <span>{p.spot != null ? `${p.ticker} ${usd2(p.spot)} · ${p.itm ? "in the money" : `${fmt(p.distance_pct, 1)}% above`}` : ""}</span>
               </div>
               <div className="mt-0.5 text-[11px] text-slate-500">{p.why}</div>
-              <Cushion c={p.cushion} />
+              {p.expired && (
+                <div className="mt-1 rounded-md border border-amber-400/50 bg-amber-900/15 p-2 text-[11px] text-amber-100">
+                  <div className="font-bold">📅 Expired {p.expiration} — what happened at Schwab?</div>
+                  {p.assignment
+                    ? <ConfirmAssignment a={p.assignment} onDone={load} />
+                    : <Outcome fund={p.ticker} put={p} onDone={load} />}
+                </div>
+              )}
+              {!p.expired && <Cushion c={p.cushion} />}
               {p.lots?.length > 1 && (
                 <div className="mt-1 text-[11px] text-slate-400">
                   <b className="text-slate-300">{p.lots.length} fills combined</b> · average {usd2(p.premium_per_share)}/share:{" "}

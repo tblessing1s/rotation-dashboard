@@ -312,7 +312,7 @@ def test_progress_lists_every_open_put(live_book, monkeypatch):
 def test_progress_api(live_book):
     import app as app_module
     out = app_module.app.test_client().get("/api/index/csp/progress").get_json()
-    assert out["puts"][0]["ticker"] == "IWM" and out["puts"][0]["status"] in ("ready", "growing", "no_quote")
+    assert out["puts"][0]["ticker"] == "IWM" and out["puts"][0]["status"] in ("ready", "growing", "no_quote", "expired")
 
 
 # --- Under water: roll or let it be assigned? ----------------------------------------
