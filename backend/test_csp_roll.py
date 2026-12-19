@@ -213,3 +213,50 @@ def test_after_the_roll_the_panel_shows_the_whole_campaign_cost_and_no_more_roll
     assert row["levels"] is None or row["levels"].get("cost") == pytest.approx(camp["basis_if_assigned"], abs=0.01)
     assert row["cushion"]["cost"] == pytest.approx(camp["basis_if_assigned"], abs=0.01)
     assert row["cushion"]["zone"] == "between"
+
+
+def test_a_put_past_expiry_offers_the_outcome_not_a_roll(eem, monkeypatch):
+    import csp_autoroll as ar
+    import csp_outcomes
+    sat = datetime(2026, 12, 12, 11, 25, tzinfo=ET)              # the day after the 12-11 expiry
+    out = ar.progress(now=sat, fetch=lambda t: (57.07, []))
+    row = next(r for r in out["puts"] if r["ticker"] == "EEM")
+    assert row["expired"] is True and row["status"] == "expired" and "decision" not in row
+    assert row["assignment"] is None and "likely assigned" in row["why"]
+    rep = {"ticker": "EEM", "transaction_id": "T1", "strike": 59.5, "contracts": 3, "time": "2026-12-11"}
+    monkeypatch.setattr(csp_outcomes, "pending_assignments", lambda state=None: [rep])
+    row = next(r for r in ar.progress(now=sat, fetch=lambda t: (57.07, []))["puts"] if r["ticker"] == "EEM")
+    assert row["assignment"] == rep and "confirm" in row["why"]
+    # expiry day itself: still live until the close
+    fri = datetime(2026, 12, 11, 15, 0, tzinfo=ET)
+    row = next(r for r in ar.progress(now=fri, fetch=lambda t: (57.07, []))["puts"] if r["ticker"] == "EEM")
+    assert not row.get("expired")
+
+
+def test_post_expiry_ingestion_runs_off_hours_only_for_a_put_past_expiry(eem, monkeypatch):
+    import alert_scheduler
+    import reconcile
+    import schwab_api
+    import transaction_ingest
+    monkeypatch.setattr(schwab_api, "configured", lambda: True)
+    calls = {"n": 0}
+    monkeypatch.setattr(reconcile, "run_reconciliation", lambda *a, **k: {"status": "CLEAN", "diffs": []})
+    monkeypatch.setattr(transaction_ingest, "run_ingestion",
+                        lambda *a, **k: (calls.__setitem__("n", calls["n"] + 1), {"assignment_proposals": []})[1])
+    monkeypatch.setattr(alert_scheduler, "for_each_account", lambda name, fn: fn("primary"))
+    monkeypatch.setattr(alert_scheduler, "_last_post_expiry_ingest", None)
+    # Thursday evening: the 12-11 put hasn't expired yet -> nothing
+    alert_scheduler._maybe_post_expiry_ingest(datetime(2026, 12, 10, 20, 0, tzinfo=ET))
+    assert calls["n"] == 0
+    monkeypatch.setattr(alert_scheduler, "_last_post_expiry_ingest", None)
+    # Friday after the close, then Saturday: runs, hourly
+    alert_scheduler._maybe_post_expiry_ingest(datetime(2026, 12, 11, 18, 0, tzinfo=ET))
+    assert calls["n"] == 1
+    alert_scheduler._maybe_post_expiry_ingest(datetime(2026, 12, 11, 18, 30, tzinfo=ET))
+    assert calls["n"] == 1
+    alert_scheduler._maybe_post_expiry_ingest(datetime(2026, 12, 12, 9, 0, tzinfo=ET))
+    assert calls["n"] == 2
+    # inside the market-hours window the regular interval job does it
+    monkeypatch.setattr(alert_scheduler, "_last_post_expiry_ingest", None)
+    alert_scheduler._maybe_post_expiry_ingest(datetime(2026, 12, 14, 11, 0, tzinfo=ET))
+    assert calls["n"] == 2

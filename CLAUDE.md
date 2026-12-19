@@ -202,7 +202,7 @@ Match the surrounding style; don't introduce a linter unless asked.
   holdings snapshot without the put, shares unchanged, nothing assignment-like
   on the feed, close ≥ strike) via the booking-only
   `executor.book_flywheel_put_expired`; an assignment Schwab reports is one tap
-  (`adopt_assignment`) — never auto-booked. Ingestion now persists
+  (`adopt_assignment`) — never auto-booked. Schwab posts assignments AFTER the close, so outside the weekday 9:30–16:30 ET reconcile window `alert_scheduler._maybe_post_expiry_ingest` runs reconciliation + ingestion hourly (evenings, weekends) for any book holding a flywheel put past its expiration (`expired_open_puts`); a put row past expiry shows `expired` + the reported `assignment` (confirm) or the expired / assigned buttons instead of the roll-or-assign check. Ingestion now persists
   `assignment_proposals` / `unrecognized_put_activity` (the PUT_ASSIGNED alert
   reads them). An EARLY-ASSIGNMENT WATCH (`csp_flywheel.early_assignment`,
   pure; `csp_outcomes.early_watch` every 30 min in market hours) rates each open
