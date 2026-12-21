@@ -46,6 +46,31 @@ def _quote(c: dict) -> dict:
             "bid": c.get("bid"), "ask": c.get("ask"), "mid": _mid(c), "symbol": c.get("symbol")}
 
 
+def split(spot, strike, premium, basis=None) -> dict | None:
+    """A call's premium split, per share. PURE.
+
+    * intrinsic — how far in the money (spot − strike): price you're paid now for
+      shares you'd hand over at the strike; it's protection, not income;
+    * extrinsic — the time value: what you actually EARN if the call runs to expiry
+      (worthless or called away);
+    * protects_to — the whole premium is the cushion: the price the fund can fall
+      to before you're worse off than not writing the call (spot − premium);
+    * if_called — strike + premium − your cost: the per-share result if the shares
+      are called away (only with a cost basis)."""
+    if spot is None or strike is None or premium is None:
+        return None
+    spot, strike, premium = float(spot), float(strike), float(premium)
+    intrinsic = max(spot - strike, 0.0)
+    extrinsic = max(premium - intrinsic, 0.0)
+    out = {"intrinsic": round(intrinsic, 2), "extrinsic": round(extrinsic, 2), "premium": round(premium, 2),
+           "protects_to": round(spot - premium, 2),
+           "protection_pct": round(premium / spot * 100.0, 2) if spot else None,
+           "extrinsic_pct": round(extrinsic / spot * 100.0, 2) if spot else None}
+    if basis:
+        out["if_called"] = round(strike + premium - float(basis), 2)
+    return out
+
+
 def _exp(v) -> date | None:
     try:
         return date.fromisoformat(str(v)[:10])
@@ -83,6 +108,9 @@ def resolve_roll(leg: dict, chain: list[dict], today: date) -> dict:
     frm, to = _quote(old), _quote(new)
     to["dte"] = (_exp(exp) - today).days
     net = round(to["mid"] - frm["mid"], 2)
+    spot = leg.get("spot")
+    to["split"] = split(spot, to["strike"], to["mid"], leg.get("cost_basis"))
+    frm["split"] = split(spot, frm["strike"], frm["mid"])
     return {
         "ok": True, "kind": "roll", "ticker": t, "contracts": n, "from": frm, "to": to,
         "net_per_share": net, "net_total": round(net * LOT * n, 2),
@@ -138,6 +166,7 @@ def resolve_first(fc: dict, coverage: dict | None, chain: list[dict], ticker: st
         return {"ok": False, "kind": "first", "ticker": ticker, "why": f"No quoted strike at or above {k:g}."}
     pick = _quote(rows[0])
     pick["dte"] = (_exp(exp) - today).days
+    pick["split"] = split(spot, pick["strike"], pick["mid"], fc.get("adjusted_basis"))
     return {
         "ok": True, "kind": "first", "ticker": ticker, "contracts": n, "to": pick,
         "net_per_share": pick["mid"], "net_total": round(pick["mid"] * LOT * n, 2), "direction": "credit",

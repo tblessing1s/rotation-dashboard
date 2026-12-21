@@ -108,3 +108,19 @@ def test_red_first_call_below_cost_says_what_it_protects_and_locks_in():
                             CHAIN, "IWM", 226.4, TODAY)["flags"] == []
     assert ct.resolve_first({**fc, "floor_waived": False}, {"suggested_calls": 1, "calls_open": 0},
                             CHAIN, "IWM", 226.4, TODAY)["flags"] == []
+
+
+def test_split_intrinsic_is_protection_extrinsic_is_income():
+    s = ct.split(57.07, 56.5, 0.75, basis=57.71)
+    assert s["intrinsic"] == 0.57 and s["extrinsic"] == 0.18 and s["protects_to"] == 56.32
+    assert s["if_called"] == round(56.5 + 0.75 - 57.71, 2)
+    otm = ct.split(57.07, 58.0, 0.05)
+    assert otm["intrinsic"] == 0.0 and otm["extrinsic"] == 0.05 and "if_called" not in otm
+    assert ct.split(None, 58, 0.05) is None
+    # The ticket carries it on the call it sells (first and roll alike).
+    fc = {"strike": 229.0, "expiration": "2026-12-11", "uncovered_blocks": 1, "suggested_calls": 1,
+          "adjusted_basis": 225.0}
+    r = ct.resolve_first(fc, {"suggested_calls": 1, "calls_open": 0}, CHAIN, "IWM", 226.4, TODAY)
+    assert r["to"]["split"]["intrinsic"] == 0.0 and r["to"]["split"]["extrinsic"] == 1.15
+    roll = ct.resolve_roll(LEG, CHAIN, TODAY)
+    assert roll["to"]["split"]["extrinsic"] == 0.53 and roll["from"]["split"]["extrinsic"] == 0.07

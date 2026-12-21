@@ -2,6 +2,8 @@ import React from "react";
 import { money, fmt } from "./ui.jsx";
 import { FundLink, useFundCard } from "./FundCard.jsx";
 
+const usd = (x) => (x == null ? "—" : `$${Number(x).toFixed(2)}`);
+
 // Mobile-game pieces for the Freedom screen: the player card, progress rings,
 // weekly quests, the badge collection and the unlock celebration. All figures
 // come from the server's progression (replayed from the trade log); the only
@@ -181,6 +183,11 @@ export function OptionField({ field, onRoll, onPlant }) {
                     <div className="h-full bg-emerald-400" style={{ width: `${Math.min(100, p.captured_pct || 0)}%` }} />
                   </div>
                   <span className="mt-0.5 text-[10px] text-slate-400">{money(p.grown)} of {money(p.crop_value)} grown</span>
+                  {p.extrinsic_left_ps != null && (
+                    <span className="text-[10px] text-slate-400">
+                      {p.intrinsic_ps > 0 ? `🛡 ${usd(p.intrinsic_ps)} intrinsic · ` : ""}⏳ {usd(p.extrinsic_left_ps)} time left
+                    </span>
+                  )}
                   {p.exdiv_ahead && p.status !== "frost" && (
                     <span className="mt-0.5 text-[10px] font-semibold text-sky-300">❄️ ex-div {p.exdiv_ahead.slice(5)} ahead</span>
                   )}
@@ -191,6 +198,11 @@ export function OptionField({ field, onRoll, onPlant }) {
                     Plant: {p.first_call.strike} call · {p.first_call.expiration.slice(5)}
                   </span>
                   <span className="text-[10px] text-slate-400">≈ {money(p.first_call.premium_total)} (model)</span>
+                  {p.first_call.premium_per_share != null && (
+                    <span className="text-[10px] text-slate-400">
+                      🛡 {usd(p.first_call.intrinsic_per_share)} intrinsic · ⏳ {usd(p.first_call.extrinsic_per_share)} time · cushion to {usd(p.first_call.protects_to)}
+                    </span>
+                  )}
                   {p.first_call.ex_dividend_risk && (
                     <span className="text-[10px] text-sky-300">❄️ ex-div {p.first_call.ex_dividend_risk.ex_date.slice(5)} inside — could be called away</span>
                   )}

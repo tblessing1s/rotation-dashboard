@@ -369,10 +369,11 @@ def advise_leg(leg: dict, *, ticker: str, spot: float, atr: float, sigma: float,
         else:
             action = "roll"
     return {
-        "ticker": ticker, "strike": k, "contracts": contracts,
+        "ticker": ticker, "strike": k, "contracts": contracts, "cost_basis": cost_basis,
         "expiration": exp.isoformat() if exp else None, "dte": dte,
         "spot": round(spot, 2), "light": light, "atr": round(atr, 3),
         "extrinsic_left_ps": round(extrinsic_left, 3),
+        "intrinsic_ps": round(intrinsic, 3),
         "captured_pct": round(captured, 1) if captured is not None else None,
         "light_target": target, "floor": floor_level, "floor_waived": waived, "target": floored_target,
         "within_deadband": within_deadband,
@@ -466,6 +467,8 @@ def first_call(*, spot: float, atr: float, sigma: float, q: float, light: str | 
             "floor_binds": floor is not None and not waived and floor > target,
             "expiration": exp.isoformat(), "dte": dte, "cadence": cadence,
             "premium_per_share": round(prem, 2), "extrinsic_per_share": round(extrinsic, 2),
+            "intrinsic_per_share": round(max(spot - strike, 0.0), 2),
+            "protects_to": round(spot - prem, 2),
             "premium_total": round(prem * LOT, 2), "estimate": True}
 
 
