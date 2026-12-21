@@ -909,6 +909,11 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
     deck_tickers = {f["ticker"] for g in fund_deck.fund_sets(state) for f in g["funds"]}
     camps = campaigns(log.derived_executions(state), deck_tickers)
     light = fund_deck.current_regime()
+    # No new entries on red: the money feeds the next non-red fund.
+    pick = entry_fund(m, deck_tickers, light) if fund else {"fund": None, "skipped": [], "all_red": False}
+    red_skipped = pick["skipped"]
+    if fund and pick["fund"] != fund:
+        fund = pick["fund"]
     try:
         import csp_outcomes
         pending = csp_outcomes.pending_assignments(state)
@@ -920,6 +925,14 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
            "ladder": LADDER,
            "rules": {"delta": [DELTA_MIN, DELTA_MAX], "spread_max": SPREAD_MAX_DOLLARS,
                      "spread_max_pct": SPREAD_MAX_PCT_OF_PREMIUM, "min_open_interest": MIN_OPEN_INTEREST}}
+    out["red_skipped"] = red_skipped
+    out["next_block_fund"] = nb.get("target")
+    if not fund and pick.get("all_red"):
+        names = ", ".join(x["ticker"] for x in red_skipped)
+        out.update(action="red_wait", why=(
+            f"🔴 Every fund is red ({names}) — no new puts until one turns yellow (back above its "
+            "50-day). Your cash waits and keeps earning; puts and calls you already have carry on."))
+        return out
     if not fund:
         out.update(action="none", why="Add funds to your deck to get a suggestion.")
         return out
@@ -942,6 +955,10 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
     action, why = decide_action(light, None if adding else open_put, est_cash_ok)
     if adding:
         why = f"You have {held} {fund} contract{'s' if held != 1 else ''} working; your free cash secures more. " + why
+    if red_skipped:
+        names = ", ".join(x["ticker"] for x in red_skipped)
+        why = (f"🔴 {names} {'is' if len(red_skipped) == 1 else 'are'} red — no new puts there until "
+               f"yellow, so this money feeds {fund}. ") + why
     out.update(action=action, why=why, current_campaign=current, adding=adding, open_contracts=held)
     out["fund_light"] = fund_light_for(fund)
     if open_put:
@@ -1015,6 +1032,31 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
     return out
 
 
+def entry_light(ticker: str, market: str | None, fund_light=None) -> str | None:
+    """The light a NEW put on this fund would follow (worse of market and fund)."""
+    fl = fund_light if fund_light is not None else fund_light_for(ticker)
+    return put_light(market, fl)["used"]
+
+
+def entry_fund(metrics: dict, deck_tickers, market: str | None, lights=None) -> dict:
+    """Which fund new money feeds: the next block's fund unless its light is red,
+    then the next NON-red fund in allocation order (``config.INDEX_SKIP_RED_ENTRIES``).
+    ``lights`` maps ticker -> light (tests); else each fund's is read. Returns
+    {fund, target, skipped: [{ticker, light}], all_red}."""
+    order = fund_order(metrics, deck_tickers)
+    target = (metrics.get("next_block") or {}).get("target")
+    if not getattr(config, "INDEX_SKIP_RED_ENTRIES", False):
+        return {"fund": target, "target": target, "skipped": [], "all_red": False}
+    skipped = []
+    for t in order:
+        lt = (lights or {}).get(t) if lights is not None else entry_light(t, market)
+        if lt == "red":
+            skipped.append({"ticker": t, "light": lt})
+            continue
+        return {"fund": t, "target": target, "skipped": skipped, "all_red": False}
+    return {"fund": None, "target": target, "skipped": skipped, "all_red": bool(order)}
+
+
 def fund_order(metrics: dict, deck_tickers) -> list[str]:
     """The deck in the order cash should go: the next block's fund, then the
     allocation ranking, then any other deck fund (alphabetical). PURE."""
@@ -1042,9 +1084,12 @@ def more_puts(state: dict, metrics: dict, camps: list[dict], pending: list[dict]
     busy = {c["ticker"] for c in camps if open_legs(c)}
     busy |= {str(a.get("ticker") or "").upper() for a in pending or []}
     out: list[dict] = []
+    skip_red = getattr(config, "INDEX_SKIP_RED_ENTRIES", False)
     for t in fund_order(metrics, deck):
         if t in skip or t in busy:
             continue
+        if skip_red and entry_light(t, light) == "red":
+            continue                                   # no new entries on red
         deed = (metrics.get("funds") or {}).get(t) or {}
         price = deed.get("price")
         left = free - committed if version == "v2" else free

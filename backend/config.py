@@ -2059,6 +2059,11 @@ INDEX_STRIKE_DEPTH_ATR = {"green": 0.5, "yellow": -0.5, "red": -1.0}
 # premium (intrinsic + time) is the downside cushion; being called away then
 # sells for strike + premium, which can be under cost — the ticket says so.
 INDEX_RED_ITM_BELOW_COST = True
+# NO NEW ENTRIES ON RED (Travis, 2026-12-21): a fund whose put light (the worse
+# of the market's and its own) is red gets no new put; the money feeds the next
+# non-red fund in allocation order, and if every fund is red the cash waits.
+# Existing puts, assignments and calls on red funds are managed as before.
+INDEX_SKIP_RED_ENTRIES = True
 
 # PROPOSED_DEFAULT — call cadences compared on the deck, as calendar days to expiry.
 FUND_DECK_CADENCE_DAYS = {"weekly": 7, "biweekly": 14, "monthly": 28}

@@ -132,6 +132,14 @@ def _pytest_fixtures():
         monkeypatch.setattr(config, "DEFAULT_STRATEGY_MODE", "SINGLE_STOCK_LEGACY")
 
     @pytest.fixture(autouse=True)
+    def _red_entries_open_in_tests(monkeypatch):
+        """Production skips new puts on red funds (config.INDEX_SKIP_RED_ENTRIES).
+        The put-ladder tests exercise the red rung directly, so the suite runs
+        with the skip off; test_red_entries turns it on to assert the rule."""
+        import config
+        monkeypatch.setattr(config, "INDEX_SKIP_RED_ENTRIES", False)
+
+    @pytest.fixture(autouse=True)
     def _isolated_account_registry(tmp_path_factory, monkeypatch):
         """Every test runs against its own EMPTY account registry.
 
@@ -165,8 +173,8 @@ def _pytest_fixtures():
             _dh.clear_quote_cache()
 
     return (mock_schwab, _legacy_leap_open_in_tests, _single_stock_default_in_tests,
-            _isolated_account_registry, _unpaced_schwab_and_fresh_quotes)
+            _red_entries_open_in_tests, _isolated_account_registry, _unpaced_schwab_and_fresh_quotes)
 
 
 (mock_schwab, _legacy_leap_open_in_tests, _single_stock_default_in_tests,
- _isolated_account_registry, _unpaced_schwab_and_fresh_quotes) = _pytest_fixtures()
+ _red_entries_open_in_tests, _isolated_account_registry, _unpaced_schwab_and_fresh_quotes) = _pytest_fixtures()
