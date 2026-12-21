@@ -250,6 +250,12 @@ Match the surrounding style; don't introduce a linter unless asked.
   OI ≥ 500 summed within ±5% of the price; no live bid = unknown), one block ≤ 30% of cash, trend (light green/yellow + above the 200-day),
   premium, IV rank 30–70, no ex-date before expiry — as ready / almost / wait /
   not-for-puts (no weeklies or a spread > 3× the limit only), display only (it never steers the Seed bed). Plan + decisions: `docs/audit/index-accumulation-phase0.md`.
+- **Entry ladder (zero authority):** `entry_ladder.py` (GET `/api/index/csp/ladder`,
+  `EntryLadder.jsx` in the Seed bed) tracks a fund's adjusted cost (held shares + open
+  puts) and, for a cash budget minus a reserve (default 20%), recommends the next put
+  (the v2 pick) plus a projected step ladder where each step must lower the adjusted
+  cost — green: two larger steps, yellow/red: up to three one-block steps, ½ / 1 ATR
+  apart. Advice only; it places nothing and feeds no verdict.
 - **Optional deps:** `pywebpush` (web-push) and `boto3` (S3 backup) are lazily
   imported and not required for the test suite. `pywebpush`'s `http-ece` sub-dep
   may fail to build in some containers; that's expected and non-fatal.

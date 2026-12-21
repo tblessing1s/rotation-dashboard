@@ -205,6 +205,31 @@ def api_index_csp():
         return _err(e)
 
 
+@index_bp.route("/api/index/csp/ladder")
+def api_index_csp_ladder():
+    """Cost-basis entry planner for one deck fund (entry_ladder.py): your adjusted
+    cost, the next put to sell and the step ladder for a budget. ?ticker=&budget=
+    &reserve= (percent). Read-only, zero authority."""
+    try:
+        import entry_ladder
+        ticker = (request.args.get("ticker") or "").strip().upper()
+        if not ticker:
+            raise ValueError("ticker is required")
+        def num(k):
+            v = request.args.get(k)
+            if v in (None, ""):
+                return None
+            f = float(v)
+            if f < 0:
+                raise ValueError(f"{k} can't be negative")
+            return f
+        return jsonify(entry_ladder.plan(log.load_state(), ticker, budget=num("budget"), reserve_pct=num("reserve")))
+    except ValueError as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
 @index_bp.route("/api/index/csp/duplicates/remove", methods=["POST"])
 def api_index_csp_duplicate_remove():
     """Void the extra entries of a one-tap put order that was booked twice

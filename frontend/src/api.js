@@ -593,6 +593,13 @@ export const api = {
   adoptCspAssignment: (transactionId) =>
     request("/api/index/csp/assignment", { method: "POST", body: JSON.stringify({ transaction_id: transactionId }) }),
   // CSP auto-roll at 80% captured: its grant + live status (real orders when on).
+  // Cost-basis entry planner (zero authority): adjusted cost, next put, step ladder.
+  cspLadder: (ticker, budget, reserve) => {
+    const q = new URLSearchParams({ ticker });
+    if (budget !== "" && budget != null) q.set("budget", budget);
+    if (reserve !== "" && reserve != null) q.set("reserve", reserve);
+    return request(`/api/index/csp/ladder?${q}`);
+  },
   cspShadow: (ticker) => request(`/api/index/csp/shadow${ticker ? `?ticker=${encodeURIComponent(ticker)}` : ""}`),
   callTicket: ({ ticker, kind, strike, expiration }) => {
     const q = new URLSearchParams({ ticker, kind });

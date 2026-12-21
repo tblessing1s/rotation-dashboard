@@ -1,5 +1,6 @@
 import React from "react";
 import CspShadow from "./CspShadow.jsx";
+import EntryLadder from "./EntryLadder.jsx";
 import { api } from "../api.js";
 import { money, fmt } from "./ui.jsx";
 import { FundLink } from "./FundCard.jsx";
@@ -882,6 +883,7 @@ export default function CspPanel({ onOpenTicket, onChanged, onFirstCall }) {
       <div>
         <div className="mb-1 text-sm font-bold text-slate-200">Put campaigns</div>
         <Campaigns camps={data.campaigns} />
+        {data.fund && <EntryLadder key={`ladder-${data.fund}`} fund={data.fund} />}
         {data.fund && <CspShadow key={data.fund} fund={data.fund} />}
       </div>
       <div className="text-[10px] text-slate-500">
