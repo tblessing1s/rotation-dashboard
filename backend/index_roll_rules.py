@@ -645,6 +645,15 @@ def read_binds(limit: int = 100, path: str | None = None) -> list[dict]:
     return rows[-limit:]
 
 
+def cadence_for(weeklies: bool | None) -> str:
+    """Monthly only when the fund is KNOWN to have no weeklies. Unknown (the
+    in-process weeklies cache is cold after a restart) stays weekly: the call
+    ticket snaps to the first expiration actually listed on or after the target,
+    so a fund without weeklies still lands on its monthly — but one with them is
+    never pushed a month out just because the cache hadn't warmed."""
+    return "monthly" if weeklies is False else "weekly"
+
+
 def _fund_light(ticker: str, df):
     try:
         import csp_flywheel
@@ -684,7 +693,7 @@ def live(state: dict | None = None, deck: dict | None = None, metrics: dict | No
         market[t] = {"spot": spot, "atr": indicators.atr(df), "sigma": (hv or 0) / 100.0,
                      "q": (yld or 0) / 100.0, "df": df, "mark_by_strike": marks,
                      "dividend": dividend_for(t), "fund_light": _fund_light(t, df),
-                     "cadence": "weekly" if deed.get("weeklies") else "monthly",
+                     "cadence": cadence_for(deed.get("weeklies")),
                      "weekly_premium_block": (metrics["funds"].get(t) or {}).get(
                          "conservative_weekly_juice_per_block")}
     advice = advise(state, market=market, light=light)
