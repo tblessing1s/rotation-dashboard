@@ -82,7 +82,10 @@ def broker_holdings(state: dict, ticker: str, now: datetime | None = None) -> di
     calls = _calls([i for i in view
                     if (i.get("underlying") or "").upper() == t and i.get("instrument_type") == "OPTION"
                     and i.get("put_call") in ("CALL", "C", None) and (_f(i.get("quantity")) or 0) < 0])
-    return {"shares": shares, "calls": calls}
+    puts = _calls([i for i in view
+                   if (i.get("underlying") or "").upper() == t and i.get("instrument_type") == "OPTION"
+                   and i.get("put_call") in ("PUT", "P") and (_f(i.get("quantity")) or 0) < 0])
+    return {"shares": shares, "calls": calls, "puts": puts}
 
 
 def check(state: dict, tickers=None, now: datetime | None = None) -> list[dict]:
@@ -122,6 +125,13 @@ def check(state: dict, tickers=None, now: datetime | None = None) -> list[dict]:
             out.append({"ticker": t, "part": "short_calls", "mirror": mirror_calls, "log": log_calls,
                         "broker": None if broker is None else broker["calls"],
                         "verdict": "heal" if ok else "hold"})
+        mirror_puts = _calls(p.get("short_puts"))
+        log_puts = _calls(executor.replay_short_puts(t, state))
+        if not _calls_equal(mirror_puts, log_puts):
+            ok = broker is not None and _calls_equal(log_puts, broker.get("puts") or [])
+            out.append({"ticker": t, "part": "short_puts", "mirror": mirror_puts, "log": log_puts,
+                        "broker": None if broker is None else broker.get("puts"),
+                        "verdict": "heal" if ok else "hold"})
     return out
 
 
@@ -138,6 +148,8 @@ def heal(tickers=None, reason: str = "position drifted from the trade log; Schwa
         try:
             if d["part"] in ("shares", "cost_basis"):
                 executor.rebuild_shares_from_log(d["ticker"], reason)
+            elif d["part"] == "short_puts":
+                executor.rebuild_short_puts_from_log(d["ticker"], reason)
             else:
                 executor.rebuild_short_calls_from_log(d["ticker"], reason)
             healed.append(d)
