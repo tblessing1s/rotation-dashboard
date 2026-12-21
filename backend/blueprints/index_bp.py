@@ -77,6 +77,13 @@ def api_index_roll_advice():
         return _err(e)
 
 
+@index_bp.route("/api/index/rules", methods=["GET"])
+def api_index_rules():
+    """The playbook in force, in plain words (Settings → Automation)."""
+    import feeding_plan
+    return jsonify({"rules": feeding_plan.rules_in_force()})
+
+
 @index_bp.route("/api/index/allocation/settings", methods=["POST"])
 def api_index_allocation_settings():
     """Step 6 allocation settings for this book: starter fund/blocks, optional core

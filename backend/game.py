@@ -188,7 +188,9 @@ def option_field(*, funds: dict[str, dict], legs_by_ticker: dict[str, list], adv
             captured = a.get("captured_pct")
             entry = float(leg.get("entry_extrinsic_per_share") or 0)
             crop_value = round(entry * config.SHARES_PER_LOT, 2)
-            if a.get("ex_dividend"):
+            if a.get("action") == "let_go":
+                status = "letgo"                 # red + about break-even: let it be called
+            elif a.get("ex_dividend"):
                 status = "frost"
             elif a.get("action") == "escalate":
                 status = "storm"
@@ -206,7 +208,7 @@ def option_field(*, funds: dict[str, dict], legs_by_ticker: dict[str, list], adv
                 "exdiv_ahead": (a.get("ex_dividend_watch") or {}).get("ex_date"),
                 # Now: the protection in the price vs the time value still to earn.
                 "intrinsic_ps": a.get("intrinsic_ps"), "extrinsic_left_ps": a.get("extrinsic_left_ps"),
-                "flags": a.get("flags") or [],
+                "flags": a.get("flags") or [], "if_called": a.get("if_called"),
             })
             plots.append(plot)
     count = {}
@@ -577,6 +579,37 @@ def _csp_brief(state, metrics, light, spendable, today) -> dict:
 FIRST_CALL_CARD_DAYS = 14
 
 
+def _called_away_cards(state) -> list[dict]:
+    """Shares that LEFT at Schwab on a deck fund with a short call — almost always a
+    call assigned (red's let-go, or an ITM call at expiry). One tap books it
+    (``executor.record_called_away``: the call dropped with its premium kept, the
+    shares sold at the strike); then the cash feeds the next non-red fund. The
+    proposal comes from the last reconciliation — never auto-booked."""
+    try:
+        import fund_deck
+        import reconcile
+        tickers = {f["ticker"] for g in fund_deck.fund_sets(state) for f in g["funds"]}
+        report = (state.get("reconciliation") or {}).get("last") or {}
+        open_ids = {d["id"] for d in report.get("diffs") or [] if reconcile._diff_open(d)}
+    except Exception:  # noqa: BLE001
+        return []
+    cards = []
+    for r in report.get("suggested_resolutions") or []:
+        if r.get("kind") != "record_called_away" or r.get("diff_id") not in open_ids:
+            continue
+        t = str(r.get("ticker") or "").upper()
+        if t not in tickers:
+            continue
+        cards.append({"id": f"called-{r['diff_id']}", "kind": "csp", "urgent": True,
+                      "title": f"{t} shares were called away?",
+                      "body": (f"Schwab shows fewer {t} shares than your log. If your covered call was "
+                               "assigned, confirm it: the call closes with its premium kept and the shares "
+                               "sell at the strike. The cash then feeds your next non-red fund."),
+                      "cta": {"type": "called_away", "diff_id": r["diff_id"], "ticker": t,
+                              "label": "Confirm called away"}})
+    return cards
+
+
 def _first_call_cards(state, advice, today) -> list[dict]:
     """The flywheel's handoff: a put was ASSIGNED in the last two weeks and the
     fund has a block with no call — suggest that block's first covered call, its
@@ -750,6 +783,30 @@ def _scoreboard(state, tickers, funds, today) -> dict | None:
         return {"error": str(e)}
 
 
+def _feeding(state, metrics, light, spendable, field, cards, today) -> dict | None:
+    """The Farm's feeding plan (best-effort: a failure hides the card, nothing else)."""
+    try:
+        import csp_flywheel
+        import feeding_plan
+        import fund_deck
+        funds = metrics["funds"]
+        deck = {f["ticker"] for g in fund_deck.fund_sets(state) for f in g["funds"]}
+        lights = {t: csp_flywheel.entry_light(t, light) for t in funds}
+        entry = csp_flywheel.entry_fund(metrics, deck, light, lights=lights)
+        camps = csp_flywheel.campaigns(log.derived_executions(state), deck)
+        legs = [p for c in camps for p in _open_legs(c)]
+        monday = today.toordinal() - today.weekday()
+        this_week = sum(1 for c in camps for p in c.get("puts") or []
+                        if p.get("opened") and date.fromisoformat(str(p["opened"])[:10]).toordinal() >= monday)
+        return feeding_plan.build(funds=funds, settings=(metrics.get("allocation") or {}).get("settings") or {},
+                                  lights=lights, entry=entry, spendable=spendable, field=field,
+                                  open_puts=len(legs), puts_this_week=this_week,
+                                  inbox=len(cards), today=today)
+    except Exception as e:  # noqa: BLE001
+        log.logger.warning("feeding plan unavailable: %s", e)
+        return None
+
+
 def view(state: dict | None = None, today: date | None = None) -> dict:
     import account_gate
     import executor
@@ -807,6 +864,12 @@ def view(state: dict | None = None, today: date | None = None) -> dict:
         secondary = {"account_value": None, "error": str(e)}
     secondary["light"] = deck.get("regime")
     expiry = _expiry(state, funds, today)
+    cards = (_called_away_cards(state) + _recap_card(state, today) + _expiry_cards(expiry)
+             + _first_call_cards(state, advice, today) + _csp_cards(state, metrics, deck.get("regime"), spendable, today)
+             + decision_cards(metrics=metrics, advice=advice, swaps=deck.get("swaps") or {},
+                              achievements=ach, spendable=spendable,
+                              light_change=recent_light_change(today), today=today,
+                              bonus=_recent_bonus(state, today)))
     return {
         "authority": "advisory",
         "strategy_mode": strategy_mode.get(state),
@@ -847,11 +910,8 @@ def view(state: dict | None = None, today: date | None = None) -> dict:
         # Schwab deposits waiting for a tap (paycheck / bonus / not a contribution).
         "deposits": _deposits(state),
         "csp": _csp_brief(state, metrics, deck.get("regime"), spendable, today),
-        "cards": _recap_card(state, today) + _expiry_cards(expiry) + _first_call_cards(state, advice, today) + _csp_cards(
-            state, metrics, deck.get("regime"), spendable, today) + decision_cards(metrics=metrics, advice=advice, swaps=deck.get("swaps") or {},
-                                achievements=ach, spendable=spendable,
-                                light_change=recent_light_change(today), today=today,
-                                bonus=_recent_bonus(state, today)),
+        "cards": cards,
+        "feeding": _feeding(state, metrics, deck.get("regime"), spendable, field, cards, today),
         "scoreboard": _scoreboard(state, tickers, funds, today),
         "achievements": ach,
         "progression": prog,

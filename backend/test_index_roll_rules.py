@@ -260,9 +260,13 @@ def test_first_call_strike_by_light_never_below_the_adjusted_basis():
     thu = irr.first_call(light="green", adjusted_basis=490.0, cadence="weekly",
                          **{**kw, "today": date(2026, 12, 3)})
     assert thu["expiration"] == "2026-12-11"                          # Thursday: next week
+    gf = irr.first_call(light="green", adjusted_basis=505.3, cadence="weekly", **kw)
+    # Green wants spot + ½ ATR = 504, but the adjusted basis 505.30 floors it at 505.5.
+    assert gf["light_target"] == 504.0 and gf["strike"] == 505.5 and gf["floor_binds"]
     y = irr.first_call(light="yellow", adjusted_basis=498.3, cadence="weekly", **kw)
-    # Yellow wants spot − ½ ATR = 496, but the adjusted basis 498.30 floors it at 498.5.
-    assert y["light_target"] == 496.0 and y["strike"] == 498.5 and y["floor_binds"]
+    # Yellow wants 496; 496 + its premium covers 498.30, so the break-even floor allows it.
+    assert y["strike"] == 496.0 and y["breakeven_floor"] == 496.0 and not y["floor_binds"]
+    assert y["strike"] + y["premium_per_share"] >= 498.3
     r = irr.first_call(light="red", adjusted_basis=496.7, cadence="weekly", **kw)
     # Red goes in the money for protection even under cost: spot − 1 ATR = 492.
     assert r["strike"] == 492.0 and r["floor_waived"] and not r["floor_binds"]
@@ -404,3 +408,82 @@ def test_cadence_is_monthly_only_when_weeklies_are_known_absent():
     assert irr.cadence_for(True) == "weekly"
     assert irr.cadence_for(None) == "weekly"          # unknown (cold cache) is not "no weeklies"
     assert irr.cadence_for(False) == "monthly"
+
+
+# --- red: roll or let it be called ------------------------------------------------------
+def _eem_leg(prem=1.64):
+    return {**_leg(56.0, exp_days=1, contracts=3, entry_ext=0.45), "premium_per_share": prem}
+
+
+def test_red_itm_call_near_break_even_is_let_go(isolated_state):
+    # EEM 57.19, 56 call sold for 1.64, cost 57.71: called -> 56 + 1.64 − 57.71 = −0.07 (inside $0.10).
+    a = _advise(_eem_leg(), spot=57.19, atr=1.39, light="red", cost_basis=57.71, mark=1.20)
+    assert a["due"] and a["if_called"] == -0.07
+    assert a["action"] == "let_go" and a["choice"] is None
+    assert any("let it be called at 56" in f for f in a["flags"])
+
+
+def test_red_itm_call_well_under_cost_rolls_for_credit(isolated_state):
+    # Sold for only 1.30: called -> −0.41 — roll on (a credit lowers the cost first).
+    a = _advise(_eem_leg(1.30), spot=57.19, atr=1.39, light="red", cost_basis=57.71, mark=1.20)
+    assert a["if_called"] == -0.41 and a["action"] != "let_go"
+    # Earlier calls' premium counts: +0.40/share already earned -> −0.01 -> let it go.
+    b = _advise(_eem_leg(1.30), spot=57.19, atr=1.39, light="red", cost_basis=57.71, mark=1.20,
+                earlier_calls_ps=0.40)
+    assert b["if_called"] == -0.01 and b["action"] == "let_go"
+
+
+def test_yellow_or_green_keeps_the_block_and_otm_red_is_not_let_go(isolated_state):
+    y = _advise(_eem_leg(), spot=57.19, atr=1.39, light="yellow", cost_basis=57.71, mark=1.20)
+    assert y["action"] != "let_go" and y["if_called"] == -0.07
+    otm = _advise({**_eem_leg(0.40), "strike": 58.0}, spot=57.19, atr=1.39, light="red", cost_basis=57.71,
+                  mark=0.02)
+    assert otm["action"] != "let_go"            # out of the money: nothing to be called
+    not_due = _advise({**_eem_leg(), "expiration": (TODAY + timedelta(days=6)).isoformat()},
+                      spot=57.19, atr=1.39, light="red", cost_basis=57.71, mark=1.60, entry_extrinsic=0.45)
+    assert not_due["action"] == "hold"
+
+
+def test_earlier_call_credit_counts_closed_calls_since_the_shares_arrived(isolated_state):
+    _book([{"action": "buy_shares", "ticker": "EEM", "qty": 100, "price_per_share": 58.5,
+            "execution_total": 5850, "date": "2026-12-18T21:00:00Z"},
+           {"action": "sell_short", "ticker": "EEM", "strike": 57, "contracts": 1, "premium_per_share": 1.0,
+            "premium_total": 100.0, "date": "2026-12-21T15:00:00Z", "expiration": "2026-12-24"},
+           {"action": "close_short", "ticker": "EEM", "strike": 57, "contracts": 1, "close_price_per_share": 0.6,
+            "date": "2026-12-23T15:00:00Z", "expiration": "2026-12-24"},
+           {"action": "sell_short", "ticker": "EEM", "strike": 56, "contracts": 1, "premium_per_share": 1.5,
+            "premium_total": 150.0, "date": "2026-12-23T15:00:00Z", "expiration": "2026-12-31"}])
+    st = log.load_state()
+    open_legs = [{"entry_premium_total": 150.0}]
+    assert irr._earlier_call_credit_ps(st, "EEM", open_legs) == 0.40      # (100 − 60) / 100
+
+
+def test_yellow_breakeven_floor_only_as_low_as_the_premium_covers(monkeypatch):
+    kw = dict(spot=500.0, atr=8.0, sigma=0.18, q=0.0, dte=7)
+    # Cost far above: no strike's premium covers it -> the plain floor.
+    hi = irr.call_strike(light="yellow", basis=520.0, **kw)
+    assert hi["strike"] == 520.0 and hi["breakeven_floor"] is None and hi["floor_binds"]
+    # Cost just above the target: the lowest strike whose strike + premium >= cost.
+    mid = irr.call_strike(light="yellow", basis=500.5, **kw)
+    k = mid["strike"]
+    assert 496.0 <= k < 500.5 and k + irr.call_value(500.0, k, 7, 0.18) >= 500.5
+    assert k - 0.5 < 496.0 or (k - 0.5) + irr.call_value(500.0, k - 0.5, 7, 0.18) < 500.5
+    # Green never uses it; switched off, yellow floors at cost again.
+    assert irr.call_strike(light="green", basis=505.3, **kw)["strike"] == 505.5
+    monkeypatch.setattr(config, "INDEX_YELLOW_BREAKEVEN_FLOOR", False)
+    assert irr.call_strike(light="yellow", basis=500.5, **kw)["strike"] == 500.5
+
+
+def test_option_chain_screen_uses_the_farms_strike(isolated_state, monkeypatch):
+    import csp_flywheel
+    _book([{"action": "buy_shares", "ticker": "EEM", "qty": 300, "price_per_share": 57.71,
+            "execution_total": 17313, "date": "2026-12-18T21:00:00Z"}])
+    st = log.load_state()
+    monkeypatch.setattr(csp_flywheel, "fund_light_for", lambda t, df=None: {"color": "red", "greens": 0})
+    r = irr.screen_call_strike(st, "EEM", 57.27, 1.39, "green")
+    # Green market, red fund -> red: 57.27 − 1.39 = 55.88 -> 56, under the 57.71 cost (waived).
+    assert r["light"] == "red" and r["strike"] == 56.0 and r["floor_waived"]
+    assert "price − 1 ATR" in r["label"] and "below your $57.71 cost" in r["label"]
+    monkeypatch.setattr(csp_flywheel, "fund_light_for", lambda t, df=None: {"color": "green", "greens": 4})
+    g = irr.screen_call_strike(st, "EEM", 57.27, 1.39, "green")
+    assert g["light"] == "green" and g["strike"] == 58.0 and not g["floor_waived"]

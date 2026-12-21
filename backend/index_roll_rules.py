@@ -93,6 +93,71 @@ def floor_waived(light: str | None) -> bool:
     return light == "red" and bool(getattr(config, "INDEX_RED_ITM_BELOW_COST", False))
 
 
+def breakeven_floor(*, floor: float | None, target: float, light: str | None, spot: float,
+                    basis: float | None, dte: int, sigma: float, q: float = 0.0) -> float | None:
+    """YELLOW: the lowest strike between the light's target and the cost floor whose
+    strike + (model) premium still covers the cost — so being called is break-even
+    or better (``config.INDEX_YELLOW_BREAKEVEN_FLOOR``). Other lights, or nothing
+    qualifies: the plain floor. PURE."""
+    if (light != "yellow" or floor is None or not basis or target >= floor
+            or not getattr(config, "INDEX_YELLOW_BREAKEVEN_FLOOR", False)):
+        return floor
+    s = _round_strike(target)
+    while s < floor - 1e-9:
+        if s + call_value(spot, s, max(1, int(dte)), sigma, q) >= float(basis) - 1e-9:
+            return s
+        s = round(s + 0.5, 2)
+    return floor
+
+
+def call_strike(*, spot: float, atr: float, sigma: float, q: float, light: str | None,
+                basis: float | None, dte: int) -> dict:
+    """The index rules' strike for a NEW call (first call, or what the option chain
+    screen suggests): the light's target, floored at the cost — red waives the
+    floor, yellow may use the break-even floor. PURE."""
+    target = light_target(spot, atr, light)
+    floor = strike_floor(basis, atr)
+    waived = floor_waived(light) and floor is not None
+    eff = None if waived else breakeven_floor(floor=floor, target=target, light=light, spot=spot,
+                                              basis=basis, dte=dte, sigma=sigma, q=q)
+    strike = max(target, eff) if eff is not None else target
+    return {"strike": strike, "light_target": target, "floor": floor, "floor_waived": waived,
+            "breakeven_floor": eff if (eff is not None and floor is not None and eff < floor) else None,
+            "floor_binds": eff is not None and eff > target}
+
+
+LIGHT_RULE_TEXT = {"green": "price + ½ ATR (out of the money)",
+                   "yellow": "price − ½ ATR (slightly in the money)",
+                   "red": "price − 1 ATR (in the money, for protection)"}
+
+
+def screen_call_strike(state: dict, ticker: str, spot: float, atr: float, market_light: str | None,
+                       df=None, dte: int = 7) -> dict:
+    """The index rules' call strike for the option chain screen, so it never
+    disagrees with the Farm: the worse of the market light and the fund's own,
+    the light's target, the cost floor (red waived, yellow break-even)."""
+    import indicators
+    light = market_light
+    try:
+        import csp_flywheel
+        light = csp_flywheel.put_light(market_light, csp_flywheel.fund_light_for(ticker, df))["used"] or market_light
+    except Exception:  # noqa: BLE001 — the market light alone
+        pass
+    sigma = ((indicators.hist_vol(df) or 0) / 100.0) if df is not None else 0.0
+    basis = _adjusted_basis(state, ticker)["adjusted"]
+    pick = call_strike(spot=spot, atr=atr, sigma=sigma or 0.2, q=0.0, light=light, basis=basis, dte=dte)
+    lt = light if light in LIGHT_RULE_TEXT else "yellow"
+    label = f"Index rules · {lt}: {LIGHT_RULE_TEXT[lt]}"
+    if pick["floor_waived"] and basis and pick["strike"] < basis:
+        label += f" — below your ${basis:.2f} cost (red)"
+    elif pick["breakeven_floor"] is not None:
+        label += f" — strike + premium covers your ${basis:.2f} cost"
+    elif pick["floor_binds"]:
+        label += f" — raised to your ${basis:.2f} cost"
+    return {**pick, "light": lt, "basis": basis, "label": label,
+            "atr_mult": config.INDEX_STRIKE_DEPTH_ATR.get(lt)}
+
+
 def strike_floor(cost_basis: float | None, atr: float) -> float | None:
     if not cost_basis:
         return None
@@ -284,8 +349,12 @@ def advise_leg(leg: dict, *, ticker: str, spot: float, atr: float, sigma: float,
                light: str | None, cost_basis: float | None, mark: float | None,
                entry_extrinsic: float | None, dividend: dict | None, cadence: str,
                weekly_premium_block: float | None, reserve: float, block_share: float,
-               spent_this_week: float, today: date) -> dict:
-    """The index rulebook's advice for one open call. PURE."""
+               spent_this_week: float, today: date, earlier_calls_ps: float = 0.0) -> dict:
+    """The index rulebook's advice for one open call. PURE.
+
+    ``earlier_calls_ps`` is what the block's EARLIER calls netted per share (sold −
+    bought back) since the shares arrived; with this call's premium it gives the
+    result if the shares are called (``if_called``)."""
     k = float(leg["strike"])
     contracts = int(leg.get("contracts") or 0)
     exp = _day(leg.get("expiration"))
@@ -299,6 +368,9 @@ def advise_leg(leg: dict, *, ticker: str, spot: float, atr: float, sigma: float,
     floor_level = strike_floor(cost_basis, atr)
     waived = floor_waived(light) and floor_level is not None
     floor = None if waived else floor_level
+    if floor is not None and light == "yellow":
+        floor = breakeven_floor(floor=floor, target=target, light=light, spot=spot, basis=cost_basis,
+                                dte=config.FUND_DECK_CADENCE_DAYS.get(cadence, 7), sigma=sigma, q=q)
     flags, binds = [], []
     if waived and target < floor_level:
         flags.append(f"Red light: the strike may go below your (adjusted) cost {floor_level} for protection — "
@@ -354,7 +426,20 @@ def advise_leg(leg: dict, *, ticker: str, spot: float, atr: float, sigma: float,
     if exdiv and choice is not None and choice.get("clears_exdiv") is False:
         flags.append("No roll within the budget gets past the dividend — even rolled, an early "
                      "assignment stays possible. Your call: roll anyway, or accept it.")
-    if due_reasons:
+    # If called away: strike + every call premium the block earned − the cost.
+    prem_ps = leg.get("premium_per_share")
+    if_called = (round(k + float(prem_ps) + float(earlier_calls_ps or 0) - float(cost_basis), 4)
+                 if (prem_ps is not None and cost_basis) else None)
+    let_go = (due_reasons and light == "red" and intrinsic > 0 and if_called is not None
+              and if_called >= -float(getattr(config, "INDEX_RED_LET_GO_TOLERANCE", 0.10)) - 1e-9)
+    if let_go:
+        # Red, in the money, about break-even or better if called: don't pay to keep
+        # a falling fund — let the shares go; the cash feeds the next non-red fund.
+        action = "let_go"
+        flags.append(f"Red and in the money: let it be called at {k:g} — about "
+                     f"{'+' if if_called >= 0 else '−'}${abs(if_called):.2f}/share vs your cost. "
+                     "The cash goes to the next non-red fund.")
+    elif due_reasons:
         if choice is None:
             action = "escalate"
             binds.append({"kind": "rally_escalation", "target": floored_target,
@@ -378,8 +463,9 @@ def advise_leg(leg: dict, *, ticker: str, spot: float, atr: float, sigma: float,
         "light_target": target, "floor": floor_level, "floor_waived": waived, "target": floored_target,
         "within_deadband": within_deadband,
         "due": bool(due_reasons), "due_reasons": due_reasons,
-        "action": action, "branch": plan["branch"] if due_reasons else None,
-        "choice": choice if due_reasons else None,
+        "action": action, "branch": plan["branch"] if (due_reasons and action != "let_go") else None,
+        "choice": choice if (due_reasons and action != "let_go") else None,
+        "if_called": round(if_called, 2) if if_called is not None else None,
         "fallback": plan["fallback"] if action == "escalate" else None,
         "budget": b, "ex_dividend": exdiv, "ex_dividend_watch": exdiv_watch, "flags": flags, "binds": binds,
         "premium_floor_week": round(premium_floor, 2),
@@ -419,6 +505,31 @@ def _adjusted_basis(state: dict, ticker: str) -> dict:
     return {"basis": basis, "adjusted": max(adjusted, 0.0), "put_credit": round(credit, 2)}
 
 
+def _earlier_call_credit_ps(state: dict, ticker: str, open_legs: list[dict]) -> float:
+    """What the fund's CLOSED calls netted per share held (premium sold − paid to
+    buy back) since its oldest open lot arrived. Open legs' premium is excluded
+    (each is counted on its own leg). Best-effort: 0 when unknown."""
+    try:
+        import swap_opportunities
+        lots = swap_opportunities.tax_lots(state).get(ticker, [])
+        held = sum(int(l["qty"]) for l in lots)
+        if not held:
+            return 0.0
+        since = min(str(l.get("date") or "") for l in lots)
+        sold = paid = 0.0
+        for e in log.derived_executions(state):
+            if str(e.get("ticker") or "").upper() != ticker or str(e.get("date") or "")[:10] < since:
+                continue
+            if e.get("action") == "sell_short":
+                sold += float(e.get("premium_total") or 0)
+            elif e.get("action") == "close_short" and e.get("close_price_per_share") is not None:
+                paid += float(e["close_price_per_share"]) * int(e.get("contracts") or 0) * LOT
+        still_open = sum(float(l.get("entry_premium_total") or 0) for l in open_legs)
+        return round((sold - paid - still_open) / held, 4)
+    except Exception:  # noqa: BLE001 — advisory input
+        return 0.0
+
+
 def first_call(*, spot: float, atr: float, sigma: float, q: float, light: str | None,
                adjusted_basis: float | None, cadence: str, today: date,
                dividend: dict | None = None) -> dict:
@@ -427,10 +538,6 @@ def first_call(*, spot: float, atr: float, sigma: float, q: float, light: str | 
     ADJUSTED basis — so a call can't lock in a loss on shares the puts bought at a
     discount — on the next weekly (or monthly) expiration. Model premium. PURE."""
     import market_calendar
-    target = light_target(spot, atr, light)
-    floor = strike_floor(adjusted_basis, atr)
-    waived = floor_waived(light) and floor is not None
-    strike = max(target, floor) if (floor is not None and not waived) else target
     if cadence == "monthly":
         # The next standard monthly (3rd Friday) at least a week out.
         y, mth = today.year, today.month
@@ -444,6 +551,8 @@ def first_call(*, spot: float, atr: float, sigma: float, q: float, light: str | 
     else:
         exp = market_calendar.entry_weekly_expiration(today)   # Mon–Wed this week, Thu+ next
     dte = max(1, (exp - today).days)
+    pick = call_strike(spot=spot, atr=atr, sigma=sigma, q=q, light=light, basis=adjusted_basis, dte=dte)
+    target, floor, waived, strike = pick["light_target"], pick["floor"], pick["floor_waived"], pick["strike"]
     prem = call_value(spot, strike, dte, sigma, q)
     extrinsic = max(prem - max(spot - strike, 0.0), 0.0)
     # An in-the-money first call over an ex-date: warn before it's sold (any level).
@@ -464,7 +573,7 @@ def first_call(*, spot: float, atr: float, sigma: float, q: float, light: str | 
                  "if_called_per_share": round(strike + prem - float(adjusted_basis), 2)}
     return {"strike": strike, "light_target": target, "floor": floor, "adjusted_basis": adjusted_basis,
             "ex_dividend_risk": risk, "floor_waived": waived, "below_cost": below,
-            "floor_binds": floor is not None and not waived and floor > target,
+            "floor_binds": pick["floor_binds"], "breakeven_floor": pick["breakeven_floor"],
             "expiration": exp.isoformat(), "dte": dte, "cadence": cadence,
             "premium_per_share": round(prem, 2), "extrinsic_per_share": round(extrinsic, 2),
             "intrinsic_per_share": round(max(spot - strike, 0.0), 2),
@@ -517,6 +626,7 @@ def advise(state: dict, *, market: dict, light: str | None, today: date | None =
         lights[t] = light
         ab = _adjusted_basis(state, t)
         basis = ab["adjusted"]
+        earlier_calls = _earlier_call_credit_ps(state, t, legs_by_t[t])
         c_total = sum(int(l["contracts"]) for l in legs_by_t[t]) or 1
         for leg in legs_by_t[t]:
             share = (covered_value.get(t, 0.0) / total_cov * int(leg["contracts"]) / c_total
@@ -528,7 +638,8 @@ def advise(state: dict, *, market: dict, light: str | None, today: date | None =
                 entry_extrinsic=leg.get("entry_extrinsic_per_share"),
                 dividend=m.get("dividend"), cadence=m.get("cadence", "weekly"),
                 weekly_premium_block=m.get("weekly_premium_block"),
-                reserve=reserve, block_share=share, spent_this_week=spent, today=today))
+                reserve=reserve, block_share=share, spent_this_week=spent, today=today,
+                earlier_calls_ps=earlier_calls))
         blocks = held.get(t, 0) // LOT
         strong = strong_uptrend(m.get("df"), m.get("atr"), light)
         want = (math.floor(blocks * STRONG_TREND_COVERAGE_PCT / 100) if (strong and blocks >= 2)

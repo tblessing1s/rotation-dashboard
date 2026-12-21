@@ -2010,6 +2010,7 @@ def replay_short_calls(ticker: str, state: dict | None = None) -> list[dict]:
                 "dte": 5, "entry_extrinsic_per_share": e.get("entry_extrinsic_per_share"),
                 "entry_premium_total": e.get("premium_total"),
                 "current_bid": e.get("premium_per_share"), "current_cost": e.get("premium_total"),
+                "premium_per_share": e.get("premium_per_share"),
             })
         else:  # close_short
             need = int(e.get("contracts") or 0)

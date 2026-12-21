@@ -198,7 +198,8 @@ def plan(put: dict, contracts: list[dict], spot: float, light: str | None, spend
                                           "bid": old.get("bid"), "ask": old.get("ask"), "mid": om,
                                           "symbol": old.get("symbol")}}
     new = None
-    if exp:
+    red_close = light == "red" and bool(getattr(config, "INDEX_SKIP_RED_ENTRIES", False))
+    if exp and not red_close:
         n = int(put.get("contracts") or 1)
         # Every contract rolls together: the extra strike must be secured n times.
         extra_cap = (spendable / (100.0 * n)) if spendable is not None else 0.0
@@ -210,7 +211,10 @@ def plan(put: dict, contracts: list[dict], spot: float, light: str | None, spend
         target = cf.round_tick(om, tk, down=False) if om else old.get("ask")
         ceiling = min(old.get("ask") or target, cf.round_tick((om or 0) + spread / 4.0, tk, down=False))
         return {**base, "action": "close", "price": {"target": target, "floor": max(ceiling, target), "tick": tk},
-                "why": ("No next-week put fits your free cash inside today's ladder window — buying "
+                "red": red_close,
+                "why": (f"{cap:.0f}% captured on a RED fund — buying it back to keep the profit instead of "
+                        "rolling into a new put (no new entries on red); the cash feeds the next non-red fund.")
+                if red_close else ("No next-week put fits your free cash inside today's ladder window — buying "
                         "this one back to lock in the profit. Re-entry is manual.") if exp else
                        "No next-week expiration listed — buying this one back to lock in the profit."}
     price = cf.roll_price(old, new, ticker)
@@ -634,7 +638,7 @@ def _decision_inputs(ticker: str, spot: float) -> dict:
     out = {}
     try:
         import weeklies
-        out["monthly"] = weeklies.cached(ticker)[1] is not True
+        out["monthly"] = weeklies.cached(ticker)[1] is False   # unknown (cold cache) stays weekly
     except Exception:  # noqa: BLE001
         pass
     try:
@@ -865,7 +869,7 @@ def run(now: datetime | None = None, client=None) -> list[dict]:
         if not spot:
             continue
         import weeklies
-        monthly = weeklies.cached(t)[1] is not True
+        monthly = weeklies.cached(t)[1] is False   # unknown (cold cache) stays weekly
         try:
             import data_handler
             df = data_handler.get_daily(t)

@@ -50,9 +50,10 @@ def check_cash_ready(today: date | None = None) -> dict | None:
     state = log.load_state()
     today = today or date.today()
     m = index_metrics.live(state)
-    fund = (m.get("next_block") or {}).get("target")
-    price = ((m.get("funds") or {}).get(fund) or {}).get("price") if fund else None
     tickers = {f["ticker"] for g in fund_deck.fund_sets(state) for f in g["funds"]}
+    # The fund new money actually feeds (the next block's, unless it's red).
+    fund = cf.entry_fund(m, tickers, fund_deck.current_regime())["fund"]
+    price = ((m.get("funds") or {}).get(fund) or {}).get("price") if fund else None
     camps = cf.campaigns(log.derived_executions(state), tickers)
     pic = cf.cash_for(state, camps)
     free = pic.get("spendable")

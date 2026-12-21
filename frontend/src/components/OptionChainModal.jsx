@@ -308,8 +308,12 @@ export default function OptionChainModal({ ticker, accountGate, needsManualReaso
                 <span className="text-slate-400">Regime</span>
                 <Pill status={chain.regime}>{regimeBanner}</Pill>
                 <span className="text-slate-400">
-                  {chain.posture && <span className="mr-1 capitalize">{chain.posture}</span>}
-                  {chain.atr_mult}×ATR{chain.itm_pct != null ? ` / ${(chain.itm_pct * 100).toFixed(0)}% ITM floor` : ""}
+                  {chain.index_rule ? chain.index_rule.label : (
+                    <>
+                      {chain.posture && <span className="mr-1 capitalize">{chain.posture}</span>}
+                      {chain.atr_mult}×ATR{chain.itm_pct != null ? ` / ${(chain.itm_pct * 100).toFixed(0)}% ITM floor` : ""}
+                    </>
+                  )}
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -550,8 +554,12 @@ export default function OptionChainModal({ ticker, accountGate, needsManualReaso
                 </h3>
                 {weekly && (
                   <span className="text-xs text-slate-500">
-                    {weekly.atr_mult}×ATR {fmt(weekly.atr, 2)}
-                    {weekly.itm_pct != null ? ` / ${(weekly.itm_pct * 100).toFixed(0)}% ITM floor` : ""}
+                    {weekly.index_rule ? `${weekly.index_rule.light} · ATR ${fmt(weekly.atr, 2)} · same as the Farm` : (
+                      <>
+                        {weekly.atr_mult}×ATR {fmt(weekly.atr, 2)}
+                        {weekly.itm_pct != null ? ` / ${(weekly.itm_pct * 100).toFixed(0)}% ITM floor` : ""}
+                      </>
+                    )}
                   </span>
                 )}
               </div>

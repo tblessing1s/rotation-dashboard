@@ -197,6 +197,8 @@ def test_game_view_smoke(isolated_state, monkeypatch):
     assert g["freedom"]["blocks_owned"] == 2
     assert len(g["block_cards"]) == 2 and g["block_cards"][0]["call"] is None
     assert g["income"]["weeks"] and g["achievements"]["achievements"][0]["id"] == "first_block"
+    fp = g["feeding"]
+    assert fp and fp["funds"][0]["ticker"] == "IWM" and fp["checklist"] and fp["rules"]
 
 
 def test_game_modules_are_never_imported_by_the_decision_path():

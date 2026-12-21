@@ -639,6 +639,7 @@ export const api = {
   indexForecast: (inputs) =>
     request("/api/index/forecast", { method: "POST", body: JSON.stringify({ inputs }) }),
   // Step 6 allocation settings (starter / core / scoring mode), per account.
+  indexRules: () => request("/api/index/rules"),
   saveAllocationSettings: (values) =>
     request("/api/index/allocation/settings", { method: "POST", body: JSON.stringify({ values }) }),
   // kind: "paycheck" (default) or "bonus" (kept out of the regular pace).

@@ -747,8 +747,22 @@ export default function CspPanel({ onOpenTicket, onChanged, onFirstCall }) {
       <Duplicates items={data.duplicates} onDone={refresh} />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="text-sm text-slate-200">
-          {LIGHT_DOT[data.light] || "●"} Next block: <b><FundLink ticker={data.fund} /></b>{data.chosen ? " ⭐" : ""}
-          {" "}<FundLight light={data.put?.fund_light || data.fund_light} putLight={data.put?.put_light} detail />
+          {data.fund ? (
+            <>
+              {LIGHT_DOT[data.light] || "●"} {data.red_skipped?.length ? "New money feeds" : "Next block"}: <b><FundLink ticker={data.fund} /></b>
+              {data.chosen && !data.red_skipped?.length ? " ⭐" : ""}
+              {" "}<FundLight light={data.put?.fund_light || data.fund_light} putLight={data.put?.put_light} detail />
+            </>
+          ) : data.action === "red_wait" ? <span>🔴 Every fund is red — new puts wait</span> : null}
+          {data.red_skipped?.length > 0 && (
+            <div className="mt-1 flex flex-wrap gap-1 text-[11px]">
+              {data.red_skipped.map((r) => (
+                <span key={r.ticker} className="rounded-full border border-rose-500/50 bg-rose-950/40 px-2 py-0.5 text-rose-200">
+                  🔴 <FundLink ticker={r.ticker} /> red — waiting for yellow
+                </span>
+              ))}
+            </div>
+          )}
         </div>
         <div className="flex gap-1 text-xs">
           {["weekly", "monthly"].map((c) => (
