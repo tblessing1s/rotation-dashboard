@@ -671,5 +671,7 @@ export const api = {
     request("/api/fund-deck/settings", { method: "POST", body: JSON.stringify({ values }) }),
   saveFundDeckFunds: (sets) =>
     request("/api/fund-deck/funds", { method: "POST", body: JSON.stringify({ sets }) }),
+  // Does a ticker suit the wheel? Weeklies, liquidity, volatility rating (advice only).
+  vetFund: (ticker) => request(`/api/fund-deck/vet?ticker=${encodeURIComponent(ticker)}`),
   resetFundDeckFunds: () => request("/api/fund-deck/funds/reset", { method: "POST" }),
 };

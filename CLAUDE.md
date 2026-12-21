@@ -264,6 +264,12 @@ Match the surrounding style; don't introduce a linter unless asked.
   taken their cash. A sub-switch (`index_red_tranche_new`, default OFF) also lets it
   START a red fund the book doesn't hold — same one-contract steps and limits. Its puts join the suggestion's `more` (flagged `red_tranche`), so the
   ordinary one-tap entry validates and places them; nothing unattended.
+- **Fund vet (zero authority):** `fund_vet.py` (GET `/api/fund-deck/vet?ticker=`, the Deck
+  editor's "Check fit" and the automatic check on Add fund) reads a ticker live and
+  reports weeklies (`weeklies.has_weeklies`; unknown warns), liquidity (the Wheel-ready
+  spread/open-interest test) and a volatility rating from ATM implied vol (low <15,
+  moderate 15–28, elevated 28–45, high >45; realized vol and IV rank alongside) as
+  GOOD_FIT / CHECK / POOR_FIT. It only warns — a save is confirmed, never blocked.
 - **Optional deps:** `pywebpush` (web-push) and `boto3` (S3 backup) are lazily
   imported and not required for the test suite. `pywebpush`'s `http-ece` sub-dep
   may fail to build in some containers; that's expected and non-fatal.

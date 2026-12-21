@@ -30,6 +30,19 @@ def api_fund_deck_wheel_ready():
         return _err(e)
 
 
+@fund_deck_bp.route("/api/fund-deck/vet", methods=["GET"])
+def api_fund_deck_vet():
+    """Does a ticker suit the wheel? Weeklies, liquidity and a volatility rating,
+    read live (fund_vet.py; advice only — it never blocks a save)."""
+    try:
+        import fund_vet
+        return jsonify(fund_vet.vet(request.args.get("ticker", "")))
+    except ValueError as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
 @fund_deck_bp.route("/api/fund-deck/settings", methods=["GET"])
 def api_fund_deck_settings():
     try:
