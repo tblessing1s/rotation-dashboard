@@ -78,3 +78,20 @@ def test_more_puts_never_offers_a_red_fund(red_on):
     cf.more_puts({}, METRICS, [], [], "green", TODAY, 30000.0, skip={"IWM"},
                  fetch_chain=lambda t: (read.append(t), (50.0, []))[1])
     assert read == ["XLF"]                # yellow: considered
+
+
+def test_called_away_card_from_the_last_reconciliation(monkeypatch):
+    import fund_deck
+    import game
+    monkeypatch.setattr(fund_deck, "fund_sets", lambda st: [{"funds": [{"ticker": "EEM"}]}])
+    state = {"reconciliation": {"last": {
+        "diffs": [{"id": "d1", "classification": "QUANTITY_MISMATCH"},
+                  {"id": "d2", "classification": "QUANTITY_MISMATCH", "resolution": {"status": "resolved"}}],
+        "suggested_resolutions": [
+            {"diff_id": "d1", "kind": "record_called_away", "ticker": "EEM"},
+            {"diff_id": "d2", "kind": "record_called_away", "ticker": "EEM"},      # already booked
+            {"diff_id": "d1", "kind": "resolve_with_adjustment", "ticker": "EEM"},
+            {"diff_id": "d1", "kind": "record_called_away", "ticker": "TSLA"}]}}}   # not a deck fund
+    (card,) = game._called_away_cards(state)
+    assert card["cta"] == {"type": "called_away", "diff_id": "d1", "ticker": "EEM", "label": "Confirm called away"}
+    assert game._called_away_cards({}) == []

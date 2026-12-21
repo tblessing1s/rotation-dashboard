@@ -739,6 +739,18 @@ def option_chain(ticker: str, strategy: str = "atr", refresh: bool = False) -> d
     weekly_iv = None
     if atr_val is not None and price is not None:
         sp = strike_policy.suggest_strike(price, atr_val, regime_status)
+        index_rule = None
+        if strategy_mode.is_index():
+            # Index funds: the same strike the Farm's call ticket would sell, so the
+            # two screens never disagree (index_roll_rules.call_strike).
+            try:
+                import index_roll_rules
+                index_rule = index_roll_rules.screen_call_strike(
+                    log.load_state(), ticker, float(price), float(atr_val), regime_status, df=df)
+                sp = {**sp, "strike": index_rule["strike"], "atr_mult": index_rule["atr_mult"],
+                      "itm_pct": None, "posture": "index"}
+            except Exception as e:  # noqa: BLE001 — fall back to the single-stock policy
+                log.logger.warning("index call strike for %s unavailable: %s", ticker, e)
         suggested_strike = sp["strike"]
         # CFM sells one weekly call on the coming Friday (Thursday on a holiday
         # week) — the nearest weekly boundary, not the nearest *daily*. IWM/SPY
@@ -778,7 +790,7 @@ def option_chain(ticker: str, strategy: str = "atr", refresh: bool = False) -> d
             "atr": round(atr_val, 2),
             "atr_mult": sp["atr_mult"],
             "itm_pct": sp["itm_pct"],
-            "posture": sp["posture"],
+            "posture": sp["posture"], "index_rule": index_rule,
             "strikes": strikes,
             "expirations": exp_groups,
         }
@@ -872,6 +884,7 @@ def option_chain(ticker: str, strategy: str = "atr", refresh: bool = False) -> d
         "atr_mult": (weekly or {}).get("atr_mult"),
         "itm_pct": (weekly or {}).get("itm_pct"),
         "posture": (weekly or {}).get("posture"),
+        "index_rule": (weekly or {}).get("index_rule"),
         "underlying_price": round(underlying, 2) if underlying is not None else None,
         "suggested_action": suggested_action,
         "action_reason": action_reason,

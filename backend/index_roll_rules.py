@@ -93,6 +93,71 @@ def floor_waived(light: str | None) -> bool:
     return light == "red" and bool(getattr(config, "INDEX_RED_ITM_BELOW_COST", False))
 
 
+def breakeven_floor(*, floor: float | None, target: float, light: str | None, spot: float,
+                    basis: float | None, dte: int, sigma: float, q: float = 0.0) -> float | None:
+    """YELLOW: the lowest strike between the light's target and the cost floor whose
+    strike + (model) premium still covers the cost — so being called is break-even
+    or better (``config.INDEX_YELLOW_BREAKEVEN_FLOOR``). Other lights, or nothing
+    qualifies: the plain floor. PURE."""
+    if (light != "yellow" or floor is None or not basis or target >= floor
+            or not getattr(config, "INDEX_YELLOW_BREAKEVEN_FLOOR", False)):
+        return floor
+    s = _round_strike(target)
+    while s < floor - 1e-9:
+        if s + call_value(spot, s, max(1, int(dte)), sigma, q) >= float(basis) - 1e-9:
+            return s
+        s = round(s + 0.5, 2)
+    return floor
+
+
+def call_strike(*, spot: float, atr: float, sigma: float, q: float, light: str | None,
+                basis: float | None, dte: int) -> dict:
+    """The index rules' strike for a NEW call (first call, or what the option chain
+    screen suggests): the light's target, floored at the cost — red waives the
+    floor, yellow may use the break-even floor. PURE."""
+    target = light_target(spot, atr, light)
+    floor = strike_floor(basis, atr)
+    waived = floor_waived(light) and floor is not None
+    eff = None if waived else breakeven_floor(floor=floor, target=target, light=light, spot=spot,
+                                              basis=basis, dte=dte, sigma=sigma, q=q)
+    strike = max(target, eff) if eff is not None else target
+    return {"strike": strike, "light_target": target, "floor": floor, "floor_waived": waived,
+            "breakeven_floor": eff if (eff is not None and floor is not None and eff < floor) else None,
+            "floor_binds": eff is not None and eff > target}
+
+
+LIGHT_RULE_TEXT = {"green": "price + ½ ATR (out of the money)",
+                   "yellow": "price − ½ ATR (slightly in the money)",
+                   "red": "price − 1 ATR (in the money, for protection)"}
+
+
+def screen_call_strike(state: dict, ticker: str, spot: float, atr: float, market_light: str | None,
+                       df=None, dte: int = 7) -> dict:
+    """The index rules' call strike for the option chain screen, so it never
+    disagrees with the Farm: the worse of the market light and the fund's own,
+    the light's target, the cost floor (red waived, yellow break-even)."""
+    import indicators
+    light = market_light
+    try:
+        import csp_flywheel
+        light = csp_flywheel.put_light(market_light, csp_flywheel.fund_light_for(ticker, df))["used"] or market_light
+    except Exception:  # noqa: BLE001 — the market light alone
+        pass
+    sigma = ((indicators.hist_vol(df) or 0) / 100.0) if df is not None else 0.0
+    basis = _adjusted_basis(state, ticker)["adjusted"]
+    pick = call_strike(spot=spot, atr=atr, sigma=sigma or 0.2, q=0.0, light=light, basis=basis, dte=dte)
+    lt = light if light in LIGHT_RULE_TEXT else "yellow"
+    label = f"Index rules · {lt}: {LIGHT_RULE_TEXT[lt]}"
+    if pick["floor_waived"] and basis and pick["strike"] < basis:
+        label += f" — below your ${basis:.2f} cost (red)"
+    elif pick["breakeven_floor"] is not None:
+        label += f" — strike + premium covers your ${basis:.2f} cost"
+    elif pick["floor_binds"]:
+        label += f" — raised to your ${basis:.2f} cost"
+    return {**pick, "light": lt, "basis": basis, "label": label,
+            "atr_mult": config.INDEX_STRIKE_DEPTH_ATR.get(lt)}
+
+
 def strike_floor(cost_basis: float | None, atr: float) -> float | None:
     if not cost_basis:
         return None
@@ -303,6 +368,9 @@ def advise_leg(leg: dict, *, ticker: str, spot: float, atr: float, sigma: float,
     floor_level = strike_floor(cost_basis, atr)
     waived = floor_waived(light) and floor_level is not None
     floor = None if waived else floor_level
+    if floor is not None and light == "yellow":
+        floor = breakeven_floor(floor=floor, target=target, light=light, spot=spot, basis=cost_basis,
+                                dte=config.FUND_DECK_CADENCE_DAYS.get(cadence, 7), sigma=sigma, q=q)
     flags, binds = [], []
     if waived and target < floor_level:
         flags.append(f"Red light: the strike may go below your (adjusted) cost {floor_level} for protection — "
@@ -470,10 +538,6 @@ def first_call(*, spot: float, atr: float, sigma: float, q: float, light: str | 
     ADJUSTED basis — so a call can't lock in a loss on shares the puts bought at a
     discount — on the next weekly (or monthly) expiration. Model premium. PURE."""
     import market_calendar
-    target = light_target(spot, atr, light)
-    floor = strike_floor(adjusted_basis, atr)
-    waived = floor_waived(light) and floor is not None
-    strike = max(target, floor) if (floor is not None and not waived) else target
     if cadence == "monthly":
         # The next standard monthly (3rd Friday) at least a week out.
         y, mth = today.year, today.month
@@ -487,6 +551,8 @@ def first_call(*, spot: float, atr: float, sigma: float, q: float, light: str | 
     else:
         exp = market_calendar.entry_weekly_expiration(today)   # Mon–Wed this week, Thu+ next
     dte = max(1, (exp - today).days)
+    pick = call_strike(spot=spot, atr=atr, sigma=sigma, q=q, light=light, basis=adjusted_basis, dte=dte)
+    target, floor, waived, strike = pick["light_target"], pick["floor"], pick["floor_waived"], pick["strike"]
     prem = call_value(spot, strike, dte, sigma, q)
     extrinsic = max(prem - max(spot - strike, 0.0), 0.0)
     # An in-the-money first call over an ex-date: warn before it's sold (any level).
@@ -507,7 +573,7 @@ def first_call(*, spot: float, atr: float, sigma: float, q: float, light: str | 
                  "if_called_per_share": round(strike + prem - float(adjusted_basis), 2)}
     return {"strike": strike, "light_target": target, "floor": floor, "adjusted_basis": adjusted_basis,
             "ex_dividend_risk": risk, "floor_waived": waived, "below_cost": below,
-            "floor_binds": floor is not None and not waived and floor > target,
+            "floor_binds": pick["floor_binds"], "breakeven_floor": pick["breakeven_floor"],
             "expiration": exp.isoformat(), "dte": dte, "cadence": cadence,
             "premium_per_share": round(prem, 2), "extrinsic_per_share": round(extrinsic, 2),
             "intrinsic_per_share": round(max(spot - strike, 0.0), 2),

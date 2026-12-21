@@ -2070,6 +2070,10 @@ INDEX_SKIP_RED_ENTRIES = True
 # the adjusted cost): the shares go, and the cash feeds the next non-red fund.
 # Below that, red rolls out for a credit until exiting is about break-even.
 INDEX_RED_LET_GO_TOLERANCE = 0.10
+# YELLOW BREAK-EVEN FLOOR (Travis, 2026-12-21): a yellow call may sit below the
+# cost basis when strike + its premium still covers the cost — being called away
+# then is break-even or better. Green keeps the plain cost floor; red waives it.
+INDEX_YELLOW_BREAKEVEN_FLOOR = True
 
 # PROPOSED_DEFAULT — call cadences compared on the deck, as calendar days to expiry.
 FUND_DECK_CADENCE_DAYS = {"weekly": 7, "biweekly": 14, "monthly": 28}

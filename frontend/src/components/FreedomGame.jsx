@@ -88,7 +88,7 @@ function Gauge({ f }) {
   );
 }
 
-function DecisionCards({ cards, onOpenTicket, onRoll, onNavigate, onScene, onAdopt }) {
+function DecisionCards({ cards, onOpenTicket, onRoll, onNavigate, onScene, onAdopt, onCalledAway }) {
   const [busy, setBusy] = React.useState(null);
   const [err, setErr] = React.useState(null);
   if (!cards.length) {
@@ -101,6 +101,10 @@ function DecisionCards({ cards, onOpenTicket, onRoll, onNavigate, onScene, onAdo
     else if (cta.type === "tab") onNavigate?.(cta.tab);
     else if (cta.type === "scene") {
       onScene?.(cta.scene);
+    } else if (cta.type === "called_away") {
+      setBusy(cta.diff_id); setErr(null);
+      Promise.resolve(onCalledAway?.(cta.diff_id, cta.ticker))
+        .catch((e) => setErr(e.message)).finally(() => setBusy(null));
     } else if (cta.type === "adopt_assignment") {
       setBusy(cta.transaction_id); setErr(null);
       Promise.resolve(onAdopt?.(cta.transaction_id, cta.ticker))
@@ -125,7 +129,7 @@ function DecisionCards({ cards, onOpenTicket, onRoll, onNavigate, onScene, onAdo
                 ) : <div className="mt-1 text-xs text-slate-400">{c.body}</div>}
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   {c.cta && (
-                    <button type="button" onClick={() => go(c.cta)} disabled={busy === c.cta.transaction_id && !!busy}
+                    <button type="button" onClick={() => go(c.cta)} disabled={!!busy && (busy === c.cta.transaction_id || busy === c.cta.diff_id)}
                             className="rounded border border-slate-600 px-2 py-1 text-xs text-slate-200 hover:bg-slate-800">
                       {c.cta.label}
                     </button>
@@ -615,7 +619,8 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate, onOpen
         {(g.cards.length > 0 || !g.deposits?.length) && (
           <DecisionCards cards={g.cards} onOpenTicket={leave(onOpenTicket)} onRoll={leave(onAction)}
                          onNavigate={leave(onNavigate)} onScene={(id) => { setInbox(false); setScene(id); }}
-                         onAdopt={async (tid, ticker) => { await api.adoptCspAssignment(tid); reload(); if (ticker) setCallReq({ kind: "first", ticker }); }} />
+                         onAdopt={async (tid, ticker) => { await api.adoptCspAssignment(tid); reload(); if (ticker) setCallReq({ kind: "first", ticker }); }}
+                         onCalledAway={async (diffId) => { await api.recordCalledAway(diffId); reload(); }} />
         )}
       </TurnSheet>
     </FundCardProvider>

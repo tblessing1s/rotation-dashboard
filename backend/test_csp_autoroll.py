@@ -477,3 +477,16 @@ def test_early_close_days():
     assert date(2025, 7, 3) in mc.early_close_days(2025)
     assert mc.close_time(date(2026, 12, 18)) == (16, 0) and mc.close_time(date(2026, 12, 24)) == (13, 0)
     assert mc.close_time(date(2026, 12, 25)) is None
+
+
+def test_red_put_at_80_closes_to_keep_the_profit(monkeypatch):
+    import config
+    monkeypatch.setattr(config, "INDEX_SKIP_RED_ENTRIES", True)
+    p = ar.plan(PUT, CHAIN, SPOT, "red", 50000, "IWM", TODAY)
+    assert p["action"] == "close" and p["red"] is True and "RED fund" in p["why"]
+    assert p["price"]["target"] > 0
+    # Yellow still rolls; with the rule off red rolls as before.
+    assert ar.plan(PUT, CHAIN, SPOT, "yellow", 50000, "IWM", TODAY)["action"] == "roll"
+    monkeypatch.setattr(config, "INDEX_SKIP_RED_ENTRIES", False)
+    assert ar.plan(PUT, CHAIN, SPOT, "red", 50000, "IWM", TODAY)["action"] in ("roll", "wait", "close")
+    assert ar.plan(PUT, CHAIN, SPOT, "red", 50000, "IWM", TODAY).get("red") in (None, False)
