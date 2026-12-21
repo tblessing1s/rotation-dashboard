@@ -656,12 +656,12 @@ def test_red_tranche_gate():
     assert "3-step limit" in cf.red_tranche_gate(opened=full, effective_cost=47.6, cost_now=49.0, **kw)
 
 
-def _red_setup(monkeypatch, *, on=True, held=100, cost=49.0, eff=47.6, camps=None, version="v1"):
+def _red_setup(monkeypatch, *, on=True, held=100, cost=49.0, eff=47.6, camps=None, version="v1", new=False):
     import entry_ladder
     import fund_deck
     import index_roll_rules
     import swap_opportunities
-    state = {"metadata": {cf.RED_TRANCHE_KEY: on}}
+    state = {"metadata": {cf.RED_TRANCHE_KEY: on, cf.RED_TRANCHE_NEW_KEY: new}}
     monkeypatch.setattr(fund_deck, "fund_sets", lambda st: [{"funds": [{"ticker": "EEM"}, {"ticker": "SCHD"}]}])
     monkeypatch.setattr(swap_opportunities, "tax_lots",
                         lambda st: {"EEM": [{"qty": held, "price": cost}]} if held else {})
@@ -712,3 +712,13 @@ def test_red_tranche_waits_a_week_between_steps(monkeypatch):
     state, metrics, camps = _red_setup(monkeypatch, camps=[camp])
     out = _tranche(state, metrics, camps)
     assert out["puts"] == [] and "one red step a week" in out["waits"][0]["why"]
+
+
+def test_red_tranche_can_start_a_new_fund_only_when_that_switch_is_on(monkeypatch):
+    state, metrics, camps = _red_setup(monkeypatch, held=0, new=True)
+    out = _tranche(state, metrics, camps)
+    assert [p["ticker"] for p in out["puts"]] == ["EEM"]
+    rt = out["puts"][0]["red_tranche"]
+    assert rt["new_fund"] is True and rt["step"] == 1 and out["puts"][0]["contracts"] == 1
+    state, metrics, camps = _red_setup(monkeypatch, held=0, new=False)
+    assert _tranche(state, metrics, camps) == {"puts": [], "waits": []}

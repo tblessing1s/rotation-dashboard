@@ -714,7 +714,7 @@ function MorePuts({ puts, light, onDone }) {
           </div>
           {p.red_tranche && (
             <div className="mt-1 rounded-md bg-rose-950/40 p-1.5 text-[11px] text-rose-200">
-              🔴 Red tranche, step {p.red_tranche.step} of {p.red_tranche.max_steps}: one contract on a fund you already hold.
+              🔴 Red tranche, step {p.red_tranche.step} of {p.red_tranche.max_steps}: {p.red_tranche.new_fund ? "starting a new fund with one contract." : "one contract on a fund you already hold."}
               {p.red_tranche.cost_now != null && ` Your adjusted cost ${usd2(p.red_tranche.cost_now)} → ${usd2(p.red_tranche.cost_after)} if this fills and is assigned.`}
             </div>
           )}
