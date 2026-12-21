@@ -93,3 +93,18 @@ def test_first_call_payload_books_through_the_executor(tmp_path, monkeypatch):
     assert res["success"]
     sold = [e for e in log.load_state()["executions"] if e["action"] == "sell_short"]
     assert sold and sold[-1]["strike"] == 231.0 and sold[-1]["contracts"] == 1
+
+
+def test_red_first_call_below_cost_says_what_it_protects_and_locks_in():
+    fc = {"strike": 229.0, "expiration": "2026-12-11", "uncovered_blocks": 1, "suggested_calls": 1,
+          "floor_waived": True, "adjusted_basis": 230.5}
+    r = ct.resolve_first(fc, {"suggested_calls": 1, "calls_open": 0}, CHAIN, "IWM", 226.4, TODAY)
+    assert r["ok"] and r["to"]["strike"] == 229.0 and r["advice"]["floor_waived"]
+    (flag,) = r["flags"]
+    # mid 1.15: cushions to 226.40 − 1.15 = 225.25; called -> 229 + 1.15 = 230.15, $0.35 under 230.50
+    assert "$225.25" in flag and "$230.15" in flag and "$0.35 below your cost" in flag
+    # Over cost (or the floor not waived): no flag.
+    assert ct.resolve_first({**fc, "adjusted_basis": 220.0}, {"suggested_calls": 1, "calls_open": 0},
+                            CHAIN, "IWM", 226.4, TODAY)["flags"] == []
+    assert ct.resolve_first({**fc, "floor_waived": False}, {"suggested_calls": 1, "calls_open": 0},
+                            CHAIN, "IWM", 226.4, TODAY)["flags"] == []

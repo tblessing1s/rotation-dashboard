@@ -53,13 +53,14 @@ def test_light_sets_the_depth():
 
 # --- strike floor -----------------------------------------------------------------------
 def test_floor_binds_on_a_roll_down_below_cost_basis_and_is_logged(isolated_state):
-    # Fell to 200 under a RED light; the light wants 196 but shares cost 210.
-    a = _advise(_leg(218, exp_days=1), spot=200.0, light="red", cost_basis=210.0, mark=0.05)
-    assert a["light_target"] == 196.0 and a["floor"] == 210.0 and a["target"] == 210.0
+    # Fell to 200 under a YELLOW light; the light wants 198 but shares cost 210.
+    # (RED waives the floor — see test_red_writes_itm_below_cost.)
+    a = _advise(_leg(218, exp_days=1), spot=200.0, light="yellow", cost_basis=210.0, mark=0.05)
+    assert a["light_target"] == 198.0 and a["floor"] == 210.0 and a["target"] == 210.0
     assert a["binds"][0]["kind"] == "strike_floor"
     assert all(c >= 210.0 for c in [a["choice"]["strike"]]) if a["choice"] else True
     # The bind is appended to the review log once per day/leg.
-    advice = {"as_of": TODAY.isoformat(), "light": "red", "legs": [a]}
+    advice = {"as_of": TODAY.isoformat(), "light": "yellow", "legs": [a]}
     assert irr.record_binds(advice) == 1 and irr.record_binds(advice) == 0
     assert irr.read_binds()[0]["kind"] == "strike_floor"
 
@@ -259,9 +260,15 @@ def test_first_call_strike_by_light_never_below_the_adjusted_basis():
     thu = irr.first_call(light="green", adjusted_basis=490.0, cadence="weekly",
                          **{**kw, "today": date(2026, 12, 3)})
     assert thu["expiration"] == "2026-12-11"                          # Thursday: next week
+    y = irr.first_call(light="yellow", adjusted_basis=498.3, cadence="weekly", **kw)
+    # Yellow wants spot − ½ ATR = 496, but the adjusted basis 498.30 floors it at 498.5.
+    assert y["light_target"] == 496.0 and y["strike"] == 498.5 and y["floor_binds"]
     r = irr.first_call(light="red", adjusted_basis=496.7, cadence="weekly", **kw)
-    # Red wants spot − 1 ATR = 492, but the adjusted basis 496.70 floors it at 497.
-    assert r["light_target"] == 492.0 and r["strike"] == 497.0 and r["floor_binds"]
+    # Red goes in the money for protection even under cost: spot − 1 ATR = 492.
+    assert r["strike"] == 492.0 and r["floor_waived"] and not r["floor_binds"]
+    bc = r["below_cost"]
+    assert bc["protects_to"] == round(500.0 - r["premium_per_share"], 2)
+    assert bc["if_called_per_share"] == round(492.0 + r["premium_per_share"] - 496.7, 2)
     m = irr.first_call(light="yellow", adjusted_basis=None, cadence="monthly", **kw)
     assert m["expiration"] == "2026-12-18" and m["strike"] == 496.0
 
@@ -357,3 +364,37 @@ def test_first_call_warns_when_an_itm_call_spans_the_ex_date():
     red = irr.first_call(light="red", **kw)                                   # 492, in the money
     assert red["ex_dividend_risk"]["eve"] == "2026-12-03"
     assert irr.first_call(light="green", **kw)["ex_dividend_risk"] is None   # 504, out of the money
+
+
+def test_red_writes_itm_below_cost(isolated_state, monkeypatch):
+    # Fell to 200 under RED; shares cost 210: the roll may go down to the red target.
+    a = _advise(_leg(218, exp_days=1), spot=200.0, light="red", cost_basis=210.0, mark=0.05)
+    assert a["floor_waived"] and a["floor"] == 210.0 and a["target"] == 196.0
+    assert not a["binds"] and any("below your (adjusted) cost" in f for f in a["flags"])
+    # The switch is a reviewed constant: off -> the floor binds again.
+    monkeypatch.setattr(config, "INDEX_RED_ITM_BELOW_COST", False)
+    b = _advise(_leg(218, exp_days=1), spot=200.0, light="red", cost_basis=210.0, mark=0.05)
+    assert b["target"] == 210.0 and b["binds"][0]["kind"] == "strike_floor"
+    # A first call over cost is unaffected (nothing to waive).
+    monkeypatch.setattr(config, "INDEX_RED_ITM_BELOW_COST", True)
+    fc = irr.first_call(spot=500.0, atr=8.0, sigma=0.18, q=0.0, light="red", adjusted_basis=480.0,
+                        cadence="weekly", today=date(2026, 12, 2))
+    assert fc["strike"] == 492.0 and fc["below_cost"] is None
+
+
+def test_calls_follow_the_worse_of_the_market_and_the_fund_light(isolated_state, monkeypatch):
+    import rollup_reserve
+    monkeypatch.setattr(rollup_reserve, "summary", lambda st, today=None: {"balance": 0.0})
+    _book([{"action": "buy_shares", "ticker": "EEM", "qty": 300, "price_per_share": 58.5,
+            "execution_total": 17550, "date": "2026-12-18T21:00:00Z"}])
+    st = log.load_state()
+    m = {"spot": 57.07, "atr": 0.8, "sigma": 0.18, "q": 0.0, "cadence": "weekly", "dividend": None}
+    green = irr.advise(st, market={"EEM": m}, light="green", today=date(2026, 12, 21))
+    assert green["first_calls"]["EEM"]["light"] == "green"
+    red = irr.advise(st, market={"EEM": {**m, "fund_light": {"color": "red", "score": 0}}},
+                     light="green", today=date(2026, 12, 21))
+    fc = red["first_calls"]["EEM"]
+    # Green market, red fund -> red: spot − 1 ATR = 56.27 -> 56.5, in the money under the 58.50 cost.
+    assert fc["light"] == "red" and red["fund_lights"]["EEM"] == "red"
+    assert fc["strike"] == 56.5 and fc["floor_waived"] and fc["below_cost"]["if_called_per_share"] < 0
+    assert red["light"] == "green"                     # the market's light is still reported

@@ -99,6 +99,23 @@ def resolve_roll(leg: dict, chain: list[dict], today: date) -> dict:
     }
 
 
+def _below_cost_flag(fc: dict, pick: dict, spot: float | None) -> list[str]:
+    """Red writes in the money even under cost: say what that protects and what
+    being called away would lock in, at the live mid."""
+    basis = fc.get("adjusted_basis")
+    if not fc.get("floor_waived") or not basis or float(pick["strike"]) >= float(basis):
+        return []
+    net = float(pick["strike"]) + float(pick["mid"])
+    out = (f"Red light: in the money below your ${float(basis):.2f} cost for protection. "
+           f"The ${float(pick['mid']):.2f} premium cushions a drop")
+    if spot:
+        out += f" to about ${float(spot) - float(pick['mid']):.2f}"
+    gap = net - float(basis)
+    out += (f"; if called away you'd sell for about ${net:.2f}/share — "
+            + (f"${-gap:.2f} below your cost." if gap < 0 else f"${gap:.2f} over your cost."))
+    return [out]
+
+
 def resolve_first(fc: dict, coverage: dict | None, chain: list[dict], ticker: str, spot: float | None,
                   today: date) -> dict:
     """First call(s) for blocks without one, on the live chain. PURE."""
@@ -125,10 +142,10 @@ def resolve_first(fc: dict, coverage: dict | None, chain: list[dict], ticker: st
         "ok": True, "kind": "first", "ticker": ticker, "contracts": n, "to": pick,
         "net_per_share": pick["mid"], "net_total": round(pick["mid"] * LOT * n, 2), "direction": "credit",
         "advice": {"strike": k, "expiration": target_exp, "floor_binds": fc.get("floor_binds"),
-                   "adjusted_basis": fc.get("adjusted_basis")},
+                   "adjusted_basis": fc.get("adjusted_basis"), "floor_waived": fc.get("floor_waived")},
         "why": [f"{n} block{'s' if n > 1 else ''} without a call"],
-        "flags": (["Ex-dividend inside this call's life — it could be called away early."]
-                  if fc.get("ex_dividend_risk") else []),
+        "flags": ((["Ex-dividend inside this call's life — it could be called away early."]
+                   if fc.get("ex_dividend_risk") else []) + _below_cost_flag(fc, pick, spot)),
         "payload": {"action": "sell_short", "ticker": ticker, "contracts": n, "strike": pick["strike"],
                     "expiration": exp, "dte": pick["dte"], "premium_per_share": pick["mid"],
                     "stock_price": spot, "source": "farm_one_tap"},
