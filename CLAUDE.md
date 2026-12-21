@@ -99,7 +99,7 @@ Match the surrounding style; don't introduce a linter unless asked.
   `position_heal` after any log-changing operation — but only when Schwab's
   last holdings (`reconciliation.last.broker_view`) confirm the log's version;
   otherwise it is held and alerted (`POSITION_DRIFT`). Call
-  `executor._heal_positions(tickers)` from any new operation that edits the log.
+  `executor._heal_positions(tickers)` from any new operation that edits the log. The SHORT PUTS mirror heals the same way (`executor.replay_short_puts` / `rebuild_short_puts_from_log`, `position_heal` part `short_puts`, only when Schwab's last holdings show the log's puts) — nothing else rebuilds it, so a voided duplicate put fill used to stay in it and freeze the fund after expiry.
 - **Period bucketing:** bucket executions by date→expiration via
   `logging_handler.bucket_datetime()` — both the theta ledger and the Payouts view
   key off it so they can't disagree. Never re-derive week/month with a bespoke

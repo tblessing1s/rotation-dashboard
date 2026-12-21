@@ -2031,6 +2031,71 @@ def replay_short_calls(ticker: str, state: dict | None = None) -> list[dict]:
     return [leg for queue in queues.values() for leg in queue if leg["contracts"] > 0]
 
 
+def replay_short_puts(ticker: str, state: dict | None = None) -> list[dict]:
+    """The short puts that SHOULD be open, from the DERIVED log (voids and
+    corrections applied) in date order: put_opened adds a leg; put_closed /
+    put_assigned take contracts off the oldest open leg with the same strike +
+    expiration. The puts twin of ``replay_short_calls`` — independent of the
+    live ``short_puts`` mirror, which nothing else rebuilds (a voided duplicate
+    fill used to stay in the mirror forever)."""
+    state = state or log.load_state()
+    ticker = (ticker or "").upper()
+    execs = [e for e in log.derived_executions(state)
+             if (e.get("ticker") or "").upper() == ticker
+             and e.get("action") in ("put_opened", "put_closed", "put_assigned")]
+    execs.sort(key=log._history_order_key)
+    legs: list[dict] = []
+    for e in execs:
+        k, exp = e.get("strike"), str(e.get("expiration") or "")[:10] or None
+        n = int(e.get("contracts") or 0)
+        if e.get("action") == "put_opened":
+            prem = e.get("premium_per_share")
+            legs.append({"strike": float(k) if k is not None else None, "expiration": e.get("expiration"),
+                         "contracts": n,
+                         "premium_per_share": round(float(prem), 4) if prem is not None else None,
+                         "collateral": e.get("collateral"), "opened_date": str(e.get("date") or "")[:10],
+                         "source": e.get("source") or "replay"})
+            continue
+        for leg in legs:
+            if n <= 0:
+                break
+            if _strike_eq(leg.get("strike"), k) and _exp_eq(leg.get("expiration"), exp) and leg["contracts"] > 0:
+                take = min(n, leg["contracts"])
+                leg["contracts"] -= take
+                n -= take
+        legs = [l for l in legs if l["contracts"] > 0]
+    return legs
+
+
+def rebuild_short_puts_from_log(ticker: str, reason: str | None = None) -> dict:
+    """Replace the live short_puts mirror with ``replay_short_puts`` (append-only
+    audit marker; freezes re-evaluated) — position_heal calls it only when
+    Schwab's last holdings confirm the log's version."""
+    ticker = (ticker or "").upper()
+    state = log.load_state()
+    if log.find_position(state, ticker) is None:
+        raise ValueError(f"no {ticker} position in state to rebuild")
+    new_puts = replay_short_puts(ticker, state)
+    log.append_execution({
+        "ticker": ticker, "action": "position_rebuild", "mode": "live",
+        "reason": (reason or f"rebuilt {ticker} short puts from the transaction log, date order").strip(),
+        "source": "manual_edit", "detail": {"open_puts": len(new_puts)},
+    })
+    state = log.load_state()
+    position = log.find_position(state, ticker)
+    position["short_puts"] = new_puts
+    position["status"] = "closed" if (
+        not new_puts and not log.leap_legs(position)
+        and not int((position.get("shares") or {}).get("count") or 0)
+        and not (position.get("short_calls") or [])
+    ) else "active"
+    log.recompute_derived(state)
+    import reconcile
+    reconcile.reevaluate_freezes(state)
+    log.save_state(state)
+    return {"success": True, "status": "saved", "ticker": ticker, "short_puts": new_puts}
+
+
 def rebuild_short_calls_from_log(ticker: str, reason: str | None = None) -> dict:
     """Reconciliation repair, the short-calls twin of rebuild_shares_from_log:
     replaces the live short_calls mirror with a full DATE-order FIFO replay of

@@ -169,3 +169,40 @@ def test_reconciliation_keeps_schwabs_holdings_on_its_report(store, monkeypatch)
     view = log.load_state()["reconciliation"]["last"]["broker_view"]
     assert view == [{"underlying": "SPCX", "instrument_type": "EQUITY", "put_call": None,
                      "strike": None, "expiry": None, "quantity": 100.0}]
+
+
+def _put(ticker, strike, expiry, qty=-1):
+    return {"underlying": ticker, "instrument_type": "OPTION", "put_call": "PUT",
+            "strike": strike, "expiry": expiry, "quantity": qty}
+
+
+def test_a_voided_duplicate_put_left_in_the_mirror_heals_when_schwab_agrees(store):
+    # LIVE shape (EEM, 2026-12): 3 fills at 59.5 + a duplicate booking (voided),
+    # rolled 3 to 58.5 — the mirror kept the duplicate's contract, so after the
+    # 12-11 expiry reconciliation saw a 59.5 put "gone at broker" and froze EEM.
+    execs = [_ex(f"o{i}", "put_opened", "2026-12-0%dT15:00:00Z" % (2 + i), strike=59.5, contracts=1,
+                 expiration="2026-12-11", premium_per_share=0.62) for i in range(3)]
+    execs.append(_ex("dup", "put_opened", "2026-12-05T15:00:00Z", strike=59.5, contracts=1,
+                     expiration="2026-12-11", premium_per_share=0.62, excluded=True))
+    execs += [_ex(f"c{i}", "put_closed", "2026-12-08T16:00:00Z", strike=59.5, contracts=1,
+                  expiration="2026-12-11", debit_per_share=1.64) for i in range(3)]
+    execs.append(_ex("r1", "put_opened", "2026-12-08T16:00:00Z", strike=58.5, contracts=3,
+                     expiration="2026-12-18", premium_per_share=1.83))
+    pos = {"ticker": "SPCX", "status": "active", "shares": {"count": 0}, "short_calls": [],
+           "short_puts": [{"strike": 59.5, "expiration": "2026-12-11", "contracts": 1},
+                          {"strike": 58.5, "expiration": "2026-12-18", "contracts": 3}]}
+    _book(execs, pos, holdings=[_put("SPCX", 58.5, "2026-12-18", -3)])
+    replay = executor.replay_short_puts("SPCX")
+    assert [(p["strike"], p["contracts"]) for p in replay] == [(58.5, 3)]
+    rep = position_heal.heal()
+    assert [d["part"] for d in rep["healed"]] == ["short_puts"]
+    puts = log.find_position(log.load_state(), "SPCX")["short_puts"]
+    assert [(p["strike"], p["contracts"]) for p in puts] == [(58.5, 3)]
+
+
+def test_put_drift_schwab_does_not_confirm_is_held(store):
+    pos = {"ticker": "SPCX", "status": "active", "shares": {"count": 0}, "short_calls": [],
+           "short_puts": [{"strike": 59.5, "expiration": "2026-12-11", "contracts": 1}]}
+    _book([], pos, holdings=[_put("SPCX", 59.5, "2026-12-11")])     # Schwab HAS it: the log is missing it
+    rep = position_heal.heal()
+    assert rep["healed"] == [] and [d["part"] for d in rep["held"]] == ["short_puts"]
