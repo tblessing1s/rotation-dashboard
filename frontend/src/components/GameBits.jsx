@@ -194,6 +194,11 @@ export function OptionField({ field, onRoll, onPlant }) {
                   {p.first_call.ex_dividend_risk && (
                     <span className="text-[10px] text-sky-300">❄️ ex-div {p.first_call.ex_dividend_risk.ex_date.slice(5)} inside — could be called away</span>
                   )}
+                  {p.first_call.below_cost && (
+                    <span className="text-[10px] text-rose-300">
+                      🔴 ITM below your ${Number(p.first_call.adjusted_basis).toFixed(2)} cost · cushions to ${Number(p.first_call.below_cost.protects_to).toFixed(2)} · if called {p.first_call.below_cost.if_called_per_share < 0 ? "−" : "+"}${Math.abs(p.first_call.below_cost.if_called_per_share).toFixed(2)}/sh
+                    </span>
+                  )}
                   {p.first_call.floor_binds && (
                     <span className="text-[10px] text-amber-300">raised to your basis ${Number(p.first_call.adjusted_basis).toFixed(2)}</span>
                   )}

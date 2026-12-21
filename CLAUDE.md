@@ -196,7 +196,7 @@ Match the surrounding style; don't introduce a linter unless asked.
   index roll rules' call strike floor uses the ADJUSTED basis (lot cost −
   assigned campaigns' put premium, `csp_flywheel.put_credit`), and every block
   without a call gets a first-call suggestion (`index_roll_rules.first_call`:
-  the light's strike, floored at that basis) on its Farm plot plus a 📬 card for
+  the light's strike, floored at that basis) on its Farm plot (CALLS follow the WORSE of the market light and the fund's own, like puts; on RED the floor is WAIVED for first calls and rolls alike — `config.INDEX_RED_ITM_BELOW_COST`, `index_roll_rules.floor_waived`: red writes in the money below cost for protection, and the plot / ticket show the cushion and what being called away would lock in, `below_cost`) plus a 📬 card for
   two weeks after the assignment. OUTCOMES (`csp_outcomes.py`): a worthless
   expiry is recorded automatically ONLY on Schwab evidence (post-expiry
   holdings snapshot without the put, shares unchanged, nothing assignment-like

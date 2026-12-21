@@ -87,6 +87,12 @@ def light_target(spot: float, atr: float, light: str | None) -> float:
     return _round_strike(spot + mult * atr)
 
 
+def floor_waived(light: str | None) -> bool:
+    """RED writes in the money for protection, even below cost
+    (``config.INDEX_RED_ITM_BELOW_COST``)."""
+    return light == "red" and bool(getattr(config, "INDEX_RED_ITM_BELOW_COST", False))
+
+
 def strike_floor(cost_basis: float | None, atr: float) -> float | None:
     if not cost_basis:
         return None
@@ -290,8 +296,13 @@ def advise_leg(leg: dict, *, ticker: str, spot: float, atr: float, sigma: float,
     captured = (1 - extrinsic_left / entry_extrinsic) * 100 if entry_extrinsic else None
 
     target = light_target(spot, atr, light)
-    floor = strike_floor(cost_basis, atr)
+    floor_level = strike_floor(cost_basis, atr)
+    waived = floor_waived(light) and floor_level is not None
+    floor = None if waived else floor_level
     flags, binds = [], []
+    if waived and target < floor_level:
+        flags.append(f"Red light: the strike may go below your (adjusted) cost {floor_level} for protection — "
+                     f"if called away you'd sell for about the strike plus the premium.")
 
     floored_target = target
     if target < k and floor is not None and target < floor:
@@ -363,7 +374,7 @@ def advise_leg(leg: dict, *, ticker: str, spot: float, atr: float, sigma: float,
         "spot": round(spot, 2), "light": light, "atr": round(atr, 3),
         "extrinsic_left_ps": round(extrinsic_left, 3),
         "captured_pct": round(captured, 1) if captured is not None else None,
-        "light_target": target, "floor": floor, "target": floored_target,
+        "light_target": target, "floor": floor_level, "floor_waived": waived, "target": floored_target,
         "within_deadband": within_deadband,
         "due": bool(due_reasons), "due_reasons": due_reasons,
         "action": action, "branch": plan["branch"] if due_reasons else None,
@@ -417,7 +428,8 @@ def first_call(*, spot: float, atr: float, sigma: float, q: float, light: str | 
     import market_calendar
     target = light_target(spot, atr, light)
     floor = strike_floor(adjusted_basis, atr)
-    strike = max(target, floor) if floor is not None else target
+    waived = floor_waived(light) and floor is not None
+    strike = max(target, floor) if (floor is not None and not waived) else target
     if cadence == "monthly":
         # The next standard monthly (3rd Friday) at least a week out.
         y, mth = today.year, today.month
@@ -444,9 +456,14 @@ def first_call(*, spot: float, atr: float, sigma: float, q: float, light: str | 
             if at_eve < float(dividend["amount"]):
                 risk = {"ex_date": ex.isoformat(), "eve": eve.isoformat(),
                         "dividend": float(dividend["amount"]), "extrinsic_at_eve": round(at_eve, 3)}
+    below = None
+    if waived and adjusted_basis and strike < float(adjusted_basis):
+        # What the protection costs if the shares are called away (model premium).
+        below = {"protects_to": round(spot - prem, 2),
+                 "if_called_per_share": round(strike + prem - float(adjusted_basis), 2)}
     return {"strike": strike, "light_target": target, "floor": floor, "adjusted_basis": adjusted_basis,
-            "ex_dividend_risk": risk,
-            "floor_binds": floor is not None and floor > target,
+            "ex_dividend_risk": risk, "floor_waived": waived, "below_cost": below,
+            "floor_binds": floor is not None and not waived and floor > target,
             "expiration": exp.isoformat(), "dte": dte, "cadence": cadence,
             "premium_per_share": round(prem, 2), "extrinsic_per_share": round(extrinsic, 2),
             "premium_total": round(prem * LOT, 2), "estimate": True}
@@ -483,9 +500,18 @@ def advise(state: dict, *, market: dict, light: str | None, today: date | None =
     total_cov = sum(covered_value.values()) or 0.0
 
     out, coverage, first_calls = [], [], {}
+    market_light = light
+    lights = {}
     for t, m in market.items():
         if not m.get("spot") or not m.get("atr") or not m.get("sigma"):
             continue
+        # Calls follow the WORSE of the market's light and the fund's own (as puts
+        # do): a red fund writes red calls on a green market day.
+        light = market_light
+        if m.get("fund_light"):
+            import csp_flywheel
+            light = csp_flywheel.put_light(market_light, m["fund_light"])["used"] or market_light
+        lights[t] = light
         ab = _adjusted_basis(state, t)
         basis = ab["adjusted"]
         c_total = sum(int(l["contracts"]) for l in legs_by_t[t]) or 1
@@ -509,6 +535,7 @@ def advise(state: dict, *, market: dict, light: str | None, today: date | None =
             first_calls[t] = {**first_call(spot=m["spot"], atr=m["atr"], sigma=m["sigma"], q=m.get("q", 0.0),
                                            light=light, adjusted_basis=basis, cadence=m.get("cadence", "weekly"),
                                            today=today, dividend=m.get("dividend")),
+                              "light": light,
                               "cost_basis": ab["basis"], "put_credit": ab["put_credit"],
                               "uncovered_blocks": blocks - have, "suggested_calls": want}
         coverage.append({"ticker": t, "blocks": blocks, "calls_open": have,
@@ -516,7 +543,8 @@ def advise(state: dict, *, market: dict, light: str | None, today: date | None =
                          "note": ("strong GREEN uptrend: leave half the blocks free to run — "
                                   "don't re-write the extra calls when they come due"
                                   if strong and blocks >= 2 and have > want else None)})
-    return {"authority": "none", "shadow": True, "as_of": today.isoformat(), "light": light,
+    return {"authority": "none", "shadow": True, "as_of": today.isoformat(), "light": market_light,
+            "fund_lights": lights,
             "reserve": reserve, "spent_this_week": round(spent, 2),
             "legs": out, "coverage": coverage, "first_calls": first_calls,
             "rules": {"depth_atr": config.INDEX_STRIKE_DEPTH_ATR, "deadband_atr": DEADBAND_ATR,
@@ -614,6 +642,14 @@ def read_binds(limit: int = 100, path: str | None = None) -> list[dict]:
     return rows[-limit:]
 
 
+def _fund_light(ticker: str, df):
+    try:
+        import csp_flywheel
+        return csp_flywheel.fund_light_for(ticker, df)
+    except Exception:  # noqa: BLE001 — missing = the market light alone
+        return None
+
+
 def live(state: dict | None = None, deck: dict | None = None, metrics: dict | None = None) -> dict:
     """advise() wired to cached bars, quotes, the mirror's marks and the deck."""
     import data_handler
@@ -644,7 +680,7 @@ def live(state: dict | None = None, deck: dict | None = None, metrics: dict | No
         yld = dividends.cached_annual_yield_pct(t, state)
         market[t] = {"spot": spot, "atr": indicators.atr(df), "sigma": (hv or 0) / 100.0,
                      "q": (yld or 0) / 100.0, "df": df, "mark_by_strike": marks,
-                     "dividend": dividend_for(t),
+                     "dividend": dividend_for(t), "fund_light": _fund_light(t, df),
                      "cadence": "weekly" if deed.get("weeklies") else "monthly",
                      "weekly_premium_block": (metrics["funds"].get(t) or {}).get(
                          "conservative_weekly_juice_per_block")}
