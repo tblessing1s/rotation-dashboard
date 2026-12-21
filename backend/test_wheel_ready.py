@@ -119,3 +119,17 @@ def test_for_deck_caches_chains(monkeypatch, tmp_path):
     assert out["funds"]["IWM"]["ticker"] == "IWM"
     wr.for_deck({"metadata": {}, "executions": []}, today=THU, fetch=fetch, now=1000.0 + 1801)
     assert calls == ["IWM", "IWM"]
+
+
+def test_off_hours_spread_and_premium_read_unknown_not_fail():
+    import wheel_ready as wr
+    # A wide off-hours quote: judged live it's "not for puts"; off-hours it's not judged.
+    chain = [{"strike": 49.0, "expiration": "2026-12-31", "bid": 0.10, "ask": 1.40, "delta": -0.30,
+              "open_interest": 900}]
+    kw = dict(ticker="EEM", in_deck=True, spot=50.0, contracts=chain, weekly=True, light=None, ma200=None,
+              cash=None, ex_date=None, iv_rank=None, today=date(2026, 12, 22))
+    live = wr.assess(quotes_live=True, **kw)
+    off = wr.assess(quotes_live=False, **kw)
+    by = {c["key"]: c["status"] for c in off["checks"]}
+    assert live["verdict"] == "not_for_puts"
+    assert off["verdict"] != "not_for_puts" and by["liquid"] == "unknown" and by["premium"] == "unknown"

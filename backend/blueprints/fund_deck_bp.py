@@ -24,8 +24,9 @@ def api_fund_deck():
 def api_fund_deck_wheel_ready():
     """The Wheel-ready badge for every deck fund (wheel_ready.py; display only)."""
     try:
+        import market_calendar
         import wheel_ready
-        return jsonify(wheel_ready.for_deck())
+        return jsonify(wheel_ready.for_deck(quotes_live=market_calendar.quotes_reliable()))
     except Exception as e:  # noqa: BLE001
         return _err(e)
 

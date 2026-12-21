@@ -61,8 +61,10 @@ def target_put(contracts: list[dict], spot: float, light: str | None, today: dat
 
 def assess(*, ticker: str, in_deck: bool, spot: float | None, contracts: list[dict] | None,
            weekly: bool | None, light: dict | None, ma200: float | None, cash: float | None,
-           ex_date: str | None, iv_rank: float | None, today: date) -> dict:
-    """The seven tests for one fund. PURE."""
+           ex_date: str | None, iv_rank: float | None, today: date, quotes_live: bool = True) -> dict:
+    """The seven tests for one fund. PURE. ``quotes_live`` False = the market is shut
+    (or just opened): bid/ask are stale, so the spread and the premium read "unknown"
+    rather than fail — open interest, which doesn't move intraday, is still scored."""
     checks = [_check("own", "pass" if in_deck else "fail",
                      "In your Fund Deck." if in_deck else "Not in your deck.")]
     color = (light or {}).get("color")
@@ -100,7 +102,16 @@ def assess(*, ticker: str, in_deck: bool, spot: float | None, contracts: list[di
                   + (f"; open interest near the money {int(oi):,}" if oi is not None else ""))
         if not ok_oi:
             detail += f" (≥ {config.WHEEL_MIN_OPEN_INTEREST:,} wanted)"
-        checks.append(_check("liquid", "pass" if (ok_spread and ok_oi) else "fail", detail))
+        if not quotes_live:
+            # Off-hours quotes are stale or wide: don't judge the spread (or call it hopeless).
+            hopeless = False
+            detail = (f"Market closed — the bid–ask spread is only a fair read 9:45 ET to the close. "
+                      + (f"Open interest near the money {int(oi):,}"
+                         + (f" (≥ {config.WHEEL_MIN_OPEN_INTEREST:,} wanted)" if not ok_oi else "") + "."
+                         if oi is not None else "Open interest unknown."))
+            checks.append(_check("liquid", "fail" if not ok_oi else "unknown", detail))
+        else:
+            checks.append(_check("liquid", "pass" if (ok_spread and ok_oi) else "fail", detail))
 
     # 3. Block fits
     if spot and cash:
@@ -126,6 +137,8 @@ def assess(*, ticker: str, in_deck: bool, spot: float | None, contracts: list[di
     # 5. Premium
     if put is None:
         checks.append(_check("premium", "unknown", "No option chain read yet."))
+    elif not quotes_live:
+        checks.append(_check("premium", "unknown", "Market closed — premium reads from live quotes, 9:45 ET to the close."))
     else:
         k = float(put["strike"])
         mid = (float(put["bid"]) + float(put["ask"])) / 2
@@ -173,7 +186,8 @@ def assess(*, ticker: str, in_deck: bool, spot: float | None, contracts: list[di
             "authority": "none"}
 
 
-def for_deck(state: dict | None = None, today: date | None = None, fetch=None, now: float | None = None) -> dict:
+def for_deck(state: dict | None = None, today: date | None = None, fetch=None, now: float | None = None,
+             quotes_live: bool = True) -> dict:
     """The badge for every deck fund (chains cached ``WHEEL_CACHE_SECONDS``)."""
     import data_handler
     import fund_deck
@@ -215,5 +229,5 @@ def for_deck(state: dict | None = None, today: date | None = None, fetch=None, n
         ex = (cf.ex_dividend(t, today) or {}).get("ex_date")
         out[t] = assess(ticker=t, in_deck=True, spot=spot or (lv or {}).get("spot"), contracts=chain,
                         weekly=(wk if found else None), light=light, ma200=(lv or {}).get("ma200"),
-                        cash=cash, ex_date=ex, iv_rank=ivr, today=today)
-    return {"funds": out, "cash": cash, "authority": "none"}
+                        cash=cash, ex_date=ex, iv_rank=ivr, today=today, quotes_live=quotes_live)
+    return {"funds": out, "cash": cash, "quotes_live": quotes_live, "authority": "none"}

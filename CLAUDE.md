@@ -269,7 +269,7 @@ Match the surrounding style; don't introduce a linter unless asked.
   reports weeklies (`weeklies.has_weeklies`; unknown warns), liquidity (the Wheel-ready
   spread/open-interest test) and a volatility rating from ATM implied vol (low <15,
   moderate 15–28, elevated 28–45, high >45; realized vol and IV rank alongside) as
-  GOOD_FIT / CHECK / POOR_FIT. It only warns — a save is confirmed, never blocked.
+  GOOD_FIT / CHECK / POOR_FIT. The bid–ask spread (and premium) are only judged in trading hours (`market_calendar.quotes_reliable`: 9:45 ET to the close) — off-hours they read unknown, in the badge too (`quotes_live`). It only warns — a save is confirmed, never blocked.
 - **Optional deps:** `pywebpush` (web-push) and `boto3` (S3 backup) are lazily
   imported and not required for the test suite. `pywebpush`'s `http-ece` sub-dep
   may fail to build in some containers; that's expected and non-fatal.

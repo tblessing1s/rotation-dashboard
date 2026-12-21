@@ -561,6 +561,11 @@ function VetCard({ v }) {
         <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${tone[1]}`}>{tone[0]}</span>
         <span>{v.text}</span>
       </div>
+      {v.quotes_live === false && (
+        <div className="mt-1 text-amber-300">
+          🕒 The market is closed, so the bid–ask spread isn't judged — it's only a fair read from 9:45 ET to the close. Re-check then.
+        </div>
+      )}
       <div className="mt-1">{VET_MARK[v.weeklies.status]} Weeklies: {v.weeklies.detail}</div>
       <div>{VET_MARK[v.liquidity.status]} Liquidity: {v.liquidity.detail}</div>
       <div>
