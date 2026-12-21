@@ -623,6 +623,9 @@ export const api = {
   // The red-tranche switch (default off): step into a red fund you already hold.
   setRedTranche: (on) =>
     request("/api/index/csp/rules", { method: "POST", body: JSON.stringify({ red_tranche: !!on }) }),
+  // …and its sub-switch: also start a red fund you don't hold yet.
+  setRedTrancheNew: (on) =>
+    request("/api/index/csp/rules", { method: "POST", body: JSON.stringify({ red_tranche_new: !!on }) }),
   // Every open flywheel put and its progress toward the 80% roll point.
   cspProgress: () => request("/api/index/csp/progress"),
   cspRoll: () => request("/api/index/csp/roll"),

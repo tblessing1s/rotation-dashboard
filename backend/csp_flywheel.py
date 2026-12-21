@@ -393,10 +393,27 @@ def red_tranche_enabled(state: dict | None) -> bool:
     return bool(((state or {}).get("metadata") or {}).get(RED_TRANCHE_KEY))
 
 
-def set_red_tranche(on: bool) -> dict:
+RED_TRANCHE_NEW_KEY = "index_red_tranche_new"
+
+
+def red_tranche_new_enabled(state: dict | None) -> bool:
+    """Sub-switch (default OFF): the red tranche may also START a red fund the book
+    doesn't hold yet — its first put is one contract, like every step."""
+    return bool(((state or {}).get("metadata") or {}).get(RED_TRANCHE_NEW_KEY))
+
+
+def set_red_tranche(on: bool | None = None, new: bool | None = None) -> dict:
     import logging_handler as log
-    log.mutate_state(lambda st: st.setdefault("metadata", {}).__setitem__(RED_TRANCHE_KEY, bool(on)))
-    return {"red_tranche": bool(on)}
+
+    def fn(st):
+        md = st.setdefault("metadata", {})
+        if on is not None:
+            md[RED_TRANCHE_KEY] = bool(on)
+        if new is not None:
+            md[RED_TRANCHE_NEW_KEY] = bool(new)
+    log.mutate_state(fn)
+    st = log.load_state()
+    return {"red_tranche": red_tranche_enabled(st), "red_tranche_new": red_tranche_new_enabled(st)}
 
 
 def _recent_put_opens(camps: list[dict], ticker: str, today: date, days: int) -> list[date]:
@@ -454,8 +471,9 @@ def red_tranche_puts(state: dict, metrics: dict, camps: list[dict], pending: lis
         current = next((c for c in camps if c["ticker"] == t and c["status"] == "open"), None)
         legs = open_legs(current or {})
         held = sum(int(l["qty"]) for l in lots.get(t, []))
-        if not (held >= LOT or legs or t in pend):
-            continue                                   # a fund you don't hold stays blocked
+        owned = held >= LOT or bool(legs) or t in pend
+        if not owned and not red_tranche_new_enabled(state):
+            continue                                   # a fund you don't hold stays blocked (unless "new funds" is on)
         if t in pend:
             continue                                   # an assignment waiting is settled first
         reentry = is_reentry(camps, t, today)
@@ -497,6 +515,7 @@ def red_tranche_puts(state: dict, metrics: dict, camps: list[dict], pending: lis
                    basis_if_assigned=round(strike - prem - ((current or {}).get("net_premium") or 0) / LOT, 2))
         put["red_tranche"] = {"step": len(_recent_put_opens(camps, t, today, config.INDEX_RED_TRANCHE_WINDOW_DAYS)) + 1,
                               "max_steps": config.INDEX_RED_TRANCHE_MAX_STEPS, "cost_now": cost_now,
+                              "new_fund": not owned,
                               "cost_after": entry_ladder.blend(shares_now, cost_now, LOT, put["effective_cost"])}
         put["cadence"] = "weekly"
         put["buy_price"] = bp

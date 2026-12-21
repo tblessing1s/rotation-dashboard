@@ -261,7 +261,8 @@ Match the surrounding style; don't introduce a linter unless asked.
   `INDEX_SKIP_RED_ENTRIES` for one case only: a RED fund the book already holds gets
   ONE-contract puts, at most one a week and three in 28 days, only when strike − premium
   is below the fund's adjusted cost (`red_tranche_gate`), after the normal entries have
-  taken their cash. Its puts join the suggestion's `more` (flagged `red_tranche`), so the
+  taken their cash. A sub-switch (`index_red_tranche_new`, default OFF) also lets it
+  START a red fund the book doesn't hold — same one-contract steps and limits. Its puts join the suggestion's `more` (flagged `red_tranche`), so the
   ordinary one-tap entry validates and places them; nothing unattended.
 - **Optional deps:** `pywebpush` (web-push) and `boto3` (S3 backup) are lazily
   imported and not required for the test suite. `pywebpush`'s `http-ece` sub-dep
