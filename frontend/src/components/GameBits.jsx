@@ -143,6 +143,7 @@ const PLOT = {
   frost: { emoji: "❄️", label: "Frost warning", tone: "border-sky-400 bg-sky-950/50 ring-2 ring-sky-400/40" },
   storm: { emoji: "⛈️", label: "Storm — your call", tone: "border-rose-500 bg-rose-950/40 ring-2 ring-rose-500/40" },
   resting: { emoji: "🟫", label: "Resting — free to run", tone: "border-stone-700 bg-stone-900/50" },
+  letgo: { emoji: "📤", label: "Let it be called", tone: "border-rose-400 bg-rose-950/40 ring-2 ring-rose-400/40" },
   empty: { emoji: "➕", label: "Ready to plant", tone: "border-slate-700 border-dashed bg-slate-950" },
 };
 
@@ -192,6 +193,7 @@ export function OptionField({ field, onRoll, onPlant }) {
         {field.counts?.ready ? <span className="rounded-full bg-amber-500/20 px-2 py-1 text-amber-200">🌻 {field.counts.ready} ready</span> : null}
         {field.counts?.frost ? <span className="rounded-full bg-sky-500/20 px-2 py-1 text-sky-200">❄️ {field.counts.frost} frost</span> : null}
         {field.counts?.storm ? <span className="rounded-full bg-rose-500/20 px-2 py-1 text-rose-200">⛈️ {field.counts.storm} storm</span> : null}
+        {field.counts?.letgo ? <span className="rounded-full bg-rose-500/20 px-2 py-1 text-rose-200">📤 {field.counts.letgo} let go</span> : null}
       </div>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6">
         {groupPlots(field.plots).map((p) => {
@@ -221,6 +223,11 @@ export function OptionField({ field, onRoll, onPlant }) {
                   {p.extrinsic_left_ps != null && (
                     <span className="text-[10px] text-slate-400">
                       {p.intrinsic_ps > 0 ? `🛡 ${usd(p.intrinsic_ps)} intrinsic · ` : ""}⏳ {usd(p.extrinsic_left_ps)} time left
+                    </span>
+                  )}
+                  {p.status === "letgo" && p.if_called != null && (
+                    <span className="mt-0.5 text-[10px] font-semibold text-rose-200">
+                      red · if called {p.if_called < 0 ? "−" : "+"}{usd(Math.abs(p.if_called))}/sh · cash → next non-red fund
                     </span>
                   )}
                   {p.exdiv_ahead && p.status !== "frost" && (

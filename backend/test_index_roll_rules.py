@@ -404,3 +404,51 @@ def test_cadence_is_monthly_only_when_weeklies_are_known_absent():
     assert irr.cadence_for(True) == "weekly"
     assert irr.cadence_for(None) == "weekly"          # unknown (cold cache) is not "no weeklies"
     assert irr.cadence_for(False) == "monthly"
+
+
+# --- red: roll or let it be called ------------------------------------------------------
+def _eem_leg(prem=1.64):
+    return {**_leg(56.0, exp_days=1, contracts=3, entry_ext=0.45), "premium_per_share": prem}
+
+
+def test_red_itm_call_near_break_even_is_let_go(isolated_state):
+    # EEM 57.19, 56 call sold for 1.64, cost 57.71: called -> 56 + 1.64 − 57.71 = −0.07 (inside $0.10).
+    a = _advise(_eem_leg(), spot=57.19, atr=1.39, light="red", cost_basis=57.71, mark=1.20)
+    assert a["due"] and a["if_called"] == -0.07
+    assert a["action"] == "let_go" and a["choice"] is None
+    assert any("let it be called at 56" in f for f in a["flags"])
+
+
+def test_red_itm_call_well_under_cost_rolls_for_credit(isolated_state):
+    # Sold for only 1.30: called -> −0.41 — roll on (a credit lowers the cost first).
+    a = _advise(_eem_leg(1.30), spot=57.19, atr=1.39, light="red", cost_basis=57.71, mark=1.20)
+    assert a["if_called"] == -0.41 and a["action"] != "let_go"
+    # Earlier calls' premium counts: +0.40/share already earned -> −0.01 -> let it go.
+    b = _advise(_eem_leg(1.30), spot=57.19, atr=1.39, light="red", cost_basis=57.71, mark=1.20,
+                earlier_calls_ps=0.40)
+    assert b["if_called"] == -0.01 and b["action"] == "let_go"
+
+
+def test_yellow_or_green_keeps_the_block_and_otm_red_is_not_let_go(isolated_state):
+    y = _advise(_eem_leg(), spot=57.19, atr=1.39, light="yellow", cost_basis=57.71, mark=1.20)
+    assert y["action"] != "let_go" and y["if_called"] == -0.07
+    otm = _advise({**_eem_leg(0.40), "strike": 58.0}, spot=57.19, atr=1.39, light="red", cost_basis=57.71,
+                  mark=0.02)
+    assert otm["action"] != "let_go"            # out of the money: nothing to be called
+    not_due = _advise({**_eem_leg(), "expiration": (TODAY + timedelta(days=6)).isoformat()},
+                      spot=57.19, atr=1.39, light="red", cost_basis=57.71, mark=1.60, entry_extrinsic=0.45)
+    assert not_due["action"] == "hold"
+
+
+def test_earlier_call_credit_counts_closed_calls_since_the_shares_arrived(isolated_state):
+    _book([{"action": "buy_shares", "ticker": "EEM", "qty": 100, "price_per_share": 58.5,
+            "execution_total": 5850, "date": "2026-12-18T21:00:00Z"},
+           {"action": "sell_short", "ticker": "EEM", "strike": 57, "contracts": 1, "premium_per_share": 1.0,
+            "premium_total": 100.0, "date": "2026-12-21T15:00:00Z", "expiration": "2026-12-24"},
+           {"action": "close_short", "ticker": "EEM", "strike": 57, "contracts": 1, "close_price_per_share": 0.6,
+            "date": "2026-12-23T15:00:00Z", "expiration": "2026-12-24"},
+           {"action": "sell_short", "ticker": "EEM", "strike": 56, "contracts": 1, "premium_per_share": 1.5,
+            "premium_total": 150.0, "date": "2026-12-23T15:00:00Z", "expiration": "2026-12-31"}])
+    st = log.load_state()
+    open_legs = [{"entry_premium_total": 150.0}]
+    assert irr._earlier_call_credit_ps(st, "EEM", open_legs) == 0.40      # (100 − 60) / 100

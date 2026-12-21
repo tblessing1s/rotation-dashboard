@@ -188,7 +188,9 @@ def option_field(*, funds: dict[str, dict], legs_by_ticker: dict[str, list], adv
             captured = a.get("captured_pct")
             entry = float(leg.get("entry_extrinsic_per_share") or 0)
             crop_value = round(entry * config.SHARES_PER_LOT, 2)
-            if a.get("ex_dividend"):
+            if a.get("action") == "let_go":
+                status = "letgo"                 # red + about break-even: let it be called
+            elif a.get("ex_dividend"):
                 status = "frost"
             elif a.get("action") == "escalate":
                 status = "storm"
@@ -206,7 +208,7 @@ def option_field(*, funds: dict[str, dict], legs_by_ticker: dict[str, list], adv
                 "exdiv_ahead": (a.get("ex_dividend_watch") or {}).get("ex_date"),
                 # Now: the protection in the price vs the time value still to earn.
                 "intrinsic_ps": a.get("intrinsic_ps"), "extrinsic_left_ps": a.get("extrinsic_left_ps"),
-                "flags": a.get("flags") or [],
+                "flags": a.get("flags") or [], "if_called": a.get("if_called"),
             })
             plots.append(plot)
     count = {}

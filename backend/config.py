@@ -2064,6 +2064,12 @@ INDEX_RED_ITM_BELOW_COST = True
 # non-red fund in allocation order, and if every fund is red the cash waits.
 # Existing puts, assignments and calls on red funds are managed as before.
 INDEX_SKIP_RED_ENTRIES = True
+# LET A RED CALL GO (Travis, 2026-12-21): an in-the-money call on a RED fund
+# that comes due is NOT rolled when being called away would land within this
+# many $/share of the cost basis (strike + every call premium the block earned −
+# the adjusted cost): the shares go, and the cash feeds the next non-red fund.
+# Below that, red rolls out for a credit until exiting is about break-even.
+INDEX_RED_LET_GO_TOLERANCE = 0.10
 
 # PROPOSED_DEFAULT — call cadences compared on the deck, as calendar days to expiry.
 FUND_DECK_CADENCE_DAYS = {"weekly": 7, "biweekly": 14, "monthly": 28}

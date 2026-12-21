@@ -284,8 +284,12 @@ def advise_leg(leg: dict, *, ticker: str, spot: float, atr: float, sigma: float,
                light: str | None, cost_basis: float | None, mark: float | None,
                entry_extrinsic: float | None, dividend: dict | None, cadence: str,
                weekly_premium_block: float | None, reserve: float, block_share: float,
-               spent_this_week: float, today: date) -> dict:
-    """The index rulebook's advice for one open call. PURE."""
+               spent_this_week: float, today: date, earlier_calls_ps: float = 0.0) -> dict:
+    """The index rulebook's advice for one open call. PURE.
+
+    ``earlier_calls_ps`` is what the block's EARLIER calls netted per share (sold −
+    bought back) since the shares arrived; with this call's premium it gives the
+    result if the shares are called (``if_called``)."""
     k = float(leg["strike"])
     contracts = int(leg.get("contracts") or 0)
     exp = _day(leg.get("expiration"))
@@ -354,7 +358,20 @@ def advise_leg(leg: dict, *, ticker: str, spot: float, atr: float, sigma: float,
     if exdiv and choice is not None and choice.get("clears_exdiv") is False:
         flags.append("No roll within the budget gets past the dividend — even rolled, an early "
                      "assignment stays possible. Your call: roll anyway, or accept it.")
-    if due_reasons:
+    # If called away: strike + every call premium the block earned − the cost.
+    prem_ps = leg.get("premium_per_share")
+    if_called = (round(k + float(prem_ps) + float(earlier_calls_ps or 0) - float(cost_basis), 4)
+                 if (prem_ps is not None and cost_basis) else None)
+    let_go = (due_reasons and light == "red" and intrinsic > 0 and if_called is not None
+              and if_called >= -float(getattr(config, "INDEX_RED_LET_GO_TOLERANCE", 0.10)) - 1e-9)
+    if let_go:
+        # Red, in the money, about break-even or better if called: don't pay to keep
+        # a falling fund — let the shares go; the cash feeds the next non-red fund.
+        action = "let_go"
+        flags.append(f"Red and in the money: let it be called at {k:g} — about "
+                     f"{'+' if if_called >= 0 else '−'}${abs(if_called):.2f}/share vs your cost. "
+                     "The cash goes to the next non-red fund.")
+    elif due_reasons:
         if choice is None:
             action = "escalate"
             binds.append({"kind": "rally_escalation", "target": floored_target,
@@ -378,8 +395,9 @@ def advise_leg(leg: dict, *, ticker: str, spot: float, atr: float, sigma: float,
         "light_target": target, "floor": floor_level, "floor_waived": waived, "target": floored_target,
         "within_deadband": within_deadband,
         "due": bool(due_reasons), "due_reasons": due_reasons,
-        "action": action, "branch": plan["branch"] if due_reasons else None,
-        "choice": choice if due_reasons else None,
+        "action": action, "branch": plan["branch"] if (due_reasons and action != "let_go") else None,
+        "choice": choice if (due_reasons and action != "let_go") else None,
+        "if_called": round(if_called, 2) if if_called is not None else None,
         "fallback": plan["fallback"] if action == "escalate" else None,
         "budget": b, "ex_dividend": exdiv, "ex_dividend_watch": exdiv_watch, "flags": flags, "binds": binds,
         "premium_floor_week": round(premium_floor, 2),
@@ -417,6 +435,31 @@ def _adjusted_basis(state: dict, ticker: str) -> dict:
     credit = float(pc.get("credit") or 0)
     adjusted = round(basis - credit / held, 4) if (held and credit > 0) else basis
     return {"basis": basis, "adjusted": max(adjusted, 0.0), "put_credit": round(credit, 2)}
+
+
+def _earlier_call_credit_ps(state: dict, ticker: str, open_legs: list[dict]) -> float:
+    """What the fund's CLOSED calls netted per share held (premium sold − paid to
+    buy back) since its oldest open lot arrived. Open legs' premium is excluded
+    (each is counted on its own leg). Best-effort: 0 when unknown."""
+    try:
+        import swap_opportunities
+        lots = swap_opportunities.tax_lots(state).get(ticker, [])
+        held = sum(int(l["qty"]) for l in lots)
+        if not held:
+            return 0.0
+        since = min(str(l.get("date") or "") for l in lots)
+        sold = paid = 0.0
+        for e in log.derived_executions(state):
+            if str(e.get("ticker") or "").upper() != ticker or str(e.get("date") or "")[:10] < since:
+                continue
+            if e.get("action") == "sell_short":
+                sold += float(e.get("premium_total") or 0)
+            elif e.get("action") == "close_short" and e.get("close_price_per_share") is not None:
+                paid += float(e["close_price_per_share"]) * int(e.get("contracts") or 0) * LOT
+        still_open = sum(float(l.get("entry_premium_total") or 0) for l in open_legs)
+        return round((sold - paid - still_open) / held, 4)
+    except Exception:  # noqa: BLE001 — advisory input
+        return 0.0
 
 
 def first_call(*, spot: float, atr: float, sigma: float, q: float, light: str | None,
@@ -517,6 +560,7 @@ def advise(state: dict, *, market: dict, light: str | None, today: date | None =
         lights[t] = light
         ab = _adjusted_basis(state, t)
         basis = ab["adjusted"]
+        earlier_calls = _earlier_call_credit_ps(state, t, legs_by_t[t])
         c_total = sum(int(l["contracts"]) for l in legs_by_t[t]) or 1
         for leg in legs_by_t[t]:
             share = (covered_value.get(t, 0.0) / total_cov * int(leg["contracts"]) / c_total
@@ -528,7 +572,8 @@ def advise(state: dict, *, market: dict, light: str | None, today: date | None =
                 entry_extrinsic=leg.get("entry_extrinsic_per_share"),
                 dividend=m.get("dividend"), cadence=m.get("cadence", "weekly"),
                 weekly_premium_block=m.get("weekly_premium_block"),
-                reserve=reserve, block_share=share, spent_this_week=spent, today=today))
+                reserve=reserve, block_share=share, spent_this_week=spent, today=today,
+                earlier_calls_ps=earlier_calls))
         blocks = held.get(t, 0) // LOT
         strong = strong_uptrend(m.get("df"), m.get("atr"), light)
         want = (math.floor(blocks * STRONG_TREND_COVERAGE_PCT / 100) if (strong and blocks >= 2)

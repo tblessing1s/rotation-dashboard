@@ -84,7 +84,10 @@ def resolve_roll(leg: dict, chain: list[dict], today: date) -> dict:
     if leg.get("action") != "roll" or not leg.get("choice"):
         why = {"hold": "Not due yet — it keeps growing.",
                "pause": "The rules say let this call go (the next premium is below the floor).",
-               "escalate": "No roll fits the budget — your call; use the full ticket."}.get(
+               "escalate": "No roll fits the budget — your call; use the full ticket.",
+               "let_go": ("Red and about break-even if called: the rules let this call be assigned "
+                          "instead of rolling — the cash then feeds the next non-red fund. "
+                          "Use the full ticket if you'd rather keep the shares.")}.get(
                    leg.get("action"), "No roll suggested.")
         return {"ok": False, "kind": "roll", "ticker": t, "why": why, "flags": leg.get("flags") or []}
     old_exp = str(leg["expiration"])[:10]
