@@ -369,10 +369,11 @@ def advise_leg(leg: dict, *, ticker: str, spot: float, atr: float, sigma: float,
         else:
             action = "roll"
     return {
-        "ticker": ticker, "strike": k, "contracts": contracts,
+        "ticker": ticker, "strike": k, "contracts": contracts, "cost_basis": cost_basis,
         "expiration": exp.isoformat() if exp else None, "dte": dte,
         "spot": round(spot, 2), "light": light, "atr": round(atr, 3),
         "extrinsic_left_ps": round(extrinsic_left, 3),
+        "intrinsic_ps": round(intrinsic, 3),
         "captured_pct": round(captured, 1) if captured is not None else None,
         "light_target": target, "floor": floor_level, "floor_waived": waived, "target": floored_target,
         "within_deadband": within_deadband,
@@ -466,6 +467,8 @@ def first_call(*, spot: float, atr: float, sigma: float, q: float, light: str | 
             "floor_binds": floor is not None and not waived and floor > target,
             "expiration": exp.isoformat(), "dte": dte, "cadence": cadence,
             "premium_per_share": round(prem, 2), "extrinsic_per_share": round(extrinsic, 2),
+            "intrinsic_per_share": round(max(spot - strike, 0.0), 2),
+            "protects_to": round(spot - prem, 2),
             "premium_total": round(prem * LOT, 2), "estimate": True}
 
 
@@ -642,6 +645,15 @@ def read_binds(limit: int = 100, path: str | None = None) -> list[dict]:
     return rows[-limit:]
 
 
+def cadence_for(weeklies: bool | None) -> str:
+    """Monthly only when the fund is KNOWN to have no weeklies. Unknown (the
+    in-process weeklies cache is cold after a restart) stays weekly: the call
+    ticket snaps to the first expiration actually listed on or after the target,
+    so a fund without weeklies still lands on its monthly — but one with them is
+    never pushed a month out just because the cache hadn't warmed."""
+    return "monthly" if weeklies is False else "weekly"
+
+
 def _fund_light(ticker: str, df):
     try:
         import csp_flywheel
@@ -681,7 +693,7 @@ def live(state: dict | None = None, deck: dict | None = None, metrics: dict | No
         market[t] = {"spot": spot, "atr": indicators.atr(df), "sigma": (hv or 0) / 100.0,
                      "q": (yld or 0) / 100.0, "df": df, "mark_by_strike": marks,
                      "dividend": dividend_for(t), "fund_light": _fund_light(t, df),
-                     "cadence": "weekly" if deed.get("weeklies") else "monthly",
+                     "cadence": cadence_for(deed.get("weeklies")),
                      "weekly_premium_block": (metrics["funds"].get(t) or {}).get(
                          "conservative_weekly_juice_per_block")}
     advice = advise(state, market=market, light=light)

@@ -398,3 +398,9 @@ def test_calls_follow_the_worse_of_the_market_and_the_fund_light(isolated_state,
     assert fc["light"] == "red" and red["fund_lights"]["EEM"] == "red"
     assert fc["strike"] == 56.5 and fc["floor_waived"] and fc["below_cost"]["if_called_per_share"] < 0
     assert red["light"] == "green"                     # the market's light is still reported
+
+
+def test_cadence_is_monthly_only_when_weeklies_are_known_absent():
+    assert irr.cadence_for(True) == "weekly"
+    assert irr.cadence_for(None) == "weekly"          # unknown (cold cache) is not "no weeklies"
+    assert irr.cadence_for(False) == "monthly"

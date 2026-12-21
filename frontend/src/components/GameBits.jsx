@@ -2,6 +2,8 @@ import React from "react";
 import { money, fmt } from "./ui.jsx";
 import { FundLink, useFundCard } from "./FundCard.jsx";
 
+const usd = (x) => (x == null ? "—" : `$${Number(x).toFixed(2)}`);
+
 // Mobile-game pieces for the Freedom screen: the player card, progress rings,
 // weekly quests, the badge collection and the unlock celebration. All figures
 // come from the server's progression (replayed from the trade log); the only
@@ -144,6 +146,36 @@ const PLOT = {
   empty: { emoji: "➕", label: "Ready to plant", tone: "border-slate-700 border-dashed bg-slate-950" },
 };
 
+// Blocks of one fund in the same state — the same call (strike + expiration), or
+// all waiting for the same first call — show as ONE card: the ticket already
+// covers every contract of the leg (a roll moves them together; a first call
+// sells one per block on one order), so there's nothing to manage per block.
+function groupPlots(plots) {
+  const out = [];
+  const byKey = new Map();
+  for (const p of plots) {
+    const fc = p.first_call ? `${p.first_call.strike}|${p.first_call.expiration}` : "";
+    const key = [p.ticker, p.status, p.strike ?? "", p.expiration ?? "", fc].join("|");
+    const g = byKey.get(key);
+    if (g) {
+      g.blocks.push(p.block);
+      g.count += 1;
+    } else {
+      const ng = { ...p, blocks: [p.block], count: 1 };
+      byKey.set(key, ng);
+      out.push(ng);
+    }
+  }
+  return out;
+}
+
+function blockLabel(g) {
+  const b = g.blocks;
+  if (b.length === 1) return `${g.ticker} #${b[0]}`;
+  const run = b.every((x, i) => i === 0 || x === b[i - 1] + 1);
+  return run ? `${g.ticker} #${b[0]}–${b[b.length - 1]}` : `${g.ticker} #${b.join(", ")}`;
+}
+
 export function OptionField({ field, onRoll, onPlant }) {
   if (!field?.plots?.length) {
     return <div className="text-sm text-slate-500">Your field opens with your first block — each block is a plot for one call.</div>;
@@ -162,7 +194,7 @@ export function OptionField({ field, onRoll, onPlant }) {
         {field.counts?.storm ? <span className="rounded-full bg-rose-500/20 px-2 py-1 text-rose-200">⛈️ {field.counts.storm} storm</span> : null}
       </div>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6">
-        {field.plots.map((p) => {
+        {groupPlots(field.plots).map((p) => {
           const k = PLOT[p.status] || PLOT.empty;
           const hasCall = p.strike != null;
           const act = () => (hasCall ? onRoll?.("roll", p.ticker, p) : p.status === "empty" ? onPlant?.(p.ticker, p) : null);
@@ -171,16 +203,26 @@ export function OptionField({ field, onRoll, onPlant }) {
             <button key={`${p.ticker}-${p.block}`} type="button" onClick={act} title={tip}
                     disabled={p.status === "resting"}
                     className={`relative flex flex-col items-center rounded-xl border-2 p-2 text-center transition hover:brightness-125 disabled:cursor-default disabled:hover:brightness-100 ${k.tone}`}>
-              <span className="absolute left-1.5 top-1 text-[10px] font-semibold text-slate-400">{p.ticker} #{p.block}</span>
+              <span className="absolute left-1.5 top-1 text-[10px] font-semibold text-slate-400">{blockLabel(p)}</span>
+              {p.count > 1 && (
+                <span className="absolute right-1.5 top-1 rounded-full bg-white/10 px-1.5 text-[10px] font-bold text-slate-200">
+                  ×{p.count}
+                </span>
+              )}
               <span className={`mt-3 text-3xl leading-none ${p.status === "ready" ? "motion-safe:animate-bounce" : ""}`}>{k.emoji}</span>
               <span className="mt-1 text-[11px] font-semibold text-slate-200">{k.label}</span>
               {hasCall ? (
                 <>
-                  <span className="text-[10px] text-slate-400">{p.strike} call · {p.dte ?? "?"}d left</span>
+                  <span className="text-[10px] text-slate-400">{p.count > 1 ? `${p.count} × ` : ""}{p.strike} call · {p.dte ?? "?"}d left</span>
                   <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
                     <div className="h-full bg-emerald-400" style={{ width: `${Math.min(100, p.captured_pct || 0)}%` }} />
                   </div>
-                  <span className="mt-0.5 text-[10px] text-slate-400">{money(p.grown)} of {money(p.crop_value)} grown</span>
+                  <span className="mt-0.5 text-[10px] text-slate-400">{money(p.grown * p.count)} of {money(p.crop_value * p.count)} grown</span>
+                  {p.extrinsic_left_ps != null && (
+                    <span className="text-[10px] text-slate-400">
+                      {p.intrinsic_ps > 0 ? `🛡 ${usd(p.intrinsic_ps)} intrinsic · ` : ""}⏳ {usd(p.extrinsic_left_ps)} time left
+                    </span>
+                  )}
                   {p.exdiv_ahead && p.status !== "frost" && (
                     <span className="mt-0.5 text-[10px] font-semibold text-sky-300">❄️ ex-div {p.exdiv_ahead.slice(5)} ahead</span>
                   )}
@@ -188,9 +230,14 @@ export function OptionField({ field, onRoll, onPlant }) {
               ) : p.first_call ? (
                 <>
                   <span className="text-[10px] font-semibold text-emerald-300">
-                    Plant: {p.first_call.strike} call · {p.first_call.expiration.slice(5)}
+                    Plant: {p.count > 1 ? `${p.count} × ` : ""}{p.first_call.strike} call · {p.first_call.expiration.slice(5)}
                   </span>
-                  <span className="text-[10px] text-slate-400">≈ {money(p.first_call.premium_total)} (model)</span>
+                  <span className="text-[10px] text-slate-400">≈ {money(p.first_call.premium_total * p.count)} (model){p.count > 1 ? " · one order" : ""}</span>
+                  {p.first_call.premium_per_share != null && (
+                    <span className="text-[10px] text-slate-400">
+                      🛡 {usd(p.first_call.intrinsic_per_share)} intrinsic · ⏳ {usd(p.first_call.extrinsic_per_share)} time · cushion to {usd(p.first_call.protects_to)}
+                    </span>
+                  )}
                   {p.first_call.ex_dividend_risk && (
                     <span className="text-[10px] text-sky-300">❄️ ex-div {p.first_call.ex_dividend_risk.ex_date.slice(5)} inside — could be called away</span>
                   )}
@@ -213,9 +260,10 @@ export function OptionField({ field, onRoll, onPlant }) {
         })}
       </div>
       <div className="mt-2 text-[11px] text-slate-500">
-        Each block is a plot; its call is the crop, growing as its time value is captured. 🌻 means the index
-        rules say it's due to roll — harvest it on Positions. Resting plots are left free on purpose. Tapping only
-        opens a screen; nothing trades.
+        Each block is a plot; its call is the crop, growing as its time value is captured. Blocks of one fund in the
+        same state share one card (×3 = three blocks): one tap manages them all, on one order. 🌻 means the index
+        rules say it's due to roll. Resting plots are left free on purpose. Tapping only opens a ticket; nothing
+        trades until you confirm.
       </div>
     </div>
   );

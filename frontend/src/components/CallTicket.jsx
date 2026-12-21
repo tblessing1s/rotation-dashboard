@@ -20,6 +20,31 @@ function Leg({ verb, q, n }) {
   );
 }
 
+// The new call's premium split: intrinsic is protection already in the price
+// (you hand it back if called), extrinsic is what you actually earn.
+function Split({ s, n }) {
+  if (!s) return null;
+  const tot = (x) => money(x * 100 * (n || 1));
+  return (
+    <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2 text-[11px] text-slate-300">
+      <div className="grid grid-cols-2 gap-x-3 gap-y-0.5">
+        <span>🛡 Intrinsic <b className="text-slate-100">{usd2(s.intrinsic)}</b> <span className="text-slate-500">({tot(s.intrinsic)})</span></span>
+        <span>⏳ Extrinsic <b className="text-emerald-300">{usd2(s.extrinsic)}</b> <span className="text-slate-500">({tot(s.extrinsic)})</span></span>
+        <span>Cushion: falls to <b className="text-slate-100">{usd2(s.protects_to)}</b> ({fmt(s.protection_pct, 1)}%)</span>
+        <span>Earned if it runs: {fmt(s.extrinsic_pct, 2)}% of the price</span>
+      </div>
+      {s.if_called != null && (
+        <div className={`mt-0.5 ${s.if_called < 0 ? "text-rose-300" : "text-slate-400"}`}>
+          If called away: {s.if_called < 0 ? "−" : "+"}{usd2(Math.abs(s.if_called))}/share vs your cost ({tot(s.if_called)})
+        </div>
+      )}
+      <div className="mt-0.5 text-[10px] text-slate-500">
+        Intrinsic is protection, not income: you give it back if the shares are called. Extrinsic is what the call pays you.
+      </div>
+    </div>
+  );
+}
+
 export default function CallTicket({ req, onClose, onDone, onFullTicket }) {
   const toast = useToast();
   const [t, setT] = React.useState(null);
@@ -71,6 +96,7 @@ export default function CallTicket({ req, onClose, onDone, onFullTicket }) {
             <div className="text-[12px] text-slate-400">{(t.why || []).join(" · ")} · {t.ticker} at {usd2(t.spot)}</div>
             {t.kind === "roll" && <Leg verb="Buy back" q={t.from} n={t.contracts} />}
             <Leg verb="Sell" q={t.to} n={t.contracts} />
+            <Split s={t.to?.split} n={t.contracts} />
             <div className={`rounded-lg border p-2 ${t.direction === "credit" ? "border-emerald-500/40 bg-emerald-950/30" : "border-amber-500/40 bg-amber-950/30"}`}>
               <div className="text-[11px] text-slate-400">{t.kind === "roll" ? "Net for the roll" : "Premium"}</div>
               <div className={`text-base font-black ${t.direction === "credit" ? "text-emerald-300" : "text-amber-300"}`}>

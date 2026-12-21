@@ -204,6 +204,8 @@ def option_field(*, funds: dict[str, dict], legs_by_ticker: dict[str, list], adv
                 "grown": round(crop_value * max(0.0, min(100.0, captured or 0.0)) / 100, 2),
                 "advice": a.get("action"), "reasons": a.get("due_reasons") or [],
                 "exdiv_ahead": (a.get("ex_dividend_watch") or {}).get("ex_date"),
+                # Now: the protection in the price vs the time value still to earn.
+                "intrinsic_ps": a.get("intrinsic_ps"), "extrinsic_left_ps": a.get("extrinsic_left_ps"),
                 "flags": a.get("flags") or [],
             })
             plots.append(plot)
