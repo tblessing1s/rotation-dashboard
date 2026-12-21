@@ -593,6 +593,13 @@ export const api = {
   adoptCspAssignment: (transactionId) =>
     request("/api/index/csp/assignment", { method: "POST", body: JSON.stringify({ transaction_id: transactionId }) }),
   // CSP auto-roll at 80% captured: its grant + live status (real orders when on).
+  // Cost-basis entry planner (zero authority): adjusted cost, next put, step ladder.
+  cspLadder: (ticker, budget, reserve) => {
+    const q = new URLSearchParams({ ticker });
+    if (budget !== "" && budget != null) q.set("budget", budget);
+    if (reserve !== "" && reserve != null) q.set("reserve", reserve);
+    return request(`/api/index/csp/ladder?${q}`);
+  },
   cspShadow: (ticker) => request(`/api/index/csp/shadow${ticker ? `?ticker=${encodeURIComponent(ticker)}` : ""}`),
   callTicket: ({ ticker, kind, strike, expiration }) => {
     const q = new URLSearchParams({ ticker, kind });
@@ -613,6 +620,9 @@ export const api = {
   cspRules: () => request("/api/index/csp/rules"),
   setCspRules: (version) =>
     request("/api/index/csp/rules", { method: "POST", body: JSON.stringify({ version }) }),
+  // The red-tranche switch (default off): step into a red fund you already hold.
+  setRedTranche: (on) =>
+    request("/api/index/csp/rules", { method: "POST", body: JSON.stringify({ red_tranche: !!on }) }),
   // Every open flywheel put and its progress toward the 80% roll point.
   cspProgress: () => request("/api/index/csp/progress"),
   cspRoll: () => request("/api/index/csp/roll"),

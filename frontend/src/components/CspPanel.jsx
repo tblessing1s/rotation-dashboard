@@ -1,5 +1,6 @@
 import React from "react";
 import CspShadow from "./CspShadow.jsx";
+import EntryLadder from "./EntryLadder.jsx";
 import { api } from "../api.js";
 import { money, fmt } from "./ui.jsx";
 import { FundLink } from "./FundCard.jsx";
@@ -711,6 +712,12 @@ function MorePuts({ puts, light, onDone }) {
             {" "}· buys at {usd2(p.effective_cost)} ({p.effective_vs_spot_pct > 0 ? "+" : ""}{fmt(p.effective_vs_spot_pct, 1)}% vs {usd2(p.spot)})
             {" "}· {fmt(p.weekly_yield_pct, 2)}%/wk
           </div>
+          {p.red_tranche && (
+            <div className="mt-1 rounded-md bg-rose-950/40 p-1.5 text-[11px] text-rose-200">
+              🔴 Red tranche, step {p.red_tranche.step} of {p.red_tranche.max_steps}: one contract on a fund you already hold.
+              {p.red_tranche.cost_now != null && ` Your adjusted cost ${usd2(p.red_tranche.cost_now)} → ${usd2(p.red_tranche.cost_after)} if this fills and is assigned.`}
+            </div>
+          )}
           {(p.checks?.warnings || []).map((w) => <div key={w} className="mt-1 text-[11px] text-amber-300">⚠️ {w}</div>)}
           {p.price?.model_warning && <div className="mt-1 text-[11px] text-amber-300">⚠️ {p.price.model_warning}</div>}
           <PlacePut key={`m-${p.ticker}-${p.strike}-${p.expiration}-${p.contracts}`} put={p} onDone={onDone} />
@@ -879,9 +886,17 @@ export default function CspPanel({ onOpenTicket, onChanged, onFirstCall }) {
         )}
       </div>
       {more.length > 0 && <MorePuts puts={more} light={data.light} onDone={refresh} />}
+      {(data.red_tranche?.waits || []).length > 0 && (
+        <div className="rounded-lg border border-rose-500/20 bg-rose-950/10 p-2 text-[11px] text-slate-300">
+          {data.red_tranche.waits.map((w) => (
+            <div key={w.ticker}>🔴 Red tranche — <FundLink ticker={w.ticker} />: {w.why}</div>
+          ))}
+        </div>
+      )}
       <div>
         <div className="mb-1 text-sm font-bold text-slate-200">Put campaigns</div>
         <Campaigns camps={data.campaigns} />
+        {data.fund && <EntryLadder key={`ladder-${data.fund}`} fund={data.fund} />}
         {data.fund && <CspShadow key={data.fund} fund={data.fund} />}
       </div>
       <div className="text-[10px] text-slate-500">

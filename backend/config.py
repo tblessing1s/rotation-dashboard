@@ -2064,6 +2064,15 @@ INDEX_RED_ITM_BELOW_COST = True
 # non-red fund in allocation order, and if every fund is red the cash waits.
 # Existing puts, assignments and calls on red funds are managed as before.
 INDEX_SKIP_RED_ENTRIES = True
+# RED TRANCHE (Travis, 2026-12-21; per-book switch, default OFF — Settings → Automation):
+# on a RED fund you ALREADY HOLD, still step in — one contract per step, at most one a week,
+# at most this many puts opened on the fund in the window (so a falling market can't pile
+# in), and only when the put's effective entry (strike − premium) is BELOW the fund's
+# adjusted cost, so every step pulls the average down. Suggestion only: it rides the
+# ordinary one-tap entry. A fund you don't hold stays blocked by INDEX_SKIP_RED_ENTRIES.
+INDEX_RED_TRANCHE_MAX_STEPS = 3
+INDEX_RED_TRANCHE_WINDOW_DAYS = 28
+INDEX_RED_TRANCHE_SPACING_DAYS = 7
 # LET A RED CALL GO (Travis, 2026-12-21): an in-the-money call on a RED fund
 # that comes due is NOT rolled when being called away would land within this
 # many $/share of the cost basis (strike + every call premium the block earned −

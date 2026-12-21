@@ -637,3 +637,78 @@ def test_model_fair_value_counts_a_dividend_before_expiry():
     assert with_div["model_dividend"]["ex_date"] == "2026-12-09"
     after = cf.entry_price(c, 28.0, 8, "SCHD", {"ex_date": "2026-12-20", "amount": 0.26}, today)
     assert after["model_dividend"] is None and after["model"] == plain["model"]   # ex after expiry
+
+
+# ---------------------------------------------------------------------------
+# Red tranche (per-book switch, default off): one-contract steps into a RED fund
+# the book already holds, each pulling the adjusted cost down.
+# ---------------------------------------------------------------------------
+def test_red_tranche_gate():
+    from datetime import timedelta
+    kw = dict(today=TODAY, max_steps=3, spacing_days=7)
+    assert cf.red_tranche_gate(opened=[], effective_cost=47.6, cost_now=49.0, **kw) is None
+    assert "wouldn't pull the average down" in cf.red_tranche_gate(opened=[], effective_cost=49.0, cost_now=49.0, **kw)
+    assert cf.red_tranche_gate(opened=[], effective_cost=47.6, cost_now=None, **kw) is None
+    assert "one red step a week" in cf.red_tranche_gate(opened=[TODAY - timedelta(days=3)],
+                                                        effective_cost=47.6, cost_now=49.0, **kw)
+    assert cf.red_tranche_gate(opened=[TODAY - timedelta(days=8)], effective_cost=47.6, cost_now=49.0, **kw) is None
+    full = [TODAY - timedelta(days=d) for d in (8, 15, 22)]
+    assert "3-step limit" in cf.red_tranche_gate(opened=full, effective_cost=47.6, cost_now=49.0, **kw)
+
+
+def _red_setup(monkeypatch, *, on=True, held=100, cost=49.0, eff=47.6, camps=None, version="v1"):
+    import entry_ladder
+    import fund_deck
+    import index_roll_rules
+    import swap_opportunities
+    state = {"metadata": {cf.RED_TRANCHE_KEY: on}}
+    monkeypatch.setattr(fund_deck, "fund_sets", lambda st: [{"funds": [{"ticker": "EEM"}, {"ticker": "SCHD"}]}])
+    monkeypatch.setattr(swap_opportunities, "tax_lots",
+                        lambda st: {"EEM": [{"qty": held, "price": cost}]} if held else {})
+    monkeypatch.setattr(index_roll_rules, "_adjusted_basis", lambda st, t: {"adjusted": cost if held else None})
+    monkeypatch.setattr(cf, "entry_light", lambda t, m, fund_light=None: "red" if t == "EEM" else "green")
+    monkeypatch.setattr(cf, "_fetch_chain", lambda t: (48.0, []))
+    put = {"ticker": "EEM", "strike": 48.5, "premium_per_share": 0.9, "effective_cost": eff,
+           "expiration": "2026-12-11", "contracts": 3, "cash_ok": True, "net_premium": 0}
+    monkeypatch.setattr(cf, "build_put", lambda *a, **k: (dict(put), {"price": 47.0}, None))
+    metrics = {"next_block": {"target": "SCHD"}, "funds": {}}
+    return state, metrics, camps or []
+
+
+def _tranche(state, metrics, camps, free=20000.0, version="v1"):
+    return cf.red_tranche_puts(state, metrics, camps, [], "green", TODAY, free, version=version,
+                               set_aside=0.0, committed=0.0)
+
+
+def test_red_tranche_offers_one_contract_on_a_held_red_fund(monkeypatch):
+    state, metrics, camps = _red_setup(monkeypatch)
+    out = _tranche(state, metrics, camps)
+    assert [p["ticker"] for p in out["puts"]] == ["EEM"]
+    p = out["puts"][0]
+    assert p["contracts"] == 1 and p["cash_required"] == 4850.0 and p["cash_ok"] is True
+    assert p["red_tranche"]["step"] == 1 and p["red_tranche"]["cost_after"] < p["red_tranche"]["cost_now"]
+
+
+def test_red_tranche_off_or_not_held_or_not_lower_offers_nothing(monkeypatch):
+    state, metrics, camps = _red_setup(monkeypatch, on=False)
+    assert _tranche(state, metrics, camps) == {"puts": [], "waits": []}
+    state, metrics, camps = _red_setup(monkeypatch, held=0)               # a fund you don't hold stays blocked
+    assert _tranche(state, metrics, camps) == {"puts": [], "waits": []}
+    state, metrics, camps = _red_setup(monkeypatch, eff=49.5)             # would not lower the cost
+    out = _tranche(state, metrics, camps)
+    assert out["puts"] == [] and "wouldn't pull the average down" in out["waits"][0]["why"]
+
+
+def test_red_tranche_needs_cash_for_one_contract(monkeypatch):
+    state, metrics, camps = _red_setup(monkeypatch)
+    out = _tranche(state, metrics, camps, free=3000.0)
+    assert out["puts"] == [] and "needs $4,850" in out["waits"][0]["why"]
+
+
+def test_red_tranche_waits_a_week_between_steps(monkeypatch):
+    camp = {"ticker": "EEM", "status": "open", "puts": [{"opened": (TODAY).isoformat(), "outcome": "closed",
+                                                          "strike": 49.0, "contracts": 1, "premium": 90.0}],
+            "open_puts": [], "net_premium": 90.0}
+    state, metrics, camps = _red_setup(monkeypatch, camps=[camp])
+    out = _tranche(state, metrics, camps)
+    assert out["puts"] == [] and "one red step a week" in out["waits"][0]["why"]

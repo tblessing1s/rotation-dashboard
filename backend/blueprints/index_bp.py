@@ -205,6 +205,31 @@ def api_index_csp():
         return _err(e)
 
 
+@index_bp.route("/api/index/csp/ladder")
+def api_index_csp_ladder():
+    """Cost-basis entry planner for one deck fund (entry_ladder.py): your adjusted
+    cost, the next put to sell and the step ladder for a budget. ?ticker=&budget=
+    &reserve= (percent). Read-only, zero authority."""
+    try:
+        import entry_ladder
+        ticker = (request.args.get("ticker") or "").strip().upper()
+        if not ticker:
+            raise ValueError("ticker is required")
+        def num(k):
+            v = request.args.get(k)
+            if v in (None, ""):
+                return None
+            f = float(v)
+            if f < 0:
+                raise ValueError(f"{k} can't be negative")
+            return f
+        return jsonify(entry_ladder.plan(log.load_state(), ticker, budget=num("budget"), reserve_pct=num("reserve")))
+    except ValueError as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
 @index_bp.route("/api/index/csp/duplicates/remove", methods=["POST"])
 def api_index_csp_duplicate_remove():
     """Void the extra entries of a one-tap put order that was booked twice
@@ -290,9 +315,17 @@ def api_index_csp_rules():
         import logging_handler as log
         if request.method == "POST":
             body = request.get_json(silent=True) or {}
-            return jsonify(csp_flywheel.set_rules_version(str(body.get("version") or "")))
-        return jsonify({"version": csp_flywheel.rules_version(log.load_state()),
-                        "versions": list(config.INDEX_RULES_VERSIONS)})
+            if "red_tranche" in body:                # the red-tranche switch (default off)
+                csp_flywheel.set_red_tranche(bool(body["red_tranche"]))
+                if "version" not in body:
+                    body = {"version": csp_flywheel.rules_version(log.load_state())}
+            out = csp_flywheel.set_rules_version(str(body.get("version") or ""))
+            out["red_tranche"] = csp_flywheel.red_tranche_enabled(log.load_state())
+            return jsonify(out)
+        st = log.load_state()
+        return jsonify({"version": csp_flywheel.rules_version(st),
+                        "versions": list(config.INDEX_RULES_VERSIONS),
+                        "red_tranche": csp_flywheel.red_tranche_enabled(st)})
     except ValueError as e:
         return _err(e, 400)
     except Exception as e:  # noqa: BLE001

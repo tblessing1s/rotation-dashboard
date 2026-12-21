@@ -385,6 +385,126 @@ def entry_window_v2(today: date, reentry: bool = False) -> dict:
                     f"{nxt.strftime('%A %b %d')}; here's the put it would sell today.")}
 
 
+RED_TRANCHE_KEY = "index_red_tranche"
+
+
+def red_tranche_enabled(state: dict | None) -> bool:
+    """Per-book switch (default OFF): step into a red fund you already hold."""
+    return bool(((state or {}).get("metadata") or {}).get(RED_TRANCHE_KEY))
+
+
+def set_red_tranche(on: bool) -> dict:
+    import logging_handler as log
+    log.mutate_state(lambda st: st.setdefault("metadata", {}).__setitem__(RED_TRANCHE_KEY, bool(on)))
+    return {"red_tranche": bool(on)}
+
+
+def _recent_put_opens(camps: list[dict], ticker: str, today: date, days: int) -> list[date]:
+    out = []
+    since = today - timedelta(days=days)
+    for c in camps:
+        if c.get("ticker") != ticker:
+            continue
+        for leg in c.get("puts") or []:
+            try:
+                d = date.fromisoformat(str(leg.get("opened") or "")[:10])
+            except ValueError:
+                continue
+            if d >= since:
+                out.append(d)
+    return out
+
+
+def red_tranche_gate(*, today: date, opened: list[date], effective_cost: float | None,
+                     cost_now: float | None, max_steps: int, spacing_days: int) -> str | None:
+    """Why a red-tranche step must wait, or None when it may go. PURE.
+    ``opened``: dates puts were opened on the fund inside the window."""
+    if len(opened) >= max_steps:
+        return (f"{len(opened)} puts opened on it in the last {config.INDEX_RED_TRANCHE_WINDOW_DAYS} days — "
+                f"that's the {max_steps}-step limit; it waits for the light to turn yellow or the window to pass.")
+    if opened and (today - max(opened)).days < spacing_days:
+        nxt = max(opened) + timedelta(days=spacing_days)
+        return f"one red step a week — the next is {nxt.strftime('%a %b %d')} or later."
+    if cost_now is not None and effective_cost is not None and effective_cost >= cost_now - 1e-9:
+        return (f"it would enter at ${effective_cost:.2f}, not below your adjusted cost ${cost_now:.2f} — "
+                "it wouldn't pull the average down.")
+    return None
+
+
+def red_tranche_puts(state: dict, metrics: dict, camps: list[dict], pending: list[dict], market: str | None,
+                     today: date, free: float | None, *, version: str, set_aside: float, committed: float,
+                     fetch_chain=None) -> dict:
+    """The red tranche: one-contract puts on RED deck funds the book already holds
+    (shares, an open put or an assignment waiting). Returns {"puts": [...], "waits":
+    [{ticker, why}]}. Read-only; the puts ride the ordinary one-tap entry. See
+    ``config.INDEX_RED_TRANCHE_*``."""
+    import entry_ladder
+    import fund_deck
+    import index_roll_rules
+    import swap_opportunities
+    out: dict = {"puts": [], "waits": []}
+    if not red_tranche_enabled(state) or free is None:
+        return out
+    deck = {f["ticker"] for g in fund_deck.fund_sets(state) for f in g["funds"]}
+    lots = swap_opportunities.tax_lots(state)
+    pend = {str(a.get("ticker") or "").upper() for a in pending or []}
+    for t in fund_order(metrics, deck):
+        if entry_light(t, market) != "red":
+            continue
+        current = next((c for c in camps if c["ticker"] == t and c["status"] == "open"), None)
+        legs = open_legs(current or {})
+        held = sum(int(l["qty"]) for l in lots.get(t, []))
+        if not (held >= LOT or legs or t in pend):
+            continue                                   # a fund you don't hold stays blocked
+        if t in pend:
+            continue                                   # an assignment waiting is settled first
+        reentry = is_reentry(camps, t, today)
+        if version == "v2" and not entry_window_v2(today, reentry)["open"]:
+            out["waits"].append({"ticker": t, "why": "not an entry day (Thursday/Friday, or a re-entry)."})
+            continue
+        try:
+            spot, chain = (fetch_chain or _fetch_chain)(t)
+        except Exception:  # noqa: BLE001 — skip a fund whose chain won't load
+            continue
+        put, bp, err = build_put(t, spot, chain, "weekly", market, today, free, current, version=version,
+                                 reentry=reentry, set_aside=set_aside, committed=committed, first=False)
+        if not put:
+            out["waits"].append({"ticker": t, "why": err or "no put fits on the chain."})
+            continue
+        n_legs = [{"strike": float(p["strike"]), "contracts": int(p.get("contracts") or 0),
+                   "premium_per_share": (float(p["premium"]) / (int(p["contracts"]) * LOT)) if p.get("contracts") else 0.0}
+                  for p in legs]
+        adj = index_roll_rules._adjusted_basis(state, t)["adjusted"]
+        shares_now, cost_now = entry_ladder.cost_position(held, adj, n_legs)
+        why = red_tranche_gate(today=today, opened=_recent_put_opens(camps, t, today, config.INDEX_RED_TRANCHE_WINDOW_DAYS),
+                               effective_cost=put["effective_cost"], cost_now=cost_now,
+                               max_steps=config.INDEX_RED_TRANCHE_MAX_STEPS,
+                               spacing_days=config.INDEX_RED_TRANCHE_SPACING_DAYS)
+        if why:
+            out["waits"].append({"ticker": t, "why": why})
+            continue
+        strike, prem = float(put["strike"]), float(put["premium_per_share"])
+        cash_req = round(strike * LOT, 2)
+        if version == "v2":
+            sz = size_v2(free, set_aside, strike, "red", committed, first=False)
+            if sz["contracts"] < 1:
+                out["waits"].append({"ticker": t, "why": f"red light: at most {sz['cap_pct']:g}% of free cash goes to puts, and that's used."})
+                continue
+        elif free - committed < cash_req:
+            out["waits"].append({"ticker": t, "why": f"one contract needs ${cash_req:,.0f} of free cash."})
+            continue
+        put.update(contracts=1, premium_total=round(prem * LOT, 2), cash_required=cash_req, cash_ok=True,
+                   basis_if_assigned=round(strike - prem - ((current or {}).get("net_premium") or 0) / LOT, 2))
+        put["red_tranche"] = {"step": len(_recent_put_opens(camps, t, today, config.INDEX_RED_TRANCHE_WINDOW_DAYS)) + 1,
+                              "max_steps": config.INDEX_RED_TRANCHE_MAX_STEPS, "cost_now": cost_now,
+                              "cost_after": entry_ladder.blend(shares_now, cost_now, LOT, put["effective_cost"])}
+        put["cadence"] = "weekly"
+        put["buy_price"] = bp
+        out["puts"].append(put)
+        committed += cash_req
+    return out
+
+
 def is_reentry(camps: list[dict], ticker: str, today: date) -> bool:
     """A put on this fund expired, was closed or was rolled away in the last
     PUT_V2_REENTRY_WINDOW_DAYS — its cash re-enters any day. PURE."""
@@ -894,6 +1014,19 @@ def decide_action(light: str | None, open_put: dict | None, cash_ok: bool | None
     return "sell_put", why
 
 
+def _attach_red_tranche(out: dict, state, m, camps, pending, light, today, spendable, version, aside, fetch_chain) -> None:
+    """Add the red tranche (switch on) to the suggestion: its puts join ``more`` — so the
+    one-tap entry validates them like any other — and its waits show why a step isn't offered."""
+    if not red_tranche_enabled(state):
+        return
+    committed = sum(float(p.get("cash_required") or 0) for p in
+                    ([out["put"]] if out.get("action") == "sell_put" and out.get("put") else []) + list(out.get("more") or []))
+    rt = red_tranche_puts(state, m, camps, pending, light, today, spendable, version=version, set_aside=aside,
+                          committed=committed, fetch_chain=fetch_chain)
+    out["red_tranche"] = {"enabled": True, "waits": rt["waits"], "puts": [p["ticker"] for p in rt["puts"]]}
+    out["more"] = list(out.get("more") or []) + rt["puts"]
+
+
 def suggest(state: dict | None = None, cadence: str = "weekly", today: date | None = None,
             fetch_chain=None) -> dict:
     """The flywheel's current suggestion for the next block's fund. Read-only."""
@@ -932,6 +1065,13 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
         out.update(action="red_wait", why=(
             f"🔴 Every fund is red ({names}) — no new puts until one turns yellow (back above its "
             "50-day). Your cash waits and keeps earning; puts and calls you already have carry on."))
+        if red_tranche_enabled(state):
+            out["cash"] = cash_for(state, camps)
+            out["more"] = []
+            _attach_red_tranche(out, state, m, camps, pending, light, today, out["cash"]["spendable"],
+                                rules_version(state), float(out["cash"].get("set_aside") or 0), fetch_chain)
+            if out["red_tranche"]["puts"]:
+                out["why"] += " A red-tranche step is available on a fund you hold (below)."
         return out
     if not fund:
         out.update(action="none", why="Add funds to your deck to get a suggestion.")
@@ -978,6 +1118,7 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
         # spendable already has every open put's collateral set aside.
         out["more"] = more_puts(state, m, camps, pending, light, today, spendable, skip={fund},
                                 fetch_chain=fetch_chain, version=version, set_aside=aside)
+        _attach_red_tranche(out, state, m, camps, pending, light, today, spendable, version, aside, fetch_chain)
         return out
     window = None
     if version == "v2":
@@ -1029,6 +1170,7 @@ def suggest(state: dict | None = None, cadence: str = "weekly", today: date | No
     else:
         out["more"] = more_puts(state, m, camps, pending, light, today, spendable - put["cash_required"]
                                 if spendable is not None else None, skip={fund}, fetch_chain=fetch_chain)
+    _attach_red_tranche(out, state, m, camps, pending, light, today, spendable, version, aside, fetch_chain)
     return out
 
 
