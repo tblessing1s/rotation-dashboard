@@ -620,6 +620,9 @@ export const api = {
   cspRules: () => request("/api/index/csp/rules"),
   setCspRules: (version) =>
     request("/api/index/csp/rules", { method: "POST", body: JSON.stringify({ version }) }),
+  // The red-tranche switch (default off): step into a red fund you already hold.
+  setRedTranche: (on) =>
+    request("/api/index/csp/rules", { method: "POST", body: JSON.stringify({ red_tranche: !!on }) }),
   // Every open flywheel put and its progress toward the 80% roll point.
   cspProgress: () => request("/api/index/csp/progress"),
   cspRoll: () => request("/api/index/csp/roll"),

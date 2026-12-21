@@ -147,6 +147,17 @@ function PutRules() {
           </button>
         ))}
       </div>
+      <label className="mt-2 flex cursor-pointer items-start gap-2 rounded-lg border border-white/10 p-2">
+        <input type="checkbox" checked={!!s.red_tranche} className="mt-0.5"
+               onChange={async (e) => { setErr(null); try { setS(await api.setRedTranche(e.target.checked)); } catch (x) { setErr(x.message); } }} />
+        <span>
+          <span className="block text-[12px] font-bold text-slate-100">🔴 Red tranche</span>
+          <span className="block text-[11px] text-slate-400">
+            On a red fund you already hold, still suggest one-contract steps: at most one a week, three in 28 days,
+            and only when the put's entry (strike − premium) is below your adjusted cost. Funds you don't hold stay blocked.
+          </span>
+        </span>
+      </label>
       <div className="mt-1 text-[10px] text-slate-500">Every new put is still confirmed by you. Rolls aren't affected.</div>
       {err && <div className="mt-1 text-[11px] text-rose-300">{err}</div>}
     </div>

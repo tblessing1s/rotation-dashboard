@@ -315,9 +315,17 @@ def api_index_csp_rules():
         import logging_handler as log
         if request.method == "POST":
             body = request.get_json(silent=True) or {}
-            return jsonify(csp_flywheel.set_rules_version(str(body.get("version") or "")))
-        return jsonify({"version": csp_flywheel.rules_version(log.load_state()),
-                        "versions": list(config.INDEX_RULES_VERSIONS)})
+            if "red_tranche" in body:                # the red-tranche switch (default off)
+                csp_flywheel.set_red_tranche(bool(body["red_tranche"]))
+                if "version" not in body:
+                    body = {"version": csp_flywheel.rules_version(log.load_state())}
+            out = csp_flywheel.set_rules_version(str(body.get("version") or ""))
+            out["red_tranche"] = csp_flywheel.red_tranche_enabled(log.load_state())
+            return jsonify(out)
+        st = log.load_state()
+        return jsonify({"version": csp_flywheel.rules_version(st),
+                        "versions": list(config.INDEX_RULES_VERSIONS),
+                        "red_tranche": csp_flywheel.red_tranche_enabled(st)})
     except ValueError as e:
         return _err(e, 400)
     except Exception as e:  # noqa: BLE001

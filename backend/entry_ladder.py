@@ -65,6 +65,18 @@ def blend(shares: float, cost: float | None, add_shares: float, add_cost: float)
     return round((shares * cost + add_shares * add_cost) / (shares + add_shares), 4)
 
 
+def cost_position(held_shares: int, held_cost: float | None, open_puts: list[dict]) -> tuple[int, float | None]:
+    """(shares, adjusted cost) counting each open put as the shares it would deliver at
+    strike − premium. PURE."""
+    shares, cost = int(held_shares or 0), held_cost
+    for p in open_puts:
+        n = int(p.get("contracts") or 0) * LOT
+        if n:
+            cost = blend(shares, cost, n, float(p["strike"]) - float(p.get("premium_per_share") or 0))
+            shares += n
+    return shares, cost
+
+
 def build_plan(*, ticker: str, light: str | None, spot: float, atr: float | None,
                held_shares: int, held_cost: float | None, open_puts: list[dict],
                budget: float, reserve_pct: float, next_put: dict | None,
@@ -75,12 +87,7 @@ def build_plan(*, ticker: str, light: str | None, spot: float, atr: float | None
     ({strike, premium_per_share, effective_cost, expiration}) or None. PURE."""
     cfg = LIGHT_PLAN.get(light or "", LIGHT_PLAN["yellow"])
     # Where the cost stands: held shares, and the open puts as shares-to-come.
-    shares, cost = int(held_shares or 0), held_cost
-    for p in open_puts:
-        n = int(p.get("contracts") or 0) * LOT
-        if n:
-            cost = blend(shares, cost, n, float(p["strike"]) - float(p.get("premium_per_share") or 0))
-            shares += n
+    shares, cost = cost_position(held_shares, held_cost, open_puts)
     current = {"held_shares": int(held_shares or 0), "held_cost": held_cost,
                "open_put_contracts": sum(int(p.get("contracts") or 0) for p in open_puts),
                "cost_if_puts_assigned": cost if shares else None, "shares_if_puts_assigned": shares}
