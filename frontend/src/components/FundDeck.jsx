@@ -541,10 +541,44 @@ function SettingsPanel({ settings, onSaved }) {
   );
 }
 
+const VET_TONE = {
+  good_fit: ["Good fit", "bg-emerald-900/50 text-emerald-200"],
+  check: ["Check", "bg-amber-900/50 text-amber-200"],
+  poor_fit: ["Poor fit", "bg-rose-900/50 text-rose-200"],
+};
+const VET_MARK = { pass: "✅", fail: "❌", warn: "⚠️", unknown: "❔" };
+
+// What the vet found for one fund: weeklies, liquidity, volatility. Advice only.
+function VetCard({ v }) {
+  if (!v) return null;
+  if (v.loading) return <div className="ml-16 text-[11px] text-slate-500">Checking weeklies, liquidity and volatility…</div>;
+  if (v.error) return <div className="ml-16 text-[11px] text-amber-300">Couldn't check it: {v.error}</div>;
+  const tone = VET_TONE[v.verdict] || VET_TONE.check;
+  const vol = v.volatility || {};
+  return (
+    <div className="ml-16 rounded-md border border-white/10 bg-slate-950/60 p-2 text-[11px] text-slate-300">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${tone[1]}`}>{tone[0]}</span>
+        <span>{v.text}</span>
+      </div>
+      <div className="mt-1">{VET_MARK[v.weeklies.status]} Weeklies: {v.weeklies.detail}</div>
+      <div>{VET_MARK[v.liquidity.status]} Liquidity: {v.liquidity.detail}</div>
+      <div>
+        📈 Volatility: <b>{vol.rating || "unknown"}</b>
+        {vol.value != null && ` (${vol.basis} ${vol.value}%${vol.realized != null && vol.basis === "implied" ? `, realized ${vol.realized}%` : ""}${vol.iv_rank != null ? `, IV rank ${vol.iv_rank}` : ""})`}
+        {" "}— {vol.text}
+        {vol.premium_vs_realized && ` Options are ${vol.premium_vs_realized}.`}
+      </div>
+      {v.premium && <div>{VET_MARK[v.premium.status]} Premium: {v.premium.detail}</div>}
+    </div>
+  );
+}
+
 function FundsEditor({ data, onSaved }) {
   const [groups, setGroups] = React.useState(() =>
     data.fund_list.map((g) => ({ ...g, funds: g.funds.map((f) => ({ ...f })) })));
   const [adding, setAdding] = React.useState({});
+  const [vets, setVets] = React.useState({});
   const [busy, setBusy] = React.useState(false);
   const [msg, setMsg] = React.useState(null);
   const total = groups.reduce((n, g) => n + g.funds.length, 0);
@@ -553,11 +587,17 @@ function FundsEditor({ data, onSaved }) {
   const removeFund = (i, t) => edit(i, { funds: groups[i].funds.filter((f) => f.ticker !== t) });
   const setRole = (i, t, role) =>
     edit(i, { funds: groups[i].funds.map((f) => (f.ticker === t ? { ...f, role } : f)) });
+  const vet = (t) => {
+    setVets((x) => ({ ...x, [t]: { loading: true } }));
+    api.vetFund(t).then((r) => setVets((x) => ({ ...x, [t]: r })))
+      .catch((e) => setVets((x) => ({ ...x, [t]: { error: e.message } })));
+  };
   const addFund = (i) => {
     const a = adding[i] || {};
     const t = (a.ticker || "").trim().toUpperCase();
     if (!t) return;
     edit(i, { funds: [...groups[i].funds, { ticker: t, role: a.role || "other" }] });
+    vet(t);
     setAdding((x) => ({ ...x, [i]: { ticker: "", role: a.role || "other" } }));
   };
   const addGroup = () =>
@@ -577,7 +617,13 @@ function FundsEditor({ data, onSaved }) {
       setBusy(false);
     }
   };
-  const save = () => run(() => api.saveFundDeckFunds(
+  const save = () => {
+    const kept = new Set(groups.flatMap((g) => g.funds.map((f) => f.ticker)));
+    const poor = Object.entries(vets).filter(([t, v]) => kept.has(t) && v?.verdict === "poor_fit").map(([t]) => t);
+    if (poor.length && !window.confirm(`${poor.join(", ")} ${poor.length > 1 ? "look" : "looks"} like a poor fit for the wheel (see the warning). Save anyway?`)) return;
+    return saveNow();
+  };
+  const saveNow = () => run(() => api.saveFundDeckFunds(
     groups.filter((g) => g.funds.length).map(({ key, name, color, funds }) => ({ key, name, color, funds }))),
   "Saved. New funds load their data in the background.");
   const reset = () => run(() => api.resetFundDeckFunds(), "Back to the default shortlist.");
@@ -605,15 +651,20 @@ function FundsEditor({ data, onSaved }) {
             </div>
             <div className="space-y-1">
               {g.funds.map((f) => (
-                <div key={f.ticker} className="flex flex-wrap items-center gap-2 text-sm">
+                <React.Fragment key={f.ticker}>
+                <div className="flex flex-wrap items-center gap-2 text-sm">
                   <span className={`w-16 font-semibold ${tone.text}`}>{f.ticker}</span>
                   <select className={box} value={f.role} aria-label={`${f.ticker} role`}
                           onChange={(e) => setRole(i, f.ticker, e.target.value)}>
                     {data.roles.map((r) => <option key={r} value={r}>{ROLE_LABEL[r] || r}</option>)}
                   </select>
+                  <button type="button" onClick={() => vet(f.ticker)}
+                          className="text-xs text-slate-400 hover:text-sky-300">Check fit</button>
                   <button type="button" onClick={() => removeFund(i, f.ticker)}
                           className="text-xs text-slate-400 hover:text-rose-300">Remove</button>
                 </div>
+                <VetCard v={vets[f.ticker]} />
+                </React.Fragment>
               ))}
               {!g.funds.length && <div className="text-xs text-slate-500">No funds — empty groups are dropped on save.</div>}
             </div>
