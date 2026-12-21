@@ -1,6 +1,7 @@
 import React from "react";
 import { api } from "../api.js";
 import { Card } from "./ui.jsx";
+import { RulesInForce } from "./FeedingPlan.jsx";
 import LiveTradingSwitch from "./LiveTradingSwitch.jsx";
 import { AlertSettings } from "./AlertsPanel.jsx";
 import DataHealth from "./DataHealth.jsx";
@@ -235,6 +236,7 @@ export default function SettingsTab({ demo, modeBusy, onToggleDemo, posture, pos
           <PutRules key={`rules-${accountId}`} />
           <PutAutoRoll key={`put-${accountId}`} />
           <CallAutoRoll key={`call-${accountId}`} />
+          <RulesInForce key={`rif-${accountId}`} />
         </Section>
       )}
 

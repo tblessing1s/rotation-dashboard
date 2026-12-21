@@ -783,6 +783,30 @@ def _scoreboard(state, tickers, funds, today) -> dict | None:
         return {"error": str(e)}
 
 
+def _feeding(state, metrics, light, spendable, field, cards, today) -> dict | None:
+    """The Farm's feeding plan (best-effort: a failure hides the card, nothing else)."""
+    try:
+        import csp_flywheel
+        import feeding_plan
+        import fund_deck
+        funds = metrics["funds"]
+        deck = {f["ticker"] for g in fund_deck.fund_sets(state) for f in g["funds"]}
+        lights = {t: csp_flywheel.entry_light(t, light) for t in funds}
+        entry = csp_flywheel.entry_fund(metrics, deck, light, lights=lights)
+        camps = csp_flywheel.campaigns(log.derived_executions(state), deck)
+        legs = [p for c in camps for p in _open_legs(c)]
+        monday = today.toordinal() - today.weekday()
+        this_week = sum(1 for c in camps for p in c.get("puts") or []
+                        if p.get("opened") and date.fromisoformat(str(p["opened"])[:10]).toordinal() >= monday)
+        return feeding_plan.build(funds=funds, settings=(metrics.get("allocation") or {}).get("settings") or {},
+                                  lights=lights, entry=entry, spendable=spendable, field=field,
+                                  open_puts=len(legs), puts_this_week=this_week,
+                                  inbox=len(cards), today=today)
+    except Exception as e:  # noqa: BLE001
+        log.logger.warning("feeding plan unavailable: %s", e)
+        return None
+
+
 def view(state: dict | None = None, today: date | None = None) -> dict:
     import account_gate
     import executor
@@ -840,6 +864,12 @@ def view(state: dict | None = None, today: date | None = None) -> dict:
         secondary = {"account_value": None, "error": str(e)}
     secondary["light"] = deck.get("regime")
     expiry = _expiry(state, funds, today)
+    cards = (_called_away_cards(state) + _recap_card(state, today) + _expiry_cards(expiry)
+             + _first_call_cards(state, advice, today) + _csp_cards(state, metrics, deck.get("regime"), spendable, today)
+             + decision_cards(metrics=metrics, advice=advice, swaps=deck.get("swaps") or {},
+                              achievements=ach, spendable=spendable,
+                              light_change=recent_light_change(today), today=today,
+                              bonus=_recent_bonus(state, today)))
     return {
         "authority": "advisory",
         "strategy_mode": strategy_mode.get(state),
@@ -880,11 +910,8 @@ def view(state: dict | None = None, today: date | None = None) -> dict:
         # Schwab deposits waiting for a tap (paycheck / bonus / not a contribution).
         "deposits": _deposits(state),
         "csp": _csp_brief(state, metrics, deck.get("regime"), spendable, today),
-        "cards": _called_away_cards(state) + _recap_card(state, today) + _expiry_cards(expiry) + _first_call_cards(state, advice, today) + _csp_cards(
-            state, metrics, deck.get("regime"), spendable, today) + decision_cards(metrics=metrics, advice=advice, swaps=deck.get("swaps") or {},
-                                achievements=ach, spendable=spendable,
-                                light_change=recent_light_change(today), today=today,
-                                bonus=_recent_bonus(state, today)),
+        "cards": cards,
+        "feeding": _feeding(state, metrics, deck.get("regime"), spendable, field, cards, today),
         "scoreboard": _scoreboard(state, tickers, funds, today),
         "achievements": ach,
         "progression": prog,

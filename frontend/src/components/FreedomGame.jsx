@@ -18,6 +18,7 @@ import CspPanel from "./CspPanel.jsx";
 import CallAutoRoll from "./CallAutoRoll.jsx";
 import PremiumChart from "./PremiumChart.jsx";
 import Scoreboard from "./Scoreboard.jsx";
+import FeedingPlan from "./FeedingPlan.jsx";
 
 // The Cashflow game (index accumulation, Step 7). Blocks are how you get out of
 // the Rat Race: this screen shows how far along you are, what each block pays,
@@ -476,6 +477,11 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate, onOpen
                right={g.flywheel?.actions ? <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[11px] font-bold text-slate-950">{g.flywheel.actions} to do</span> : null}>
           <FlywheelStages f={g.flywheel} stage={g.csp?.stage} fund={g.csp?.fund} scoreboard={g.scoreboard} />
         </Panel>
+        {g.feeding && (
+          <Panel title="🍽 Feeding plan — where the next dollar goes">
+            <FeedingPlan plan={g.feeding} onChanged={reload} />
+          </Panel>
+        )}
         <Panel id="farm-seedbed" title="🌱 Seed bed — cash → a put">
           <CspPanel onOpenTicket={leave(onOpenTicket)} onChanged={reload} onFirstCall={(ticker) => setCallReq({ kind: "first", ticker })} />
         </Panel>

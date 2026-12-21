@@ -37,11 +37,11 @@ import logging_handler as log
 
 LOT = config.SHARES_PER_LOT
 _KEY = "index_allocation"
-MODES = ("CASHFLOW", "DISCOUNT")
+MODES = ("CASHFLOW", "DISCOUNT", "TARGET")
 DEAL_THRESHOLD_PCT = 10.0          # PROPOSED_DEFAULT (spec)
 
 DEFAULTS = {"chosen_fund": "", "starter_fund": "", "starter_blocks": 1, "core_fund": "", "core_blocks": 0,
-            "mode": "CASHFLOW", "discount_ma": 50}
+            "mode": "CASHFLOW", "discount_ma": 50, "targets": {}}
 
 
 # ---------------------------------------------------------------------------
@@ -70,6 +70,28 @@ def _clean(values: dict, deck_tickers: set[str] | None = None) -> dict:
             if m not in MODES:
                 raise ValueError(f"mode must be one of {', '.join(MODES)}")
             out[k] = m
+        elif k == "targets":
+            # TARGET mode (Travis, 2026-12-21): each fund's share of the book, in %.
+            if not isinstance(v, dict):
+                raise ValueError("targets must be {fund: percent}")
+            tg = {}
+            for tk, pct in v.items():
+                t = str(tk or "").strip().upper()
+                if not t:
+                    continue
+                if deck_tickers is not None and t not in deck_tickers:
+                    raise ValueError(f"{t} isn't on your Fund Deck — add it there first")
+                try:
+                    x = float(pct)
+                except (TypeError, ValueError):
+                    raise ValueError(f"{t}'s target must be a number") from None
+                if not 0 <= x <= 100:
+                    raise ValueError(f"{t}'s target must be between 0 and 100%")
+                if x > 0:
+                    tg[t] = round(x, 2)
+            if sum(tg.values()) > 100.0001:
+                raise ValueError("targets add up to more than 100%")
+            out[k] = tg
         elif k == "discount_ma":
             if int(v) not in (50, 200):
                 raise ValueError("discount moving average must be 50 or 200")
@@ -105,9 +127,21 @@ def set_settings(values: dict, deck_tickers: set[str] | None = None) -> dict:
 # ---------------------------------------------------------------------------
 # The decision (pure)
 # ---------------------------------------------------------------------------
-def score(fund: dict, mode: str, discounts: dict[str, float | None]) -> float | None:
+def weights(funds: dict[str, dict]) -> dict[str, float]:
+    """Each fund's share of the book's fund value, in % (shares × price). PURE."""
+    vals = {t: float(f.get("shares") or 0) * float(f.get("price") or 0) for t, f in funds.items()}
+    total = sum(vals.values())
+    return {t: round(v / total * 100.0, 2) if total else 0.0 for t, v in vals.items()}
+
+
+def score(fund: dict, mode: str, discounts: dict[str, float | None],
+          targets: dict[str, float] | None = None, actual: dict[str, float] | None = None) -> float | None:
     if mode == "DISCOUNT":
         return discounts.get(fund["ticker"])
+    if mode == "TARGET":
+        # Furthest under its target weight first; a fund with no target never scores.
+        tg = (targets or {}).get(fund["ticker"])
+        return None if not tg else round(tg - (actual or {}).get(fund["ticker"], 0.0), 4)
     return fund.get("income_per_dollar_month")
 
 
@@ -121,8 +155,10 @@ def decide(funds: dict[str, dict], settings: dict, *, discounts: dict[str, float
     usable = {t: f for t, f in funds.items() if f.get("block_cost")}
 
     ranking = []
+    actual = weights(funds)
+    targets = settings.get("targets") or {}
     for t, f in usable.items():
-        s = score(f, mode, discounts)
+        s = score(f, mode, discounts, targets, actual)
         if s is not None:
             ranking.append({"ticker": t, "score": round(s, 6)})
     ranking.sort(key=lambda r: -r["score"])
@@ -170,6 +206,7 @@ def decide(funds: dict[str, dict], settings: dict, *, discounts: dict[str, float
                        f"before starting another — one block at a time.")
         elif ranking:
             label = ("best income per dollar" if mode == "CASHFLOW"
+                     else "furthest under its target weight" if mode == "TARGET"
                      else f"furthest below its {settings.get('discount_ma', 50)}-day average")
             out = pick(ranking[0]["ticker"], "rotation", f"Rotation: {ranking[0]['ticker']} has the {label}.")
 
