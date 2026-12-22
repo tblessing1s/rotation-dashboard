@@ -270,6 +270,26 @@ Match the surrounding style; don't introduce a linter unless asked.
   spread/open-interest test) and a volatility rating from ATM implied vol (low <15,
   moderate 15–28, elevated 28–45, high >45; realized vol and IV rank alongside) as
   GOOD_FIT / CHECK / POOR_FIT. The bid–ask spread (and premium) are only judged in trading hours (`market_calendar.quotes_reliable`: 9:45 ET to the close) — off-hours they read unknown, in the badge too (`quotes_live`). It only warns — a save is confirmed, never blocked.
+- **Day Trader game (play money, zero authority):** `practice_trading.py`
+  (`/api/practice*`, `DayTraderGame.jsx` / `PracticeTrading.jsx`) — a second
+  game with its own app view (`view` = `daytrader`), never a Freedom scene and sharing
+  nothing with it (no XP, blocks or cash) — the operator's
+  own manual buys and sells, separate from the rules-based day-trade sleeve
+  (`backend/daytrade/`). One file per account under `DATA_DIR/practice_trading/`; cash,
+  positions and P/L derive from its trade list. Buys fill at the ask, sales at the bid,
+  only on a live quote in market hours (demo mode any time). Micro futures
+  (`practice_futures.py`, MES / MNQ) share the same file and cash: quarterly contract
+  symbols (`/MESH27`), $2.25 a side, stops / targets / margin and roll-day closes checked
+  on each poll and by a watcher thread that runs only while a position is open
+  (`CFM_PRACTICE_WATCH=0` disables it). Charts (`practice_charts.py`, `TradeChart.jsx`):
+  Schwab minute candles / daily bars, EMA 9/20 + session VWAP; futures fall back to candles
+  recorded in memory from the game's own quotes when Schwab has no futures history.
+  LIVE PRICES (`practice_stream.py`): one read-only WebSocket to Schwab's streamer, open
+  only while a screen or the futures watcher wants a symbol, pushed to the browser as
+  server-sent events (`/api/practice/stream`, `livePrices.js`; at most 3 screens, each
+  holds a gunicorn thread); every consumer falls back to HTTP quotes when it is down
+  (`CFM_PRACTICE_STREAM=0` disables it). It only reads quotes: never
+  give it an executor / broker import, and never read its file from anything else.
 - **Optional deps:** `pywebpush` (web-push) and `boto3` (S3 backup) are lazily
   imported and not required for the test suite. `pywebpush`'s `http-ece` sub-dep
   may fail to build in some containers; that's expected and non-fatal.

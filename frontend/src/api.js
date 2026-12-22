@@ -162,6 +162,16 @@ export const api = {
   // stored scan days.
   cspDryPowderSummary: (days) =>
     request(`/api/csp-dry-powder/summary${days ? `?days=${days}` : ""}`),
+  // Practice trading (backend/practice_trading.py) — play money, never a real order.
+  practice: (ticker) => request(`/api/practice?ticker=${encodeURIComponent(ticker)}`),
+  practiceOrder: (order) => request("/api/practice/order", { method: "POST", body: JSON.stringify(order) }),
+  practiceChart: (symbol, frame) =>
+    request(`/api/practice/chart?symbol=${encodeURIComponent(symbol)}&frame=${frame}`),
+  practiceFutures: () => request("/api/practice/futures"),
+  practiceFuturesOrder: (order) =>
+    request("/api/practice/futures/order", { method: "POST", body: JSON.stringify(order) }),
+  practiceReset: (starting_cash) =>
+    request("/api/practice/reset", { method: "POST", body: JSON.stringify({ starting_cash }) }),
   // Day-trade sleeve (daytrade/ package) — a separate, rules-based intraday
   // strategy for capital too small to fit a CFM position; the rotation
   // regime gate does not feed into it. All read-only: the in-process
