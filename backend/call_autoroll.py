@@ -9,10 +9,12 @@ THIS MODULE PLACES REAL ORDERS when, and only when, ALL of these hold:
   * it is a trading day between 9:45 and 15:45 ET (csp_autoroll.in_window).
 
 The rule:
-  * a call is rolled only when the index roll rules say it is DUE because its time
-    value is CAPTURED (advise_leg action "roll" with a "captured" reason) — never a
-    scheduled, ex-dividend or defensive roll, never one the rules hold, pause or
-    escalate (those stay the operator's call);
+  * a call is rolled only when the index roll rules say it is DUE (advise_leg action
+    "roll") because its time value is CAPTURED or because it is at its last day(s)
+    to expiry (Travis, 2026-12-22: a call with no time value left never reads as
+    captured, and he wants it rolled without a tap) — never an ex-dividend or
+    defensive roll, never one the rules hold, pause, escalate or let go (those stay
+    the operator's call);
   * the roll is the one-tap ticket the operator would see (call_ticket.ticket: the
     rules' choice snapped to the live chain) and goes through the ORDINARY order
     path (executor.execute → roll_short: ONE two-leg order, re-priced at the live
@@ -73,21 +75,25 @@ def _leg_key(leg: dict) -> str:
 
 
 def captured_due(leg: dict) -> bool:
-    """Due ONLY because the time value is captured. PURE."""
-    return leg.get("action") == "roll" and any("captured" in str(r) for r in leg.get("due_reasons") or [])
+    """Due because the time value is captured OR the call is at its last day(s) to
+    expiry, and for no other reason (an ex-dividend roll stays the operator's). PURE."""
+    reasons = [str(r) for r in leg.get("due_reasons") or []]
+    if leg.get("action") != "roll" or any("ex-dividend" in r for r in reasons):
+        return False
+    return any("captured" in r or "to expiry" in r for r in reasons)
 
 
 def decide(leg: dict, ticket: dict) -> tuple[bool, str]:
     """(go, why). PURE: a captured-due leg whose live ticket is a credit ≥ $0.05."""
     if not captured_due(leg):
-        return False, "not due for capture"
+        return False, "not due for an automatic roll"
     if not ticket.get("ok") or not ticket.get("payload"):
         return False, ticket.get("why") or "no ticket"
     if ticket.get("direction") != "credit":
         return False, "would be a debit — the operator's call"
     if (ticket.get("net_per_share") or 0) < MIN_CREDIT:
         return False, f"credit under ${MIN_CREDIT:.2f}"
-    return True, "captured; credit roll"
+    return True, "due; credit roll"
 
 
 def _cooling(state: dict, key: str, now: datetime) -> bool:

@@ -4,8 +4,8 @@ import { fmt } from "./ui.jsx";
 import { localizeAll } from "../marketTime.js";
 
 // The covered-call auto-roll switch (call_autoroll.py). Off by default; when on —
-// and Autopilot + live trading are on — calls due at their capture point are
-// rolled by the app itself, credit only, through the ordinary order path.
+// and Autopilot + live trading are on — calls due at their capture point or on
+// their last day to expiry are rolled by the app itself, credit only, through the ordinary order path.
 export default function CallAutoRoll() {
   const [s, setS] = React.useState(null);
   const [busy, setBusy] = React.useState(false);
@@ -14,7 +14,7 @@ export default function CallAutoRoll() {
   const flip = async () => {
     const on = !s?.granted;
     if (on && !window.confirm(
-      "Turn on call auto-roll? When a covered call is due because its time value is captured, the app will place "
+      "Turn on call auto-roll? When a covered call is due because its time value is captured or it is on its last day to expiry, the app will place "
       + "a REAL order at Schwab on its own: buy it back and sell the call the roll rules pick, in one order, only for "
       + `a credit of at least $${Number(s?.min_credit ?? 0.05).toFixed(2)}/share. Scheduled, ex-dividend and defensive `
       + "rolls stay yours to tap.")) return;
@@ -27,7 +27,7 @@ export default function CallAutoRoll() {
     <div className={`mb-2 rounded-xl border p-2 ${s.active ? "border-emerald-500/50 bg-emerald-900/15" : "border-white/10 bg-slate-950/60"}`}>
       <div className="flex items-center justify-between gap-2">
         <div className="text-[13px] text-slate-200">
-          🔁 <b>Auto-roll calls at capture</b>
+          🔁 <b>Auto-roll calls at capture or expiry</b>
           <span className="ml-1 text-[11px] text-slate-400">
             {s.active ? "on — credit rolls only" : s.granted ? "on, but waiting" : "off"}
           </span>

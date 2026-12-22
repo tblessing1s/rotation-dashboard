@@ -20,8 +20,10 @@ TICKET = {"ok": True, "direction": "credit", "net_per_share": 0.46, "contracts":
 
 
 def test_decide_only_rolls_captured_credit_tickets():
-    assert car.decide(LEG, TICKET) == (True, "captured; credit roll")
-    assert car.decide({**LEG, "due_reasons": ["3 days left"]}, TICKET)[0] is False          # scheduled
+    assert car.decide(LEG, TICKET) == (True, "due; credit roll")
+    assert car.decide({**LEG, "due_reasons": ["3 days left"]}, TICKET)[0] is False          # unknown reason
+    assert car.decide({**LEG, "due_reasons": ["1 day(s) to expiry"]}, TICKET)[0] is True    # last day, credit
+    assert car.decide({**LEG, "due_reasons": ["1 day(s) to expiry", "ex-dividend assignment risk"]}, TICKET)[0] is False
     assert car.decide({**LEG, "action": "hold"}, TICKET)[0] is False
     assert car.decide(LEG, {**TICKET, "direction": "debit"})[1].startswith("would be a debit")
     assert car.decide(LEG, {**TICKET, "net_per_share": 0.03})[1] == "credit under $0.05"
