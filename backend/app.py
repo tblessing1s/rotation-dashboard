@@ -24,6 +24,7 @@ import config
 import executor
 import fetch_budget
 import logging_handler as log
+import practice_futures
 from daytrade import scheduler as daytrade_scheduler
 
 from blueprints.accounts_bp import accounts_bp
@@ -171,6 +172,9 @@ def create_app() -> Flask:
     # ingestion) — a separate daemon thread so a bug in one sleeve's tick can
     # never stall the other's. CFM_DAYTRADE_SCHEDULER=0 disables it.
     daytrade_scheduler.start_once()
+
+    # Play-money futures left open across a restart keep their stops watched.
+    practice_futures.resume()
 
     return app
 

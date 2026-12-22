@@ -12,6 +12,8 @@ One file per account (``DATA_DIR/practice_trading/<account>.json``; demo mode ha
 its own). The trade list is the record: cash, positions and P/L are all derived
 from it by ``replay``.
 
+Micro futures (``practice_futures.py``) share the same saved game and cash.
+
 Fills are meant to be honest: a buy pays the ASK and a sale gets the BID, only on
 a live quote, only while the market is open. Long only, whole shares.
 """
@@ -133,7 +135,8 @@ def fill_price(side: str, quote: dict) -> float:
 # --- derivation ------------------------------------------------------------
 def replay(book: dict) -> dict:
     """Cash, open positions (average cost) and each sale's P/L, from the trades."""
-    cash = float(book["starting_cash"])
+    import practice_futures
+    cash = float(book["starting_cash"]) + practice_futures.replay(book)["cash"]
     held: dict[str, dict] = {}
     rows = []
     for t in book["trades"]:
@@ -160,8 +163,10 @@ def replay(book: dict) -> dict:
 def view(ticker: str | None = None) -> dict:
     """Everything the Day Trader screen shows."""
     looked_up = clean_ticker(ticker) if ticker else None
-    book = _load()
+    import practice_futures
+    book = practice_futures.run_rules()
     r = replay(book)
+    fut = practice_futures.totals(book, practice_futures.held_quotes(book))
     recent = [t["ticker"] for t in reversed(book["trades"])]
     watch = list(dict.fromkeys([*r["held"], *recent, *STARTERS]))
     watch = watch[:max(8, len(r["held"]))]
@@ -181,13 +186,15 @@ def view(ticker: str | None = None) -> dict:
             "pnl_pct": round((worth / p["cost"] - 1) * 100, 2) if price is not None else None,
         })
     today = _now().date().isoformat()
-    sales = [t for t in r["trades"] if t["side"] == "sell"]
-    total = r["cash"] + value
+    sales = [t for t in [*r["trades"], *practice_futures.replay(book)["fills"]] if t["pnl"] is not None]
+    total = r["cash"] + value + fut["open_pnl"]
     start = book["starting_cash"]
     return {
         "market_open": market_open(), "demo": config.demo_enabled(),
         "starting_cash": start, "started_at": book["started_at"],
-        "cash": r["cash"], "total": round(total, 2),
+        "cash": r["cash"], "free": round(r["cash"] + min(0, fut["open_pnl"]) - fut["margin"], 2),
+        "futures_margin": round(fut["margin"], 2),
+        "total": round(total, 2),
         "pnl": round(total - start, 2), "pnl_pct": round((total / start - 1) * 100, 2),
         "realized_today": round(sum(t["pnl"] for t in sales if t["at"][:10] == today), 2),
         "sales": len(sales), "wins": sum(1 for t in sales if t["pnl"] > 0),
@@ -216,6 +223,8 @@ def order(side: str, ticker, shares, client_id: str | None = None) -> dict:
         raise ValueError(f"No live price for {ticker} right now, so nothing was traded. "
                          "Check that Schwab is connected and try again.")
     price = fill_price(side, quote)
+    import practice_futures
+    futures_quotes = practice_futures.held_quotes(_load())
     with _lock:
         book = _load()
         if client_id:
@@ -223,10 +232,12 @@ def order(side: str, ticker, shares, client_id: str | None = None) -> dict:
             if done:
                 return done
         r = replay(book)
-        if side == "buy" and round(shares * price, 2) > r["cash"]:
+        fut = practice_futures.totals(book, futures_quotes)
+        free = r["cash"] + min(0, fut["open_pnl"]) - fut["margin"]
+        if side == "buy" and round(shares * price, 2) > free:
             raise ValueError(f"{shares:,} {ticker} costs ${shares * price:,.2f} and you have "
-                             f"${r['cash']:,.2f} of practice cash. "
-                             f"You can afford {math.floor(r['cash'] / price):,}.")
+                             f"${free:,.2f} of free practice cash. "
+                             f"You can afford {max(0, math.floor(free / price)):,}.")
         have = r["held"].get(ticker, {}).get("shares", 0)
         if side == "sell" and shares > have:
             raise ValueError(f"You hold {have:,} practice shares of {ticker}.")
@@ -248,6 +259,6 @@ def reset(starting_cash=None) -> None:
     with _lock:
         book = _load()
         past = book.pop("past_games", [])
-        if book["trades"]:
+        if book["trades"] or book.get("futures"):
             past.append({**book, "ended_at": _now().isoformat()})
         _save({**_new_game(cash), "past_games": past})

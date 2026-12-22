@@ -277,7 +277,11 @@ Match the surrounding style; don't introduce a linter unless asked.
   own manual buys and sells, separate from the rules-based day-trade sleeve
   (`backend/daytrade/`). One file per account under `DATA_DIR/practice_trading/`; cash,
   positions and P/L derive from its trade list. Buys fill at the ask, sales at the bid,
-  only on a live quote in market hours (demo mode any time). It only reads quotes: never
+  only on a live quote in market hours (demo mode any time). Micro futures
+  (`practice_futures.py`, MES / MNQ) share the same file and cash: quarterly contract
+  symbols (`/MESH27`), $2.25 a side, stops / targets / margin and roll-day closes checked
+  on each poll and by a watcher thread that runs only while a position is open
+  (`CFM_PRACTICE_WATCH=0` disables it). It only reads quotes: never
   give it an executor / broker import, and never read its file from anything else.
 - **Optional deps:** `pywebpush` (web-push) and `boto3` (S3 backup) are lazily
   imported and not required for the test suite. `pywebpush`'s `http-ece` sub-dep

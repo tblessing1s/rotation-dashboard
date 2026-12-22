@@ -165,6 +165,9 @@ export const api = {
   // Practice trading (backend/practice_trading.py) — play money, never a real order.
   practice: (ticker) => request(`/api/practice?ticker=${encodeURIComponent(ticker)}`),
   practiceOrder: (order) => request("/api/practice/order", { method: "POST", body: JSON.stringify(order) }),
+  practiceFutures: () => request("/api/practice/futures"),
+  practiceFuturesOrder: (order) =>
+    request("/api/practice/futures/order", { method: "POST", body: JSON.stringify(order) }),
   practiceReset: (starting_cash) =>
     request("/api/practice/reset", { method: "POST", body: JSON.stringify({ starting_cash }) }),
   // Day-trade sleeve (daytrade/ package) — a separate, rules-based intraday

@@ -6,14 +6,14 @@ import { ChartLink, ErrorState, Loading, pctSigned, useApi } from "./ui.jsx";
 // PLAY MONEY at live prices. Nothing on this screen can reach Schwab — it says so
 // at the top, because the rest of the app can place real orders.
 
-const usd = (n) => (n == null ? "—"
+export const usd = (n) => (n == null ? "—"
   : `${n < 0 ? "−" : ""}$${Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
-const gain = (n) => (n == null ? "—" : `${n > 0 ? "+" : ""}${usd(n)}`);
-const tone = (n) => (n > 0 ? "text-emerald-300" : n < 0 ? "text-rose-300" : "text-slate-300");
-const when = (iso) => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-const newId = () => `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+export const gain = (n) => (n == null ? "—" : `${n > 0 ? "+" : ""}${usd(n)}`);
+export const tone = (n) => (n > 0 ? "text-emerald-300" : n < 0 ? "text-rose-300" : "text-slate-300");
+export const when = (iso) => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+export const newId = () => `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
-function Box({ title, children }) {
+export function Box({ title, children }) {
   return (
     <div className="rounded-2xl border border-white/10 bg-slate-900/70 p-3 shadow-lg shadow-black/30">
       {title && <div className="mb-2 text-sm font-bold text-slate-200">{title}</div>}
@@ -22,7 +22,7 @@ function Box({ title, children }) {
   );
 }
 
-function Figure({ label, value, cls = "text-slate-100" }) {
+export function Figure({ label, value, cls = "text-slate-100" }) {
   return (
     <div className="rounded-xl bg-slate-950 p-2 text-center">
       <div className={`text-base font-bold tabular-nums ${cls}`}>{value}</div>
@@ -50,7 +50,7 @@ function StartOver({ onDone }) {
   }
   return (
     <Box title="Start over">
-      <p className="mb-2 text-xs text-slate-400">This clears your practice positions and trade list, and sets a new cash amount.</p>
+      <p className="mb-2 text-xs text-slate-400">This clears your practice positions and trades (shares and futures), and sets a new cash amount.</p>
       <div className="flex flex-wrap items-center gap-2">
         <label className="text-sm text-slate-300">Cash ${" "}
           <input type="number" inputMode="decimal" value={cash} onChange={(e) => setCash(e.target.value)}
@@ -83,7 +83,7 @@ export default function PracticeTrading() {
   const ask = q?.ask || q?.price;
   const bid = q?.bid || q?.price;
   const canTrade = d.market_open || d.demo;
-  const most = ask ? Math.floor(d.cash / ask) : 0;
+  const most = ask ? Math.max(0, Math.floor(d.free / ask)) : 0;
 
   const pick = (t) => { setTicker(t); setTyped(""); setNote(null); };
   const trade = async (side) => {
@@ -106,10 +106,9 @@ export default function PracticeTrading() {
 
   return (
     <div className="space-y-3">
-      <div className="rounded-xl border border-sky-500/50 bg-sky-500/10 px-3 py-2 text-sm text-sky-100">
-        <b>Play money.</b> Nothing here places a real order or touches your Schwab account.
-        {d.demo ? " Demo prices." : !d.market_open ? " The market is closed, so buying and selling are off until it opens." : ""}
-      </div>
+      {(d.demo || !d.market_open) && (
+        <p className="text-sm text-amber-200">{d.demo ? "Demo prices." : "The stock market is closed, so buying and selling shares is off until it opens."}</p>
+      )}
 
       <Box>
         <div className="mb-2 flex items-baseline justify-between gap-2">
@@ -121,6 +120,7 @@ export default function PracticeTrading() {
           <Figure label="Made today (sold)" value={gain(d.realized_today)} cls={tone(d.realized_today)} />
           <Figure label="Winning sales" value={d.sales ? `${d.wins} of ${d.sales}` : "—"} />
         </div>
+        {d.futures_margin > 0 && <p className="mt-2 text-xs text-slate-400">{usd(d.futures_margin)} of your cash is held as the deposit on open futures.</p>}
         {d.unpriced.length > 0 && <p className="mt-2 text-xs text-amber-300">No price for {d.unpriced.join(", ")} right now — counted at what you paid.</p>}
         {error && q && <p className="mt-2 text-xs text-amber-300">Prices aren't updating: {error}</p>}
       </Box>
