@@ -41,7 +41,7 @@ import AccountSwitcher from "./components/AccountSwitcher.jsx";
 // the book's mode is still the operator's switch.
 // The Fund Deck lives inside Freedom now (its 🃏 Deck screen); links that still
 // name the old tab (alerts, ?tab=Fund Deck) open that screen.
-const FREEDOM_SCENES = { "Fund Deck": "deck" };
+const FREEDOM_SCENES = { "Fund Deck": "deck", Practice: "practice" };
 const isTarget = (t) => TABS.includes(t) || t in FREEDOM_SCENES;
 const TABS = ["Freedom", "Positions", "History", "Payouts", "P/L", "Overview", "Recommendations", "Scan", "Day Trade", "Calibration", "Settings"];
 const SINGLE_STOCK_TABS = new Set(["Recommendations", "Scan", "Day Trade", "Calibration"]);

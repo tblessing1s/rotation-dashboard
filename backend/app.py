@@ -39,6 +39,7 @@ from blueprints.health_bp import health_bp
 from blueprints.ingestion_bp import ingestion_bp
 from blueprints.ledger_bp import ledger_bp
 from blueprints.positions_bp import positions_bp
+from blueprints.practice_bp import practice_bp
 from blueprints.push_bp import push_bp
 from blueprints.reconcile_bp import reconcile_bp
 from blueprints.recommendations_bp import recommendations_bp
@@ -57,7 +58,7 @@ BLUEPRINTS = (
     ledger_bp, executions_bp, system_bp, alerts_bp, recommendations_bp,
     push_bp, reconcile_bp, ingestion_bp, accounts_bp, health_bp,
     universe_bp, schwab_auth_bp, fund_deck_bp, strategy_bp,
-    index_bp,
+    index_bp, practice_bp,
 )
 
 

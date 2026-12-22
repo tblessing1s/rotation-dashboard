@@ -60,3 +60,5 @@ frontend/.vite/
 
 # Day-trade sleeve runtime data (daytrade/store.py STORE_DIR)
 backend/daytrade_log/
+# Practice trading (play money) games (practice_trading.py STORE_DIR)
+backend/practice_trading/
