@@ -71,6 +71,12 @@ def _root(contract: str) -> str:
     return contract[1:-3]
 
 
+def current_contract(root: str) -> str:
+    """The contract being held for this root, else the front month."""
+    held = replay(pt._load())["held"]
+    return next((c for c in held if _root(c) == root), front_contract(root, pt._now().date()))
+
+
 def _must_roll(contract: str, today: date) -> bool:
     month = next(m for m, code in _MONTHS if code == contract[-3])
     return today >= _roll_day(2000 + int(contract[-2:]), month)
@@ -96,6 +102,7 @@ def quotes(contracts) -> dict[str, dict]:
     if config.demo_enabled():
         return {}
     clock = time.monotonic()
+    import practice_charts
     if any(clock - _cache.get(c, (-1e9, {}))[0] > QUOTE_CACHE_SECONDS for c in contracts):
         try:
             raw = data_handler.client().get_quotes(contracts)
@@ -110,6 +117,8 @@ def quotes(contracts) -> dict[str, dict]:
                 "price": price, "bid": q.get("bid"), "ask": q.get("ask"),
                 "live": bool(stamp) and time.time() - stamp / 1000 <= MAX_QUOTE_AGE_SECONDS,
             } if price else {})
+            if _cache[c][1].get("live"):
+                practice_charts.record(c, price)     # the futures chart, see practice_charts
     return {c: _cache[c][1] for c in contracts if _cache[c][1]}
 
 

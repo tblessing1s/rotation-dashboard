@@ -1,5 +1,6 @@
 import React from "react";
 import { api } from "../api.js";
+import TradeChart from "./TradeChart.jsx";
 import { ErrorState, Loading, useApi } from "./ui.jsx";
 import { Box, Figure, gain, newId, tone, usd, when } from "./PracticeTrading.jsx";
 
@@ -9,6 +10,7 @@ import { Box, Figure, gain, newId, tone, usd, when } from "./PracticeTrading.jsx
 const POLL_MS = 2000;
 const pts = (n) => (n == null ? "—" : n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const plural = (n) => `${n} contract${n === 1 ? "" : "s"}`;
+const STAND_IN = { MES: "SPY", MNQ: "QQQ" }; // same index, as a fund
 const WHY = { stop: "stop hit", target: "target hit", margin: "closed: deposit too low", roll: "closed: contract month ending" };
 
 function useVisible() {
@@ -126,8 +128,11 @@ export default function PracticeFutures() {
         <p className="mb-3 text-xs tabular-nums text-slate-400">
           {q?.bid && q?.ask ? `Sell at ${pts(q.bid)} · buy at ${pts(q.ask)}. ` : ""}
           One point is {usd(c.point_value)}, one tick ({c.tick}) is {usd(c.tick_value)}.
-          {" "}<a href={`https://www.tradingview.com/chart/?symbol=CME_MINI%3A${root}1!`} target="_blank" rel="noreferrer" className="text-sky-300 underline">Chart</a>
+          {" "}<a href={`https://www.tradingview.com/chart/?symbol=CME_MINI%3A${root}1!`} target="_blank" rel="noreferrer" className="text-sky-300 underline">TradingView</a>
         </p>
+        <TradeChart key={root} symbol={root} standIn={STAND_IN[root]} price={d.open && q?.live ? q.price : null}
+                    levels={pos ? [{ label: "Entry", price: pos.avg, dash: "6 3" }, { label: "Stop", price: pos.stop, dash: "2 3" }, { label: "Target", price: pos.target, dash: "2 3" }] : []}
+                    fills={d.fills.filter((f) => f.contract === c.contract)} />
         <div className="mb-3 grid grid-cols-3 gap-2">
           <Field label="Contracts" value={qty} onChange={setQty} note={deposit && valid ? `deposit ${usd(deposit * n)}` : ""} />
           <Field label="Stop, points" value={guard.stop} onChange={setGuard("stop")} note={risk(guard.stop) ? `about −${usd(risk(guard.stop))}` : "no stop"} />

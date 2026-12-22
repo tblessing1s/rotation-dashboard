@@ -600,7 +600,8 @@ class SchwabClient:
             raise SchwabError(f"schwab {symbol}: no usable rows")
         return df
 
-    def get_intraday_bars(self, symbol: str, minutes: int = 5) -> pd.DataFrame:
+    def get_intraday_bars(self, symbol: str, minutes: int = 5, days_back: int = 0,
+                          extended: bool = False) -> pd.DataFrame:
         """Intraday candles for the CURRENT trading day only. Index stays
         tz-aware US/Eastern (unlike get_daily_bars, which normalizes to a
         bare date) — an intraday candle's TIME is the point.
@@ -611,7 +612,10 @@ class SchwabClient:
         "the most recently COMPLETE trading day" rather than today's still-
         in-progress session, silently handing back yesterday's candles under
         no error at all. Same startDate-driven shape get_daily_bars already
-        uses, so there's no day left for Schwab to interpret."""
+        uses, so there's no day left for Schwab to interpret.
+
+        ``days_back`` starts that many calendar days earlier (charts want the last
+        sessions too); ``extended`` includes trading outside regular hours."""
         schwab_symbol = SYMBOL_MAP.get(symbol, symbol)
         now_et = datetime.now(_ET)
         midnight_et = now_et.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -620,9 +624,9 @@ class SchwabClient:
             headers=self._auth_headers(),
             params={"symbol": schwab_symbol, "periodType": "day",
                     "frequencyType": "minute", "frequency": minutes,
-                    "startDate": int(midnight_et.timestamp() * 1000),
+                    "startDate": int((midnight_et - timedelta(days=days_back)).timestamp() * 1000),
                     "endDate": int(now_et.timestamp() * 1000),
-                    "needExtendedHoursData": "false"},
+                    "needExtendedHoursData": "true" if extended else "false"},
             timeout=30,
         )
         if resp.status_code != 200:

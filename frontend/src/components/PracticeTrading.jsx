@@ -1,5 +1,6 @@
 import React from "react";
 import { api } from "../api.js";
+import TradeChart from "./TradeChart.jsx";
 import { ChartLink, ErrorState, Loading, pctSigned, useApi } from "./ui.jsx";
 
 // Practice trading (backend/practice_trading.py): buy and sell shares by hand with
@@ -149,6 +150,12 @@ export default function PracticeTrading() {
           {!q && error && <span className="text-xs text-amber-300">{error}</span>}
           {held && <span className="text-xs text-slate-400">You hold {held.shares}</span>}
         </div>
+
+        {q && (
+          <TradeChart key={ticker} symbol={ticker} price={d.market_open && q.live ? q.price : null}
+                      levels={held ? [{ label: "You paid", price: held.avg_cost, dash: "6 3" }] : []}
+                      fills={d.trades.filter((t) => t.ticker === ticker)} />
+        )}
 
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <label className="text-sm text-slate-300">Shares{" "}

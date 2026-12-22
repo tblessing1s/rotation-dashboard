@@ -6,6 +6,7 @@ from flask import Blueprint, jsonify, request
 
 from api_common import _err
 
+import practice_charts
 import practice_futures
 import practice_trading
 
@@ -41,6 +42,16 @@ def api_practice_reset():
     try:
         practice_trading.reset(p.get("starting_cash"))
         return jsonify({"ok": True})
+    except ValueError as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+@practice_bp.route("/api/practice/chart")
+def api_practice_chart():
+    try:
+        return jsonify(practice_charts.candles(request.args.get("symbol"), request.args.get("frame", "5")))
     except ValueError as e:
         return _err(e, 400)
     except Exception as e:  # noqa: BLE001

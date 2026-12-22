@@ -165,6 +165,8 @@ export const api = {
   // Practice trading (backend/practice_trading.py) — play money, never a real order.
   practice: (ticker) => request(`/api/practice?ticker=${encodeURIComponent(ticker)}`),
   practiceOrder: (order) => request("/api/practice/order", { method: "POST", body: JSON.stringify(order) }),
+  practiceChart: (symbol, frame) =>
+    request(`/api/practice/chart?symbol=${encodeURIComponent(symbol)}&frame=${frame}`),
   practiceFutures: () => request("/api/practice/futures"),
   practiceFuturesOrder: (order) =>
     request("/api/practice/futures/order", { method: "POST", body: JSON.stringify(order) }),
