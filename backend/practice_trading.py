@@ -1,6 +1,6 @@
 """Practice trading — buy and sell shares by hand with PLAY MONEY at live prices.
 
-Freedom's 🎮 Practice screen. Unlike the day-trade sleeve (``daytrade/``, which
+The 🎮 Day Trader game (its own app view, separate from Freedom). Unlike the day-trade sleeve (``daytrade/``, which
 trades by its own rules), every trade here is the operator's own tap.
 
 ZERO AUTHORITY, and no route to a real order: this module only ever READS quotes.
@@ -158,7 +158,7 @@ def replay(book: dict) -> dict:
 
 
 def view(ticker: str | None = None) -> dict:
-    """Everything the Practice screen shows."""
+    """Everything the Day Trader screen shows."""
     looked_up = clean_ticker(ticker) if ticker else None
     book = _load()
     r = replay(book)

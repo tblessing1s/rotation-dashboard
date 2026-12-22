@@ -270,8 +270,10 @@ Match the surrounding style; don't introduce a linter unless asked.
   spread/open-interest test) and a volatility rating from ATM implied vol (low <15,
   moderate 15–28, elevated 28–45, high >45; realized vol and IV rank alongside) as
   GOOD_FIT / CHECK / POOR_FIT. It only warns — a save is confirmed, never blocked.
-- **Practice trading (play money, zero authority):** `practice_trading.py`
-  (`/api/practice*`, `PracticeTrading.jsx`, Freedom's 🎮 Practice scene) — the operator's
+- **Day Trader game (play money, zero authority):** `practice_trading.py`
+  (`/api/practice*`, `DayTraderGame.jsx` / `PracticeTrading.jsx`) — a second
+  game with its own app view (`view` = `daytrader`), never a Freedom scene and sharing
+  nothing with it (no XP, blocks or cash) — the operator's
   own manual buys and sells, separate from the rules-based day-trade sleeve
   (`backend/daytrade/`). One file per account under `DATA_DIR/practice_trading/`; cash,
   positions and P/L derive from its trade list. Buys fill at the ask, sales at the bid,

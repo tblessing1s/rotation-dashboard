@@ -4,7 +4,7 @@ import { ChartLink, ErrorState, Loading, pctSigned, useApi } from "./ui.jsx";
 
 // Practice trading (backend/practice_trading.py): buy and sell shares by hand with
 // PLAY MONEY at live prices. Nothing on this screen can reach Schwab — it says so
-// at the top, because the rest of Freedom can place real orders.
+// at the top, because the rest of the app can place real orders.
 
 const usd = (n) => (n == null ? "—"
   : `${n < 0 ? "−" : ""}$${Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);

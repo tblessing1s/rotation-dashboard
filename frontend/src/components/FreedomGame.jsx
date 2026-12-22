@@ -19,7 +19,6 @@ import CallAutoRoll from "./CallAutoRoll.jsx";
 import PremiumChart from "./PremiumChart.jsx";
 import Scoreboard from "./Scoreboard.jsx";
 import FeedingPlan from "./FeedingPlan.jsx";
-import PracticeTrading from "./PracticeTrading.jsx";
 
 // The Cashflow game (index accumulation, Step 7). Blocks are how you get out of
 // the Rat Race: this screen shows how far along you are, what each block pays,
@@ -330,7 +329,6 @@ const SCENES = [
   { id: "quests", icon: "🎯", label: "Quests", bg: "from-violet-950 via-slate-950 to-slate-950" },
   { id: "trophies", icon: "🏅", label: "Trophies", bg: "from-amber-950 via-slate-950 to-slate-950" },
   { id: "future", icon: "🔮", label: "Future", bg: "from-fuchsia-950 via-slate-950 to-slate-950" },
-  { id: "practice", icon: "🎮", label: "Practice", bg: "from-cyan-950 via-slate-950 to-slate-950" },
   { id: "bank", icon: "🏦", label: "Bank", bg: "from-slate-900 via-slate-950 to-slate-950" },
 ];
 const SCENE_KEY = "cfm-game-scene";
@@ -340,7 +338,7 @@ function readScene() {
 }
 
 // The heads-up display: who you are, how far along, and the inbox of decisions.
-function Hud({ g, onInbox, onOpenDashboard, lean, accountSwitcher }) {
+function Hud({ g, onInbox, onOpenDashboard, onOpenDayTrader, lean, accountSwitcher }) {
   const p = g.progression || {};
   const flame = g.achievements?.streaks?.credit_roll_weeks || 0;
   const todo = g.cards.length + (g.deposits?.length || 0);
@@ -383,6 +381,10 @@ function Hud({ g, onInbox, onOpenDashboard, lean, accountSwitcher }) {
         <span className="shrink-0 rounded-full bg-white/5 px-2 py-0.5 text-slate-200">◎ {fmt(g.freedom?.gauge_pct, 0)}% free</span>
         <span className={`shrink-0 rounded-full px-2 py-0.5 ${flame ? "bg-orange-500/20 text-orange-200" : "bg-white/5 text-slate-400"}`}>🔥 {flame}</span>
         <span className="shrink-0 rounded-full bg-white/5 px-2 py-0.5 text-slate-200">🏅 {p.badges_unlocked ?? 0}</span>
+        <button type="button" onClick={onOpenDayTrader}
+                className="ml-auto shrink-0 rounded-full border border-cyan-400/50 bg-cyan-500/15 px-3 py-1 font-semibold text-cyan-100">
+          🎮 Day Trader →
+        </button>
       </div>
     </div>
   );
@@ -428,7 +430,7 @@ function TurnSheet({ open, onClose, children, count }) {
   );
 }
 
-export default function FreedomGame({ onOpenTicket, onAction, onNavigate, onOpenDashboard, banner,
+export default function FreedomGame({ onOpenTicket, onAction, onNavigate, onOpenDashboard, onOpenDayTrader, banner,
                                      lean = false, accountSwitcher = null }) {
   const { data, error, loading, reload } = useApi(() => api.indexGame(), []);
   const [news, clearNews] = useUnlocks(data?.progression, getActiveAccount());
@@ -515,12 +517,6 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate, onOpen
       </div>
     ),
     future: <ForecastScene />,
-    practice: (
-      <div className="space-y-3">
-        <SceneTitle icon="🎮" title="Practice trading" sub="Try buying and selling at live prices." />
-        <PracticeTrading />
-      </div>
-    ),
     deck: (
       <div className="space-y-3">
         <SceneTitle icon="🃏" title="The Fund Deck" sub="Every fund's card: what a block costs and what it pays." />
@@ -584,7 +580,7 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate, onOpen
     <div className={`flex min-h-screen flex-col bg-gradient-to-b ${sc.bg}`}>
       <header className="sticky top-0 z-40 border-b border-white/10 bg-slate-950/90 backdrop-blur">
         <div className="mx-auto max-w-5xl">
-          <Hud g={g} onInbox={() => setInbox(true)} onOpenDashboard={onOpenDashboard}
+          <Hud g={g} onInbox={() => setInbox(true)} onOpenDashboard={onOpenDashboard} onOpenDayTrader={onOpenDayTrader}
                lean={lean} accountSwitcher={accountSwitcher} />
           <nav aria-label="Freedom" className="px-2 pb-1.5">
             <div className="flex justify-between gap-1">
