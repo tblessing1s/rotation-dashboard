@@ -269,7 +269,7 @@ Match the surrounding style; don't introduce a linter unless asked.
   reports weeklies (`weeklies.has_weeklies`; unknown warns), liquidity (the Wheel-ready
   spread/open-interest test) and a volatility rating from ATM implied vol (low <15,
   moderate 15–28, elevated 28–45, high >45; realized vol and IV rank alongside) as
-  GOOD_FIT / CHECK / POOR_FIT. The bid–ask spread (and premium) are only judged in trading hours (`market_calendar.quotes_reliable`: 9:45 ET to the close) — off-hours they read unknown, in the badge too (`quotes_live`). It only warns — a save is confirmed, never blocked.
+  GOOD_FIT / CHECK / POOR_FIT. The bid–ask spread (and premium) are only judged in trading hours (`market_calendar.quotes_reliable`: 9:45 ET to the close) — off-hours they read unknown, in the badge too (`quotes_live`). It only warns — a save is confirmed, never blocked. The editor's "Add suggested funds" (`SUGGESTED_LAYOUT` in `FundDeck.jsx`) fills the DRAFT with a starter layout up to the 30-fund cap (priority order; IEMG moves to Emerging markets) — nothing is saved or vetted until the operator saves.
 - **Day Trader game (play money, zero authority):** `practice_trading.py`
   (`/api/practice*`, `DayTraderGame.jsx` / `PracticeTrading.jsx`) — a second
   game with its own app view (`view` = `daytrader`), never a Freedom scene and sharing
