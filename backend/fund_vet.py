@@ -5,7 +5,9 @@ verdict). Three questions, read live:
   weeklies    does it list weekly expirations? (monthly-only can't run the weekly
               cycle; unknown is a warning, not a pass)
   liquidity   the put you'd sell: bid–ask spread and open interest near the money
-              (the same tests as the Wheel-ready badge, ``wheel_ready.assess``)
+              (the same tests as the Wheel-ready badge, ``wheel_ready.assess``). The
+              spread is only judged during trading hours (9:45 ET to the close);
+              off-hours it reads "unknown" and the card says when to re-check
   volatility  rated from at-the-money implied vol (with realized vol, IV rank and
               the weekly time value it pays alongside):
                 low       IV < 15%   thin premium (SCHD-like) — safe but slow cash flow
@@ -53,7 +55,7 @@ def rate_volatility(iv: float | None, realized: float | None = None) -> dict:
 
 
 def assess(*, ticker: str, weekly: bool | None, wheel: dict, iv: float | None, realized: float | None,
-           iv_rank: float | None) -> dict:
+           iv_rank: float | None, quotes_live: bool = True) -> dict:
     """Combine the three questions into one verdict. ``wheel`` is the result of
     ``wheel_ready.assess``. PURE."""
     by = {c["key"]: c for c in wheel.get("checks", [])}
@@ -88,7 +90,8 @@ def assess(*, ticker: str, weekly: bool | None, wheel: dict, iv: float | None, r
             if liq["status"] == "fail":
                 reasons.append("options look thin")
             elif liq["status"] == "unknown":
-                reasons.append("liquidity unknown right now")
+                reasons.append("the spread can only be judged 9:45 ET to the close — re-check then"
+                               if not quotes_live else "liquidity unknown right now")
             if vol["rating"] is None:
                 reasons.append("volatility unknown")
             elif not ok_vol:
@@ -98,11 +101,14 @@ def assess(*, ticker: str, weekly: bool | None, wheel: dict, iv: float | None, r
             "poor_fit": "Poor fit for the wheel: " + ", ".join(reasons) + "."}[verdict]
     return {"ticker": ticker, "verdict": verdict, "text": text, "weeklies": wk, "liquidity": liq,
             "volatility": vol, "premium": ({"status": prem["status"], "detail": prem["detail"]} if prem else None),
-            "target_put": wheel.get("target_put"), "authority": "none"}
+            "target_put": wheel.get("target_put"), "quotes_live": quotes_live, "authority": "none"}
 
 
-def vet(ticker: str, today: date | None = None, fetch=None, weekly_lookup=None) -> dict:
-    """Read the fund live and assess it. Reads the chain and daily bars; never writes."""
+def vet(ticker: str, today: date | None = None, fetch=None, weekly_lookup=None,
+        quotes_live: bool | None = None) -> dict:
+    """Read the fund live and assess it. Reads the chain and daily bars; never writes.
+    Outside trading hours (``market_calendar.quotes_reliable``) the bid–ask spread is
+    not judged — it reads "unknown" and the card says when to re-check."""
     import csp_flywheel as cf
     import data_handler
     import fund_deck
@@ -113,6 +119,9 @@ def vet(ticker: str, today: date | None = None, fetch=None, weekly_lookup=None) 
     if not fund_deck._TICKER_RE.match(t):
         raise ValueError(f"'{t or '(blank)'}' is not a valid ticker")
     today = today or date.today()
+    if quotes_live is None:
+        import market_calendar
+        quotes_live = market_calendar.quotes_reliable()
     if weekly_lookup is None:
         import weeklies
         weekly_lookup = weeklies.has_weeklies
@@ -138,5 +147,7 @@ def vet(ticker: str, today: date | None = None, fetch=None, weekly_lookup=None) 
     except Exception:  # noqa: BLE001
         ivr = None
     wheel = wheel_ready.assess(ticker=t, in_deck=False, spot=spot, contracts=chain, weekly=weekly, light=light,
-                               ma200=None, cash=None, ex_date=None, iv_rank=ivr, today=today)
-    return assess(ticker=t, weekly=weekly, wheel=wheel, iv=iv, realized=realized, iv_rank=ivr)
+                               ma200=None, cash=None, ex_date=None, iv_rank=ivr, today=today,
+                               quotes_live=quotes_live)
+    return assess(ticker=t, weekly=weekly, wheel=wheel, iv=iv, realized=realized, iv_rank=ivr,
+                  quotes_live=quotes_live)

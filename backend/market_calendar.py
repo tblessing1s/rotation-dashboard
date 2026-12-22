@@ -124,6 +124,21 @@ def close_time(d: date) -> tuple[int, int] | None:
     return (13, 0) if d in early_close_days(d.year) else (16, 0)
 
 
+def quotes_reliable(now=None) -> bool:
+    """True when option quotes can be trusted for a bid–ask read: a trading day,
+    9:45 ET up to the close (1:00 PM on an early-close day). Outside it, bid/ask are
+    stale, wide or missing, so spread tests should read "unknown", not fail. ``now``
+    is a datetime (tz-aware, or naive = ET); default the real clock."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    et = ZoneInfo("America/New_York")
+    now = datetime.now(et) if now is None else (now.astimezone(et) if now.tzinfo else now.replace(tzinfo=et))
+    close = close_time(now.date())
+    if close is None:
+        return False
+    return (9, 45) <= (now.hour, now.minute) < close
+
+
 def next_trading_day(d: date) -> date:
     """The next trading day strictly after `d` (skips weekends/holidays)."""
     nxt = d + timedelta(days=1)
