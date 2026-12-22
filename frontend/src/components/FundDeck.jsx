@@ -579,6 +579,26 @@ function VetCard({ v }) {
   );
 }
 
+// A starter layout for the Deck editor's "Add suggested funds" (group, colour, ticker, role). It only
+// fills the editor — nothing is saved until "Save fund list", and no fund is vetted for you: tap
+// "Check fit" on each. Rows are in priority order, so when the 30-fund cap is reached the later
+// ones are the ones left out. IEMG is the one MOVE (International -> Emerging markets, as the cheaper clone of EEM).
+const SUGGESTED_LAYOUT = [
+  ["Emerging markets", "cyan", "EEM", "core"], ["Emerging markets", "cyan", "IEMG", "clone"],
+  ["International", "cyan", "FXI", "international"], ["International", "cyan", "EWZ", "international"],
+  ["S&P 500", "blue", "DIA", "partner"],
+  ["Dividend", "amber", "VYM", "dividend"], ["Dividend", "amber", "DVY", "dividend"],
+  ["Sectors", "rose", "XLF", "other"], ["Sectors", "rose", "XLK", "other"], ["Sectors", "rose", "XLE", "other"],
+  ["Diversifiers", "slate", "TLT", "other"], ["Diversifiers", "slate", "GLD", "other"], ["Diversifiers", "slate", "HYG", "other"],
+  ["Mid caps", "slate", "IJH", "core"],
+  ["S&P 500", "blue", "VTI", "partner"],
+  ["Satellites", "rose", "XBI", "other"], ["Satellites", "rose", "KRE", "other"],
+  ["Satellites", "rose", "ARKK", "other"], ["Satellites", "rose", "GDX", "other"],
+  ["Sectors", "rose", "XLV", "other"], ["Sectors", "rose", "XLU", "other"],
+  ["Sectors", "rose", "XLP", "other"], ["Sectors", "rose", "SMH", "other"],
+];
+const SUGGESTED_MOVES = new Set(["IEMG"]);
+
 function FundsEditor({ data, onSaved }) {
   const [groups, setGroups] = React.useState(() =>
     data.fund_list.map((g) => ({ ...g, funds: g.funds.map((f) => ({ ...f })) })));
@@ -608,6 +628,29 @@ function FundsEditor({ data, onSaved }) {
   const addGroup = () =>
     setGroups((gs) => [...gs, { key: "", name: "New group", color: "slate", funds: [] }]);
   const removeGroup = (i) => setGroups((gs) => gs.filter((_, j) => j !== i));
+
+  const addSuggested = () => {
+    const next = groups.map((g) => ({ ...g, funds: g.funds.map((f) => ({ ...f })) }));
+    const where = (t) => next.findIndex((g) => g.funds.some((f) => f.ticker === t));
+    let count = total;
+    const added = [];
+    const skipped = [];
+    for (const [gname, color, t, role] of SUGGESTED_LAYOUT) {
+      let gi = next.findIndex((g) => g.name.trim().toLowerCase() === gname.toLowerCase());
+      const at = where(t);
+      if (at >= 0 && (!SUGGESTED_MOVES.has(t) || at === gi)) continue;     // already on the deck
+      if (at < 0 && count >= data.max_funds) { skipped.push(t); continue; }
+      if (at >= 0) next[at].funds = next[at].funds.filter((f) => f.ticker !== t);   // a move: count unchanged
+      else count += 1;
+      if (gi < 0) { next.push({ key: "", name: gname, color, funds: [] }); gi = next.length - 1; }
+      next[gi].funds.push({ ticker: t, role });
+      added.push(t);
+    }
+    setGroups(next);
+    setMsg({ ok: !skipped.length, text: added.length
+      ? `Added ${added.join(", ")}${skipped.length ? ` — no room for ${skipped.join(", ")} (${data.max_funds}-fund cap)` : ""}. Tap Check fit on each, then Save fund list.`
+      : "Nothing to add — they're all on the deck already." });
+  };
 
   const run = async (fn, okText) => {
     setBusy(true);
@@ -693,6 +736,10 @@ function FundsEditor({ data, onSaved }) {
         <button type="button" onClick={addGroup}
                 className="rounded border border-slate-600 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-800">
           Add group
+        </button>
+        <button type="button" onClick={addSuggested}
+                className="rounded border border-slate-600 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-800">
+          Add suggested funds
         </button>
         <button type="button" disabled={busy} onClick={save}
                 className="rounded bg-sky-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-sky-500 disabled:opacity-50">
