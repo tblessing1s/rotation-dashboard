@@ -23,6 +23,7 @@ import DayTradePanel from "./components/DayTradePanel.jsx";
 import IndexShadow from "./components/IndexShadow.jsx";
 import IndexRollAdvice from "./components/IndexRollAdvice.jsx";
 import FreedomGame from "./components/FreedomGame.jsx";
+import DayTraderGame from "./components/DayTraderGame.jsx";
 import AccountSwitcher from "./components/AccountSwitcher.jsx";
 
 // "Calibration" is a DIAGNOSTIC surface, deliberately its own tab and
@@ -42,7 +43,8 @@ import AccountSwitcher from "./components/AccountSwitcher.jsx";
 // The Fund Deck lives inside Freedom now (its 🃏 Deck screen); links that still
 // name the old tab (alerts, ?tab=Fund Deck) open that screen.
 const FREEDOM_SCENES = { "Fund Deck": "deck" };
-const isTarget = (t) => TABS.includes(t) || t in FREEDOM_SCENES;
+const DAY_TRADER = "Day Trader"; // the second game (play money) — ?tab=Day Trader opens it
+const isTarget = (t) => TABS.includes(t) || t in FREEDOM_SCENES || t === DAY_TRADER;
 const TABS = ["Freedom", "Positions", "History", "Payouts", "P/L", "Overview", "Recommendations", "Scan", "Day Trade", "Calibration", "Settings"];
 const SINGLE_STOCK_TABS = new Set(["Recommendations", "Scan", "Day Trade", "Calibration"]);
 // An INDEX book is run from Freedom: the only other screen is Settings (with the
@@ -56,11 +58,12 @@ const openSettingsSection = (id) => {
   try { localStorage.setItem(`cfm.settings.${id}`, "1"); } catch { /* ignore */ }
 };
 // Two app views over the same data: "freedom" (the game, its own screen with no
-// dashboard navigation) and "dashboard" (the tabs). Which one is open is a
-// per-device convenience; Freedom is the default.
+// dashboard navigation) and "dashboard" (the tabs). "daytrader" is a separate game
+// with its own play-money data. Which one is open is a per-device convenience;
+// Freedom is the default.
 const VIEW_KEY = "cfm-view";
 function readView() {
-  try { return localStorage.getItem(VIEW_KEY) === "dashboard" ? "dashboard" : "freedom"; } catch { return "freedom"; }
+  try { const v = localStorage.getItem(VIEW_KEY); return v === "dashboard" || v === "daytrader" ? v : "freedom"; } catch { return "freedom"; }
 }
 
 export default function App() {
@@ -150,7 +153,7 @@ export default function App() {
         if (!live) return;
         const index = m.mode === "INDEX_ACCUMULATION";
         setIndexMode(index);
-        if (index && !deepLinked.current && !landed.current) { setTab("Settings"); setView("freedom"); }
+        if (index && !deepLinked.current && !landed.current) { setTab("Settings"); if (readView() !== "daytrader") setView("freedom"); }
         landed.current = true;
       })
       .catch(() => {});
@@ -176,6 +179,7 @@ export default function App() {
 
   const goToTab = React.useCallback((t) => {
     setExecute(null); // leaving the order flow — a tab tap always lands on the tab
+    if (t === DAY_TRADER) { setView("daytrader"); return; }
     if (indexMode && t === "History") {
       openSettingsSection("tradelog");
       t = "Settings";
@@ -363,6 +367,25 @@ export default function App() {
   }
   if (!authed) return <Login onSuccess={() => setAuthed(true)} />;
 
+  // The Day Trader game: play money, nothing shared with Freedom or the book.
+  if (view === "daytrader" && !execute) {
+    return (
+      <div className="min-h-full bg-slate-950 text-slate-100">
+        <ErrorBoundary key={`daytrader:${accountNonce}`} label="Day Trader">
+          <DayTraderGame
+            banner={<SchwabStatus demo={demo} />}
+            onOpenFreedom={() => goToTab("Freedom")}
+            accountSwitcher={
+              <AccountSwitcher accounts={accountRegistry?.accounts} activeId={accountId} busy={accountBusy}
+                               onSelect={switchAccount}
+                               onManage={() => { openSettingsSection("accounts"); goToTab("Settings"); }} />
+            }
+          />
+        </ErrorBoundary>
+      </div>
+    );
+  }
+
   // The Freedom app view: the game is the whole screen, reading the same data
   // the dashboard uses. Anything that needs a dashboard screen (an order ticket,
   // Positions, Settings) switches views.
@@ -377,6 +400,7 @@ export default function App() {
             onAction={goToAction}
             onNavigate={goToTab}
             lean={indexMode}
+            onOpenDayTrader={() => goToTab(DAY_TRADER)}
             onOpenDashboard={() => goToTab(indexMode ? "Settings" : tab)}
             accountSwitcher={
               <AccountSwitcher accounts={accountRegistry?.accounts} activeId={accountId} busy={accountBusy}

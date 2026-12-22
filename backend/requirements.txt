@@ -4,6 +4,7 @@ pandas==3.0.6
 numpy==2.4.6
 pyarrow==25.0.1
 requests==2.34.2
+websocket-client==1.9.2
 # webpush.py imports these directly (VAPID keypair generation), not just via
 # pywebpush's dependency graph, so they're pinned explicitly rather than left
 # to float in transitively. cffi is cryptography's native-extension dependency
