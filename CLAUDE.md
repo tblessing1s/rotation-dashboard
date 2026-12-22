@@ -283,7 +283,12 @@ Match the surrounding style; don't introduce a linter unless asked.
   on each poll and by a watcher thread that runs only while a position is open
   (`CFM_PRACTICE_WATCH=0` disables it). Charts (`practice_charts.py`, `TradeChart.jsx`):
   Schwab minute candles / daily bars, EMA 9/20 + session VWAP; futures fall back to candles
-  recorded in memory from the game's own quotes when Schwab has no futures history. It only reads quotes: never
+  recorded in memory from the game's own quotes when Schwab has no futures history.
+  LIVE PRICES (`practice_stream.py`): one read-only WebSocket to Schwab's streamer, open
+  only while a screen or the futures watcher wants a symbol, pushed to the browser as
+  server-sent events (`/api/practice/stream`, `livePrices.js`; at most 3 screens, each
+  holds a gunicorn thread); every consumer falls back to HTTP quotes when it is down
+  (`CFM_PRACTICE_STREAM=0` disables it). It only reads quotes: never
   give it an executor / broker import, and never read its file from anything else.
 - **Optional deps:** `pywebpush` (web-push) and `boto3` (S3 backup) are lazily
   imported and not required for the test suite. `pywebpush`'s `http-ece` sub-dep

@@ -1,5 +1,6 @@
 import React from "react";
 import { api } from "../api.js";
+import { useLivePrices } from "../livePrices.js";
 import TradeChart from "./TradeChart.jsx";
 import { ChartLink, ErrorState, Loading, pctSigned, useApi } from "./ui.jsx";
 
@@ -14,10 +15,16 @@ export const tone = (n) => (n > 0 ? "text-emerald-300" : n < 0 ? "text-rose-300"
 export const when = (iso) => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 export const newId = () => `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
-export function Box({ title, children }) {
+export function LiveBadge({ on }) {
+  return on
+    ? <span className="text-xs font-semibold text-emerald-300">● Streaming live</span>
+    : <span className="text-xs text-slate-400">○ Updating every few seconds</span>;
+}
+
+export function Box({ title, right, children }) {
   return (
     <div className="rounded-2xl border border-white/10 bg-slate-900/70 p-3 shadow-lg shadow-black/30">
-      {title && <div className="mb-2 text-sm font-bold text-slate-200">{title}</div>}
+      {title && <div className="mb-2 flex items-baseline justify-between gap-2"><span className="text-sm font-bold text-slate-200">{title}</span>{right}</div>}
       {children}
     </div>
   );
@@ -65,6 +72,22 @@ function StartOver({ onDone }) {
   );
 }
 
+// The last poll with streamed prices laid over it, so totals move with the market.
+function withStream(d, quotes) {
+  if (!d) return d;
+  let moved = 0;
+  const positions = d.positions.map((p) => {
+    const price = quotes[p.ticker]?.price;
+    if (!price || p.price == null) return p;
+    const value = p.shares * price, cost = p.shares * p.avg_cost;
+    moved += value - p.shares * p.price;
+    return { ...p, price, value, pnl: value - cost, pnl_pct: (value / cost - 1) * 100 };
+  });
+  const total = d.total + moved;
+  return { ...d, positions, quotes: { ...d.quotes, ...quotes }, total,
+    pnl: total - d.starting_cash, pnl_pct: (total / d.starting_cash - 1) * 100 };
+}
+
 export default function PracticeTrading() {
   const [ticker, setTicker] = React.useState("SPY");
   const [typed, setTyped] = React.useState("");
@@ -72,7 +95,10 @@ export default function PracticeTrading() {
   const [busy, setBusy] = React.useState(false);
   const [note, setNote] = React.useState(null);
   const attempt = React.useRef(null);
-  const { data: d, error, loading, reload } = useApi(() => api.practice(ticker), [ticker], 10000);
+  const { data: polled, error, loading, reload } = useApi(() => api.practice(ticker), [ticker], 10000);
+  const known = polled?.quotes[ticker] ? [ticker] : [];
+  const stream = useLivePrices(polled ? [...new Set([...known, ...polled.watch])].slice(0, 20) : [], reload);
+  const d = React.useMemo(() => withStream(polled, stream.quotes), [polled, stream.quotes]);
 
   if (!d && loading) return <Loading label="Opening your practice account…" />;
   if (!d) return <ErrorState error={error} onRetry={reload} />;
@@ -126,7 +152,7 @@ export default function PracticeTrading() {
         {error && q && <p className="mt-2 text-xs text-amber-300">Prices aren't updating: {error}</p>}
       </Box>
 
-      <Box title="Buy or sell">
+      <Box title="Buy or sell" right={<LiveBadge on={stream.live} />}>
         <div className="mb-3 flex flex-wrap gap-1.5">
           {d.watch.map((t) => (
             <button key={t} type="button" onClick={() => pick(t)} aria-pressed={t === ticker}

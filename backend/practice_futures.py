@@ -28,6 +28,8 @@ from datetime import date, datetime, timedelta
 import accounts
 import config
 import data_handler
+import practice_charts
+import practice_stream
 import practice_trading as pt
 
 logger = logging.getLogger(__name__)
@@ -42,6 +44,7 @@ MAX_CONTRACTS = 100
 MAX_QUOTE_AGE_SECONDS = 60
 QUOTE_CACHE_SECONDS = 1.5        # shared by the screen's poll and the watcher
 WATCH_SECONDS = 5
+TICK_SECONDS = 0.25              # the watcher's fastest pace, on streamed prices
 LIQUIDATE_AT = 0.5               # of the deposit
 _MONTHS = ((3, "H"), (6, "M"), (9, "U"), (12, "Z"))
 
@@ -96,13 +99,25 @@ def is_open(now: datetime | None = None) -> bool:
     return hour != 17
 
 
+def _quote(raw: dict) -> dict:
+    price, stamp = raw.get("last") or raw.get("mark") or raw.get("close"), raw.get("quoteTimeMs")
+    return {"price": price, "bid": raw.get("bid"), "ask": raw.get("ask"),
+            "live": bool(stamp) and time.time() - stamp / 1000 <= MAX_QUOTE_AGE_SECONDS} if price else {}
+
+
 def quotes(contracts) -> dict[str, dict]:
-    """{contract: {price, bid, ask, live}} — Schwab only, there is no fallback feed."""
-    contracts = list(dict.fromkeys(contracts))
+    """{contract: {price, bid, ask, live}} — Schwab only: the stream when it is up
+    (practice_stream), else quotes over HTTP."""
     if config.demo_enabled():
         return {}
+    contracts = list(dict.fromkeys(contracts))
+    streamed = {c: _quote(s) for c in contracts if (s := practice_stream.quote(c))}
+    rest = [c for c in contracts if c not in streamed]
+    return {**streamed, **(_polled(rest) if rest else {})}
+
+
+def _polled(contracts: list[str]) -> dict[str, dict]:
     clock = time.monotonic()
-    import practice_charts
     if any(clock - _cache.get(c, (-1e9, {}))[0] > QUOTE_CACHE_SECONDS for c in contracts):
         try:
             raw = data_handler.client().get_quotes(contracts)
@@ -110,15 +125,9 @@ def quotes(contracts) -> dict[str, dict]:
             logger.info("practice futures quotes unavailable: %s", e)
             raw = {}
         for c in contracts:
-            q = raw.get(c) or {}
-            price = q.get("last") or q.get("mark") or q.get("close")
-            stamp = q.get("quoteTimeMs")
-            _cache[c] = (clock, {
-                "price": price, "bid": q.get("bid"), "ask": q.get("ask"),
-                "live": bool(stamp) and time.time() - stamp / 1000 <= MAX_QUOTE_AGE_SECONDS,
-            } if price else {})
+            _cache[c] = (clock, _quote(raw.get(c) or {}))
             if _cache[c][1].get("live"):
-                practice_charts.record(c, price)     # the futures chart, see practice_charts
+                practice_charts.record(c, _cache[c][1]["price"])     # the futures chart, see practice_charts
     return {c: _cache[c][1] for c in contracts if _cache[c][1]}
 
 
@@ -229,6 +238,7 @@ def run_rules() -> dict:
             _append(book, c, "sell" if qty > 0 else "buy", abs(qty), price, reason)
         if exits:
             pt._save(book)
+            practice_stream.book_changed()
     return book
 
 
@@ -345,7 +355,10 @@ def _check_all() -> bool:
     for account_id in accounts.scheduled_ids():
         try:
             with accounts.use(account_id):
-                any_open = bool(replay(run_rules())["held"]) or any_open
+                held = replay(run_rules())["held"]
+                if held:
+                    any_open = True
+                    practice_stream.want(held)
         except Exception as e:  # noqa: BLE001 — one bad book must not stop the others
             logger.warning("practice futures check failed for %s: %s", account_id, e)
             any_open = True
@@ -354,8 +367,13 @@ def _check_all() -> bool:
 
 def _watch() -> None:
     global _watcher
+    seq = 0
     while True:
-        time.sleep(WATCH_SECONDS if is_open() else 60)
+        if is_open():        # wake on a streamed price, or every few seconds without one
+            time.sleep(min(TICK_SECONDS, WATCH_SECONDS))
+            seq = practice_stream.wait(seq, WATCH_SECONDS)
+        else:
+            time.sleep(60)
         _wanted.clear()
         if _check_all():
             continue

@@ -17,7 +17,6 @@ import pandas as pd
 
 import config
 import data_handler
-import practice_futures
 import practice_trading as pt
 
 logger = logging.getLogger(__name__)
@@ -122,6 +121,7 @@ def candles(symbol, frame: str = "5") -> dict:
     """{symbol, frame, source, candles}. ``symbol`` is a ticker, or MES / MNQ."""
     if frame not in FRAMES:
         raise ValueError(f"frame must be one of {', '.join(FRAMES)}")
+    import practice_futures               # it records into this module
     symbol = pt.clean_ticker(symbol)
     futures = symbol in practice_futures.CONTRACTS
     if futures:

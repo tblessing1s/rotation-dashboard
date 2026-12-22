@@ -648,6 +648,18 @@ class SchwabClient:
             raise SchwabError(f"schwab {symbol}: no usable rows")
         return df
 
+    def streamer_info(self) -> dict:
+        """Where and how to open the market-data WebSocket (practice_stream.py)."""
+        resp = _request("get", f"{ACCOUNTS_BASE}/userPreference", headers=self._auth_headers(), timeout=20)
+        if resp.status_code != 200:
+            raise SchwabError(f"schwab streamer info: HTTP {resp.status_code} {resp.text[:200]}")
+        payload = resp.json() or {}
+        prefs = payload[0] if isinstance(payload, list) and payload else payload
+        info = (prefs.get("streamerInfo") or [None])[0] if isinstance(prefs, dict) else None
+        if not info:
+            raise SchwabError("schwab sent no streamer info for this login")
+        return info
+
     def get_quotes(self, symbols) -> dict:
         if isinstance(symbols, str):
             symbols = [symbols]

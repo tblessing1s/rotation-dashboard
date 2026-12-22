@@ -1,8 +1,9 @@
 import React from "react";
 import { api } from "../api.js";
+import { useLivePrices, useVisible } from "../livePrices.js";
 import TradeChart from "./TradeChart.jsx";
 import { ErrorState, Loading, useApi } from "./ui.jsx";
-import { Box, Figure, gain, newId, tone, usd, when } from "./PracticeTrading.jsx";
+import { Box, Figure, LiveBadge, gain, newId, tone, usd, when } from "./PracticeTrading.jsx";
 
 // Play-money micro futures (backend/practice_futures.py). The server fills stops and
 // targets, on this screen's poll and in the background when the app is closed.
@@ -13,14 +14,16 @@ const plural = (n) => `${n} contract${n === 1 ? "" : "s"}`;
 const STAND_IN = { MES: "SPY", MNQ: "QQQ" }; // same index, as a fund
 const WHY = { stop: "stop hit", target: "target hit", margin: "closed: deposit too low", roll: "closed: contract month ending" };
 
-function useVisible() {
-  const [visible, setVisible] = React.useState(!document.hidden);
-  React.useEffect(() => {
-    const f = () => setVisible(!document.hidden);
-    document.addEventListener("visibilitychange", f);
-    return () => document.removeEventListener("visibilitychange", f);
-  }, []);
-  return visible;
+// The last poll with streamed prices laid over it, so P/L moves with the market.
+function withStream(d, quotes) {
+  if (!d) return d;
+  const contracts = d.contracts.map((c) => (quotes[c.root] ? { ...c, quote: { ...c.quote, ...quotes[c.root] } } : c));
+  const positions = d.positions.map((p) => {
+    const c = contracts.find((x) => x.root === p.root);
+    const price = quotes[p.root] && c.contract === p.contract ? quotes[p.root].price : p.price;
+    return price == null ? p : { ...p, price, pnl: (price - p.avg) * p.qty * c.point_value };
+  });
+  return { ...d, contracts, positions, open_pnl: positions.reduce((a, p) => a + (p.pnl || 0), 0) };
 }
 
 function Field({ label, value, onChange, note }) {
@@ -35,7 +38,10 @@ function Field({ label, value, onChange, note }) {
 
 export default function PracticeFutures() {
   const visible = useVisible();
-  const { data: d, error, loading, reload } = useApi(() => api.practiceFutures(), [], visible ? POLL_MS : null);
+  const { data: polled, error, loading, reload } = useApi(() => api.practiceFutures(), [], visible ? POLL_MS : null);
+  // Kept on both contracts, so both charts keep recording while the tab is open.
+  const stream = useLivePrices(["MES", "MNQ"], reload);
+  const d = React.useMemo(() => withStream(polled, stream.quotes), [polled, stream.quotes]);
   const [root, setRoot] = React.useState("MES");
   const [qty, setQty] = React.useState("1");
   const [guards, setGuards] = React.useState({}); // {root: {stop, target}} once edited
@@ -115,7 +121,7 @@ export default function PracticeFutures() {
         </Box>
       ))}
 
-      <Box title="Trade">
+      <Box title="Trade" right={<LiveBadge on={stream.live} />}>
         <div className="mb-3 grid grid-cols-2 gap-2">
           {d.contracts.map((x) => (
             <button key={x.root} type="button" onClick={() => { setRoot(x.root); setNote(null); }} aria-pressed={x.root === root}

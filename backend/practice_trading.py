@@ -102,10 +102,14 @@ def quotes(tickers) -> dict[str, dict]:
         return out
     demo = config.demo_enabled()
     if not demo:
+        import practice_stream
+        raw = {t: s for t in tickers if (s := practice_stream.quote(t))}
         try:
-            raw = data_handler.client().get_quotes(tickers)
+            rest = [t for t in tickers if t not in raw]
+            if rest:
+                raw.update(data_handler.client().get_quotes(rest))
         except Exception:  # noqa: BLE001 — not connected / a blip: fall back below
-            raw = {}
+            pass
         for t in tickers:
             q = raw.get(t) or {}
             price = q.get("last") or q.get("mark") or q.get("close")

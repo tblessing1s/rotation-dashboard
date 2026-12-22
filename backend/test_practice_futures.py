@@ -33,6 +33,7 @@ class Quotes:
 def market(tmp_path, monkeypatch):
     client = Quotes()
     monkeypatch.setenv("CFM_PRACTICE_WATCH", "0")
+    monkeypatch.setenv("CFM_PRACTICE_STREAM", "0")
     monkeypatch.setattr(pt, "STORE_DIR", str(tmp_path / "practice"))
     monkeypatch.setattr(config, "demo_enabled", lambda: False)
     monkeypatch.setattr(accounts, "active_id", lambda: "primary")
