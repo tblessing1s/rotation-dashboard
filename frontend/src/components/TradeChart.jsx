@@ -22,7 +22,8 @@ const MIN_H = 300, INFO_H = 52, VOL_H = 52, PAD_T = 8, PAD_B = 18, AXIS_W = 58;
 const px = (n) => n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const clock = (t) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 const dayOf = (t) => new Date(t).toLocaleDateString([], { month: "short", day: "numeric" });
-const readFrame = () => { try { return localStorage.getItem(FRAME_KEY) || "5"; } catch { return "5"; } };
+/** The candle size on screen, also saved with each trade for the journal. */
+export const readFrame = () => { try { return localStorage.getItem(FRAME_KEY) || "5"; } catch { return "5"; } };
 
 const readShown = () => { try { return { ...SHOWN, ...JSON.parse(localStorage.getItem(SHOWN_KEY)) }; } catch { return SHOWN; } };
 

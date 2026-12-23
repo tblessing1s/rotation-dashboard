@@ -1,7 +1,7 @@
 import React from "react";
 import { api } from "../api.js";
 import { useLivePrices } from "../livePrices.js";
-import TradeChart from "./TradeChart.jsx";
+import TradeChart, { readFrame } from "./TradeChart.jsx";
 import { ChartLink, ErrorState, Loading, pctSigned, useApi } from "./ui.jsx";
 
 // Practice trading (backend/practice_trading.py): buy and sell shares by hand with
@@ -58,7 +58,7 @@ function StartOver({ onDone }) {
   }
   return (
     <Box title="Start over">
-      <p className="mb-2 text-xs text-slate-400">This clears your practice positions and trades (shares and futures), and sets a new cash amount.</p>
+      <p className="mb-2 text-xs text-slate-400">This clears your practice positions and trades (shares and futures), and sets a new cash amount. Finished trades stay in your journal.</p>
       <div className="flex flex-wrap items-center gap-2">
         <label className="text-sm text-slate-300">Cash ${" "}
           <input type="number" inputMode="decimal" value={cash} onChange={(e) => setCash(e.target.value)}
@@ -121,7 +121,7 @@ export default function PracticeTrading() {
     setBusy(true);
     setNote(null);
     try {
-      const { trade: t } = await api.practiceOrder({ side, ticker, shares: n, client_id: attempt.current.id });
+      const { trade: t } = await api.practiceOrder({ side, ticker, shares: n, client_id: attempt.current.id, frame: readFrame() });
       attempt.current = null;
       setNote({ ok: true, text: `${side === "buy" ? "Bought" : "Sold"} ${t.shares} ${t.ticker} at ${usd(t.price)}.` });
       await reload();

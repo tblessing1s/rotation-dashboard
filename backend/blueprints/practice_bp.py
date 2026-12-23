@@ -12,6 +12,7 @@ from api_common import _err
 
 import practice_charts
 import practice_futures
+import practice_journal
 import practice_stream
 import practice_trading
 
@@ -40,8 +41,10 @@ def api_practice():
 def api_practice_order():
     p = request.get_json(silent=True) or {}
     try:
-        return jsonify({"trade": practice_trading.order(
-            p.get("side"), p.get("ticker"), p.get("shares"), p.get("client_id"))})
+        trade = practice_trading.order(p.get("side"), p.get("ticker"), p.get("shares"), p.get("client_id"))
+        if trade["side"] == "buy":
+            practice_journal.capture("shares", p.get("client_id"), trade["ticker"], p.get("frame"))
+        return jsonify({"trade": trade})
     except ValueError as e:
         return _err(e, 400)
     except Exception as e:  # noqa: BLE001
@@ -124,9 +127,35 @@ def api_practice_futures():
 def api_practice_futures_order():
     p = request.get_json(silent=True) or {}
     try:
-        return jsonify({"fill": practice_futures.order(
+        closing = p.get("close_only") is True
+        fill = practice_futures.order(
             p.get("side"), p.get("root"), p.get("qty"), p.get("stop_points"), p.get("target_points"),
-            close_only=p.get("close_only") is True, client_id=p.get("client_id"))})
+            close_only=closing, client_id=p.get("client_id"))
+        if not closing:
+            practice_journal.capture("futures", p.get("client_id"), p.get("root"), p.get("frame"))
+        return jsonify({"fill": fill})
+    except ValueError as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+@practice_bp.route("/api/practice/journal")
+def api_practice_journal():
+    try:
+        return jsonify(practice_journal.view(request.args.get("market")))
+    except ValueError as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+@practice_bp.route("/api/practice/journal/note", methods=["POST"])
+def api_practice_journal_note():
+    p = request.get_json(silent=True) or {}
+    try:
+        practice_journal.note(p.get("id"), p.get("note"))
+        return jsonify({"ok": True})
     except ValueError as e:
         return _err(e, 400)
     except Exception as e:  # noqa: BLE001

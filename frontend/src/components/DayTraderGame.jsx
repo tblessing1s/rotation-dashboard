@@ -1,14 +1,15 @@
 import React from "react";
 import PracticeTrading from "./PracticeTrading.jsx";
 import PracticeFutures from "./PracticeFutures.jsx";
+import PracticeJournal from "./PracticeJournal.jsx";
 
 // Day Trader: a second game next to Freedom, on its own screen. Freedom is the real
 // book; this one is play money (backend/practice_trading.py) and shares nothing
 // with it — no XP, no blocks, no cash.
-const MARKETS = [["shares", "Stocks & funds"], ["futures", "Micro futures"]];
+const MARKETS = [["shares", "Stocks & funds"], ["futures", "Micro futures"], ["journal", "Journal"]];
 const MARKET_KEY = "cfm-daytrader-market";
 function readMarket() {
-  try { return localStorage.getItem(MARKET_KEY) === "futures" ? "futures" : "shares"; } catch { return "shares"; }
+  try { const m = localStorage.getItem(MARKET_KEY); return MARKETS.some(([id]) => id === m) ? m : "shares"; } catch { return "shares"; }
 }
 
 export default function DayTraderGame({ onOpenFreedom, accountSwitcher = null, banner }) {
@@ -35,13 +36,13 @@ export default function DayTraderGame({ onOpenFreedom, accountSwitcher = null, b
       </header>
       <main className="mx-auto w-full max-w-5xl flex-1 px-3 pb-[max(2rem,env(safe-area-inset-bottom))] pt-3">
         {banner}
-        <div className="mb-3 grid grid-cols-2 gap-1 rounded-xl bg-slate-900 p-1">
+        <div className="mb-3 grid grid-cols-3 gap-1 rounded-xl bg-slate-900 p-1">
           {MARKETS.map(([id, label]) => (
             <button key={id} type="button" onClick={() => setMarket(id)} aria-pressed={market === id}
                     className={`rounded-lg py-2 text-sm font-semibold ${market === id ? "bg-cyan-500/25 text-cyan-100" : "text-slate-400"}`}>{label}</button>
           ))}
         </div>
-        {market === "futures" ? <PracticeFutures /> : <PracticeTrading />}
+        {market === "journal" ? <PracticeJournal /> : market === "futures" ? <PracticeFutures /> : <PracticeTrading />}
       </main>
     </div>
   );

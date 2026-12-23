@@ -1,7 +1,7 @@
 import React from "react";
 import { api } from "../api.js";
 import { useLivePrices, useVisible } from "../livePrices.js";
-import TradeChart from "./TradeChart.jsx";
+import TradeChart, { readFrame } from "./TradeChart.jsx";
 import { ErrorState, Loading, useApi } from "./ui.jsx";
 import { Box, Figure, LiveBadge, gain, newId, tone, usd, when } from "./PracticeTrading.jsx";
 
@@ -71,7 +71,7 @@ export default function PracticeFutures() {
     setBusy(true);
     setNote(null);
     try {
-      const { fill: f } = await api.practiceFuturesOrder({ ...order, client_id: attempt.current.id });
+      const { fill: f } = await api.practiceFuturesOrder({ ...order, client_id: attempt.current.id, frame: readFrame() });
       attempt.current = null;
       setNote({ ok: true, text: `${f.side === "buy" ? "Bought" : "Sold"} ${plural(f.qty)} of ${order.root} at ${pts(f.price)}.` });
       await reload();

@@ -170,6 +170,9 @@ export const api = {
   practiceFutures: () => request("/api/practice/futures"),
   practiceFuturesOrder: (order) =>
     request("/api/practice/futures/order", { method: "POST", body: JSON.stringify(order) }),
+  practiceJournal: (market) => request(`/api/practice/journal?market=${market}`),
+  practiceJournalNote: (id, note) =>
+    request("/api/practice/journal/note", { method: "POST", body: JSON.stringify({ id, note }) }),
   practiceReset: (starting_cash) =>
     request("/api/practice/reset", { method: "POST", body: JSON.stringify({ starting_cash }) }),
   // Day-trade sleeve (daytrade/ package) — a separate, rules-based intraday

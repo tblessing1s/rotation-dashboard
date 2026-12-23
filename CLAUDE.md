@@ -289,6 +289,9 @@ Match the surrounding style; don't introduce a linter unless asked.
   the direction, and the CAP — the nearest cluster of levels ahead — with a replay); buyer / seller volume is an
   ESTIMATE from where each candle closed (`buyShare`); futures fall back to candles
   recorded in memory from the game's own quotes when Schwab has no futures history.
+  JOURNAL (`practice_journal.py`, `PracticeJournal.jsx`): an order's route stores the chart's
+  read on the fill (`seen`, best-effort, after it is saved); results by setup, trend, time and
+  level are derived from the fills, finished games included.
   LIVE PRICES (`practice_stream.py`): one read-only WebSocket to Schwab's streamer, open
   only while a screen or the futures watcher wants a symbol, pushed to the browser as
   server-sent events (`/api/practice/stream`, `livePrices.js`; at most 3 screens, each
