@@ -15,7 +15,7 @@ M5 = 300_000
 
 
 def chart(direction="up", **kw):
-    c = {"frame": "5", "levels": [{"label": "Prev low", "price": 6999.0}], "candles": [{"vwap": 6980.0}],
+    c = {"frame": "5", "levels": [{"label": "Prev low", "price": 6999.0, "grade": "strong"}], "candles": [{"vwap": 6980.0}],
          "read": {"direction": direction, "stop": 6.0, "signals": [{"side": "long", "t": NOW - 2 * M5}]},
          "extras": {"patterns": [], "fib": None},
          "outlook": {"up": 5, "down": 1, "ceiling": {"price": 7020.0}, "floor": {"price": 6999.0}}}
@@ -26,7 +26,7 @@ def chart(direction="up", **kw):
 def test_describe_reads_the_chart_for_the_side_taken():
     long = pj.describe(chart(), "buy", 7000.0, NOW)
     assert long == {"frame": "5", "trend": "with", "agree": 5, "of": 6, "setup": "Pullback entry",
-                    "near": "Prev low", "room": "ok"}
+                    "near": "Prev low", "strength": "strong", "room": "ok"}
     assert pj.checklist(long)
     short = pj.describe(chart(), "sell", 7000.0, NOW)
     assert (short["trend"], short["agree"], short["setup"], short["room"]) == ("against", 1, "No setup", "tight")
@@ -98,6 +98,9 @@ def test_summary_groups_and_breakeven():
     assert {r["name"] for r in g["Time of day"]} == {"Morning (9:30–11:30 AM)", "Night (6 PM–3 AM)"}
     assert all(sum(r["trades"] for r in rows) == 4 for rows in g.values())
     assert pj.summary([row(5)])["needed"] is None
+    assert g["Level strength"][0]["name"] == "Strong level"
+    before = {k: v for k, v in good.items() if k != "strength"}      # tagged before strength existed
+    assert pj._strength(row(1, before)) == pj.UNKNOWN
 
 
 @pytest.mark.parametrize("hour,minute,name", [(2, 59, "Night"), (3, 0, "London"), (9, 29, "Pre"), (9, 30, "Morning"),

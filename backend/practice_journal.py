@@ -55,7 +55,8 @@ def describe(chart: dict, side: str, price: float, now_ms: float) -> dict | None
     if chart["candles"][-1]["vwap"] is not None:
         spots.append({"label": "VWAP", "price": chart["candles"][-1]["vwap"]})
     close = min(spots, key=lambda s: abs(s["price"] - price), default=None)
-    near = close["label"] if close and abs(close["price"] - price) <= po.CLUSTER_ATR * atr else None
+    at_level = bool(close) and abs(close["price"] - price) <= po.CLUSTER_ATR * atr
+    near = close["label"] if at_level else None
 
     cap = outlook["ceiling" if way > 0 else "floor"]
     gap = (cap["price"] - price) * way if cap else None
@@ -63,6 +64,7 @@ def describe(chart: dict, side: str, price: float, now_ms: float) -> dict | None
         "frame": chart["frame"],
         "trend": "mixed" if direction == "mixed" else "with" if direction == word else "against",
         "agree": outlook[word], "of": outlook["up"] + outlook["down"], "setup": setup, "near": near,
+        "strength": close.get("grade") if at_level else None,
         "room": "none" if gap is None else "tight" if gap < read["stop"] else "ok",
     }
 
@@ -144,6 +146,13 @@ def _near(t):
     return next((label for start, label in FAMILIES if (s["near"] or "").startswith(start)), "No level nearby")
 
 
+def _strength(t):
+    s = t["seen"]
+    if not s or "strength" not in s:
+        return UNKNOWN
+    return f"{s['strength'].capitalize()} level" if s["strength"] else "No rated level nearby"
+
+
 def checklist(s: dict) -> bool:
     return s["trend"] == "with" and s["agree"] >= 5 and s["setup"] == "Pullback entry" and s["room"] != "tight"
 
@@ -159,6 +168,7 @@ GROUPS = (
     ("Long vs short", lambda t: "Long" if t["side"] == "long" else "Short"),
     ("Time of day", _time),
     ("Nearest level", _near),
+    ("Level strength", _strength),
     ("Room to the cap", _said("room", {"tight": "Little room", "ok": "Enough room", "none": "No cap ahead"})),
     ("How it ended", lambda t: t["ended"]),
     ("Market", lambda t: t["symbol"]),

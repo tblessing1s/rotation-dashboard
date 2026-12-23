@@ -13,14 +13,13 @@ from __future__ import annotations
 
 import practice_patterns as pp
 import practice_signals as sg
+from practice_strength import CLUSTER_ATR, WATCH_CANDLES, family
 
 VOLUME_CANDLES = 10
 VOLUME_LEAN = 0.1        # net buying or selling, as a share of the volume
 PATTERN_CANDLES = 6
-CLUSTER_ATR = 0.5
 NEW_CANDLES = 5          # a high or low made this recently is just the move, not a level
 RANGE_SESSIONS = 2       # finished sessions needed for a usual day's range
-WATCH_CANDLES = 12       # after a touch: turned, broke, or neither
 FIRST = 23               # EMA 20 and its slope exist from here
 
 
@@ -64,7 +63,7 @@ def usual_range(rows: list[dict], days: list) -> dict | None:
 
 def caps(price: float, atr: float, *, vwap, levels: list[dict], fib: dict | None, usual: dict | None,
          recent: list[dict] = ()) -> dict:
-    """{up, down}: the first cap each way, {price, far, room, names}, or None."""
+    """{up, down}: the first cap each way, {price, far, room, names, kinds}, or None."""
     spots = [(x["label"], x["price"]) for x in levels]
     if vwap is not None:
         spots.append(("VWAP", vwap))
@@ -87,7 +86,9 @@ def caps(price: float, atr: float, *, vwap, levels: list[dict], fib: dict | None
         first = ahead[0][1]
         joined = [s for s in ahead if abs(s[1] - first) <= CLUSTER_ATR * atr]
         out[key] = {"price": round(first, 4), "far": round(joined[-1][1], 4),
-                    "room": round(abs(first - price), 4), "names": [s[0] for s in joined]}
+                    "room": round(abs(first - price), 4), "names": [s[0] for s in joined],
+                    # different prices: one high seen twice (night and swing) isn't two levels
+                    "kinds": min(len({s[1] for s in joined}), len({family(s[0]) for s in joined}))}
     return out
 
 
@@ -104,10 +105,12 @@ def _finished(rows, minutes, now_ms):
 
 
 def history(rows: list[dict], *, minutes: int, futures: bool, tz, now_ms: float, known: bool, **_) -> dict:
-    """{caps, reached, turned, broke} over the loaded candles, one cap at a time."""
+    """{caps, reached, turned, broke, joined} over the loaded candles, one cap at a time;
+    ``joined`` is {turned, broke} for the caps where different levels met."""
     done = _finished(rows, minutes, now_ms)
     atr, days = sg._atr(rows), sg._sessions(rows, futures, tz)
     n = reached = turned = broke = 0
+    joined = {"turned": 0, "broke": 0}
     i = FIRST
     while i < done:
         way = {"up": 1, "down": -1, "mixed": 0}[sg.direction(rows, i)]
@@ -134,13 +137,15 @@ def history(rows: list[dict], *, minutes: int, futures: bool, tz, now_ms: float,
         while k < min(done, j + WATCH_CANDLES) and days[k] == days[i]:
             if (rows[k][far] - cap["far"]) * way >= size:   # both in one candle counts as broken
                 broke += 1
+                joined["broke"] += cap["kinds"] > 1
                 break
             if k > j and (cap["price"] - rows[k][near]) * way >= size:
                 turned += 1
+                joined["turned"] += cap["kinds"] > 1
                 break
             k += 1
         i = max(k, j + 1)
-    return {"caps": n, "reached": reached, "turned": turned, "broke": broke}
+    return {"caps": n, "reached": reached, "turned": turned, "broke": broke, "joined": joined}
 
 
 def read(rows: list[dict], signal: dict | None, extras: dict | None, levels: list[dict], *,
