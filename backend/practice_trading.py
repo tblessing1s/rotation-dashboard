@@ -264,5 +264,6 @@ def reset(starting_cash=None) -> None:
         book = _load()
         past = book.pop("past_games", [])
         if book["trades"] or book.get("futures"):
+            book.pop("waiting", None)
             past.append({**book, "ended_at": _now().isoformat()})
         _save({**_new_game(cash), "past_games": past})

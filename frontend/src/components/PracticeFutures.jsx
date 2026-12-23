@@ -12,7 +12,8 @@ const POLL_MS = 2000;
 const pts = (n) => (n == null ? "—" : n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const plural = (n) => `${n} contract${n === 1 ? "" : "s"}`;
 const STAND_IN = { MES: "SPY", MNQ: "QQQ", M2K: "IWM", MYM: "DIA" }; // same index, as a fund
-const WHY = { stop: "stop hit", target: "target hit", margin: "closed: deposit too low", roll: "closed: contract month ending" };
+const WHY = { entry: "your entry price", stop: "stop hit", target: "target hit", margin: "closed: deposit too low", roll: "closed: contract month ending" };
+const ENDED = { expired: "the futures day ended at 5 PM ET", roll: "the contract month was ending", cash: "there wasn't enough free practice cash" };
 
 // The last poll with streamed prices laid over it, so P/L moves with the market.
 function withStream(d, quotes) {
@@ -23,7 +24,8 @@ function withStream(d, quotes) {
     const price = quotes[p.root] && c.contract === p.contract ? quotes[p.root].price : p.price;
     return price == null ? p : { ...p, price, pnl: (price - p.avg) * p.qty * c.point_value };
   });
-  return { ...d, contracts, positions, open_pnl: positions.reduce((a, p) => a + (p.pnl || 0), 0) };
+  const waiting = d.waiting.map((w) => ({ ...w, now: quotes[w.root]?.price ?? w.now }));
+  return { ...d, contracts, positions, waiting, open_pnl: positions.reduce((a, p) => a + (p.pnl || 0), 0) };
 }
 
 function Field({ label, value, onChange, note }) {
@@ -45,6 +47,7 @@ export default function PracticeFutures() {
   const [root, setRoot] = React.useState("MES");
   const [qty, setQty] = React.useState("1");
   const [guards, setGuards] = React.useState({}); // {root: {stop, target}} once edited
+  const [entries, setEntries] = React.useState({}); // {root: price} when waiting for a price; absent = trade now
   const [busy, setBusy] = React.useState(false);
   const [note, setNote] = React.useState(null);
   const attempt = React.useRef(null);
@@ -62,6 +65,15 @@ export default function PracticeFutures() {
   const deposit = q ? q.price * c.point_value * c.margin_pct : null;
   const risk = (v) => (Number(v) > 0 && valid ? Number(v) * c.point_value * n : null);
   const ready = d.open && !d.demo && q?.live;
+  const wait = d.waiting.find((w) => w.root === root);
+  const planning = !pos && !wait && entries[root] != null;
+  const entry = Math.round(Number(entries[root]) / c.tick) * c.tick;
+  const planned = entry > 0 && Number(guard.stop) > 0 && Number(guard.target) > 0;
+  const setEntry = (v) => setEntries((x) => ({ ...x, [root]: v }));
+  // What each side would do at the entry price typed.
+  const plan = (way) => (!planned ? "set entry, stop and target"
+    : `${(entry - (way > 0 ? q?.ask ?? q?.price : q?.bid ?? q?.price)) > 0 ? "when it rises to" : "when it drops to"} ${pts(entry)}`);
+  const planExits = (way) => (planned ? <>stop {pts(entry - way * guard.stop)}<br />target {pts(entry + way * guard.target)}</> : null);
 
   const send = async (order) => {
     // Re-send the same id only when the last try got no answer, so a retry after a
@@ -71,30 +83,45 @@ export default function PracticeFutures() {
     setBusy(true);
     setNote(null);
     try {
-      const { fill: f } = await api.practiceFuturesOrder({ ...order, client_id: attempt.current.id, frame: readFrame() });
+      const { fill: f, waiting: w } = await api.practiceFuturesOrder({ ...order, client_id: attempt.current.id, frame: readFrame() });
       attempt.current = null;
-      setNote({ ok: true, text: `${f.side === "buy" ? "Bought" : "Sold"} ${plural(f.qty)} of ${order.root} at ${pts(f.price)}.` });
+      if (w) setEntry(null);
+      setNote({ ok: true, text: w ? "Your trade is set. You can close the app: it gets in and out on its own." : `${f.side === "buy" ? "Bought" : "Sold"} ${plural(f.qty)} of ${order.root} at ${pts(f.price)}.` });
       await reload();
     } catch (e) {
       if (e.status) attempt.current = null;
       setNote({ ok: false, text: e.message });
     } finally { setBusy(false); }
   };
-  const trade = (side) => send({ side, root, qty: n, stop_points: guard.stop, target_points: guard.target });
+  const trade = (side) => send({ side, root, qty: n, stop_points: guard.stop, target_points: guard.target, ...(planning ? { entry_price: entry } : {}) });
+  const cancel = async (w) => {
+    setBusy(true);
+    setNote(null);
+    try { await api.practiceFuturesCancel(w.id); } catch (e) { setNote({ ok: false, text: e.message }); }
+    await reload();
+    setBusy(false);
+  };
 
   const close = (p) => send({ side: p.qty > 0 ? "sell" : "buy", root: p.root, qty: Math.abs(p.qty), close_only: true });
   const buttons = (
     <>
-      <div className="grid grid-cols-2 gap-2">
+      {wait ? (
+        <button type="button" disabled={busy} onClick={() => cancel(wait)}
+                className="w-full rounded-xl bg-slate-700 py-3 text-sm font-bold text-slate-100 disabled:opacity-40">
+          Cancel the waiting entry
+        </button>
+      ) : <div className="grid grid-cols-2 gap-2">
         <button type="button" onClick={() => trade("buy")} disabled={busy || !ready || !valid}
                 className="rounded-xl bg-emerald-700 py-3 text-sm font-bold text-white disabled:opacity-40">
-          Buy<span className="block text-xs font-normal">{pos?.qty < 0 ? "reduces your short" : "you want it to rise"}</span>
+          Buy<span className="block text-xs font-normal">{pos?.qty < 0 ? "reduces your short" : planning ? plan(1) : "you want it to rise"}</span>
+          {planning && <span className="block text-xs font-normal tabular-nums">{planExits(1)}</span>}
         </button>
         <button type="button" onClick={() => trade("sell")} disabled={busy || !ready || !valid}
                 className="rounded-xl bg-rose-700 py-3 text-sm font-bold text-white disabled:opacity-40">
-          Sell<span className="block text-xs font-normal">{pos?.qty > 0 ? "reduces your long" : "you want it to fall"}</span>
+          Sell<span className="block text-xs font-normal">{pos?.qty > 0 ? "reduces your long" : planning ? plan(-1) : "you want it to fall"}</span>
+          {planning && <span className="block text-xs font-normal tabular-nums">{planExits(-1)}</span>}
         </button>
-      </div>
+      </div>}
       {note && <p role="status" className={`mt-2 text-sm ${note.ok ? "text-emerald-300" : "text-rose-300"}`}>{note.text}</p>}
     </>
   );
@@ -108,7 +135,7 @@ export default function PracticeFutures() {
             <button type="button" disabled={busy || !d.open} onClick={() => close(pos)}
                     className="rounded-lg bg-amber-400 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-40">Close trade</button>
           </>
-        ) : <span>{valid ? plural(n) : "Set contracts"} · stop {guard.stop || "none"} · target {guard.target || "none"}</span>}
+        ) : wait ? <span>Waiting to {wait.side} {wait.qty} at {pts(wait.price)} · now {pts(wait.now)}</span> : <span>{valid ? plural(n) : "Set contracts"} · stop {guard.stop || "none"} · target {guard.target || "none"}</span>}
       </div>
       {buttons}
     </>
@@ -143,6 +170,24 @@ export default function PracticeFutures() {
         </Box>
       ))}
 
+      {d.waiting.map((w) => (
+        <Box key={w.id}>
+          <div className="flex items-center justify-between gap-2">
+            <div className="tabular-nums">
+              <div className="font-bold text-slate-100">{w.root} <span className="text-sky-300">waiting to {w.side} {plural(w.qty)}</span></div>
+              <div className="text-xs text-slate-300">gets in at {pts(w.price)} · now {pts(w.now)}{w.now != null && `, ${pts(Math.abs(w.now - w.price))} away`}</div>
+              <div className="text-xs text-slate-300">then stop {pts(w.stop)} · target {pts(w.target)}</div>
+              <div className="text-xs text-slate-400">Ends at 5 PM ET if it hasn't filled.</div>
+            </div>
+            <button type="button" disabled={busy} onClick={() => cancel(w)}
+                    className="shrink-0 rounded-lg bg-slate-700 px-4 py-2 text-sm font-bold text-slate-100 disabled:opacity-40">Cancel</button>
+          </div>
+        </Box>
+      ))}
+      {d.entry_ended && (
+        <p className="text-sm text-amber-200">Your entry to {d.entry_ended.side} {d.entry_ended.root} at {pts(d.entry_ended.price)} didn't fill: {ENDED[d.entry_ended.why]}.</p>
+      )}
+
       <Box title="Trade" right={<LiveBadge on={stream.live} />}>
         <div className="mb-3 grid grid-cols-4 gap-1.5">
           {d.contracts.map((x) => (
@@ -154,7 +199,8 @@ export default function PracticeFutures() {
           ))}
         </div>
         <TradeChart key={root} symbol={root} standIn={STAND_IN[root]} price={d.open && q?.live ? q.price : null}
-                    levels={pos ? [{ label: "Entry", price: pos.avg, dash: "6 3" }, { label: "Stop", price: pos.stop, dash: "2 3" }, { label: "Target", price: pos.target, dash: "2 3" }] : []}
+                    levels={pos ? [{ label: "Entry", price: pos.avg, dash: "6 3" }, { label: "Stop", price: pos.stop, dash: "2 3" }, { label: "Target", price: pos.target, dash: "2 3" }]
+                      : wait ? [{ label: "Waiting entry", price: wait.price, dash: "6 3" }, { label: "Stop", price: wait.stop, dash: "2 3" }, { label: "Target", price: wait.target, dash: "2 3" }] : []}
                     fills={d.fills.filter((f) => f.contract === c.contract)} controls={controls}
                     onUseExits={(e) => setGuards((g) => ({ ...g, [root]: { stop: String(e.stop), target: String(e.target) } }))} />
         <p className="mb-3 text-xs tabular-nums text-slate-400">
@@ -162,11 +208,28 @@ export default function PracticeFutures() {
           {root} follows the {c.name}. One point is {usd(c.point_value)}, one tick ({c.tick}) is {usd(c.tick_value)}.
           {" "}<a href={`https://www.tradingview.com/chart/?symbol=${root === "MYM" ? "CBOT" : "CME"}_MINI%3A${root}1!`} target="_blank" rel="noreferrer" className="text-sky-300 underline">TradingView</a>
         </p>
-        <div className="mb-3 grid grid-cols-3 gap-2">
+        {!pos && !wait && (
+          <div className="mb-3">
+            <div className="flex items-center gap-2 text-xs text-slate-300">
+              <span>Get in</span>
+              {[["Now", false], ["At my price", true]].map(([label, on]) => (
+                <button key={label} type="button" aria-pressed={planning === on} disabled={on && !q}
+                        onClick={() => setEntry(on ? entries[root] ?? String(q.price) : null)}
+                        className={`rounded-lg px-3 py-2 text-sm font-semibold ${planning === on ? "bg-sky-500/25 text-slate-100" : "bg-slate-800 text-slate-300"}`}>{label}</button>
+              ))}
+            </div>
+            {planning && (
+              <div className="mt-2">
+                <Field label="Entry price" value={entries[root]} onChange={setEntry} note="Set it, then you can close the app. It gets in at this price and out at your stop or target." />
+              </div>
+            )}
+          </div>
+        )}
+        {!wait && <div className="mb-3 grid grid-cols-3 gap-2">
           <Field label="Contracts" value={qty} onChange={setQty} note={deposit && valid ? `deposit ${usd(deposit * n)}` : ""} />
           <Field label="Stop, points" value={guard.stop} onChange={setGuard("stop")} note={risk(guard.stop) ? `about −${usd(risk(guard.stop))}` : "no stop"} />
           <Field label="Target, points" value={guard.target} onChange={setGuard("target")} note={risk(guard.target) ? `+${usd(risk(guard.target))}` : "no target"} />
-        </div>
+        </div>}
         {buttons}
         <p className="mt-2 text-xs text-slate-400">Fees: {usd(d.fee)} per contract each way, so {usd(d.fee * 2)} to get in and out.</p>
       </Box>

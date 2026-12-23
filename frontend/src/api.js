@@ -170,6 +170,8 @@ export const api = {
   practiceFutures: () => request("/api/practice/futures"),
   practiceFuturesOrder: (order) =>
     request("/api/practice/futures/order", { method: "POST", body: JSON.stringify(order) }),
+  practiceFuturesCancel: (id) =>
+    request("/api/practice/futures/cancel", { method: "POST", body: JSON.stringify({ id }) }),
   practiceJournal: (market) => request(`/api/practice/journal?market=${market}`),
   practiceJournalNote: (id, note) =>
     request("/api/practice/journal/note", { method: "POST", body: JSON.stringify({ id, note }) }),
