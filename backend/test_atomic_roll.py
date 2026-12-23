@@ -500,3 +500,43 @@ def test_zero_priced_legs_on_a_filled_roll_are_not_booked_at_zero(store, monkeyp
     assert res["status"] == "filled"
     legs = [e for e in log.load_state()["executions"] if e.get("roll_group_id")]
     assert all(e["roll_alloc_method"] != "broker_per_leg" for e in legs)
+
+
+@pytest.mark.parametrize("stored_payload", [True, False])
+def test_a_roll_with_a_recovered_order_id_books_both_strikes(store, monkeypatch, stored_payload):
+    """Schwab accepted the roll but sent no order id: the id is recovered from recent
+    orders, and the fill must book with the real strikes — also from a record saved
+    before the payload was kept on it."""
+    _seed_position(contracts=2, strike=230.0, premium=3.0)
+    monkeypatch.setattr(executor, "live_enabled", lambda: True)
+    monkeypatch.setattr(schwab_api, "configured", lambda: True)
+    old = schwab_api.occ_option_symbol("ON", "2026-07-03", 230.0, call=True)
+    new = schwab_api.occ_option_symbol("ON", "2026-07-10", 232.0, call=True)
+    filled = {
+        "orderId": "123", "status": "FILLED", "quantity": 2, "filledQuantity": 2,
+        "orderLegCollection": [{"legId": 1, "instrument": {"symbol": old}},
+                               {"legId": 2, "instrument": {"symbol": new}}],
+        "orderActivityCollection": [{"activityType": "EXECUTION", "executionType": "FILL",
+                                     "executionLegs": [{"legId": 1, "quantity": 2, "price": 0.3},
+                                                       {"legId": 2, "quantity": 2, "price": 1.5}]}],
+    }
+    client = _FakeClient([filled], quotes={old: _q(0.3), new: _q(1.5)},
+                         submit_result={"outcome": "accepted", "order_id": None})
+    client.list_orders = lambda *a, **k: [filled]
+    monkeypatch.setattr(data_handler, "broker_client", lambda *a, **k: client)
+    monkeypatch.setattr(data_handler, "client", lambda *a, **k: client)
+    monkeypatch.setattr(data_handler, "fresh_quote", lambda t: {"price": 228, "source": "schwab"})
+    res = executor.execute({
+        "action": "roll_short", "ticker": "ON", "contracts": 2,
+        "from_strike": 230.0, "from_expiration": "2026-07-03", "close_price_per_share": 0.3,
+        "to_strike": 232.0, "to_expiration": "2026-07-10", "to_dte": 7,
+        "premium_per_share": 1.5, "stock_price": 228.0, "client_order_ref": "car-1"})
+    assert res["status"] == "unknown"
+    if not stored_payload:
+        log.update_order_submission("car-1", payload=None)
+
+    assert executor.submission_status("car-1")["status"] == "filled"
+    booked = log.load_state()["executions"][-2:]
+    assert [(e["action"], e["strike"], e.get("expiration")) for e in booked] == [
+        ("close_short", 230.0, "2026-07-03"), ("sell_short", 232.0, "2026-07-10")]
+    assert booked[0]["net_juice_total"] == 540.0

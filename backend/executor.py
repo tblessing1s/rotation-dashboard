@@ -4567,11 +4567,30 @@ def _commit_from_pending(rec: dict, fill_price):
                    rec["strike"], fill_spot, fill_spot_source, "live")
 
 
+def _with_contract_terms(payload: dict, rec: dict) -> dict:
+    """Fill a roll's missing strikes / expirations from the two option symbols on
+    its pending record. An order whose id was recovered from Schwab's recent
+    orders carried no app payload, and booked with no strike at all."""
+    import reconcile
+    for prefix, symbol_key in (("from", "close_option_symbol"), ("to", "open_option_symbol")):
+        if payload.get(f"{prefix}_strike") is not None and payload.get(f"{prefix}_expiration"):
+            continue
+        try:
+            leg = reconcile.parse_option_symbol(rec.get(symbol_key))
+        except reconcile.OptionSymbolParseError:
+            continue
+        if payload.get(f"{prefix}_strike") is None:
+            payload[f"{prefix}_strike"] = float(leg["strike"])
+        if not payload.get(f"{prefix}_expiration"):
+            payload[f"{prefix}_expiration"] = str(leg["expiry"])[:10]
+    return payload
+
+
 def _commit_roll_from_pending(rec: dict, order: dict, units: int | None = None):
     """Commit a filled roll (or one whole-spread partial unit-batch): resolve the
     per-leg fill prices and how they were allocated (R2), then record both legs.
     ``units`` books only the newly-filled quantity (partial fills, R3)."""
-    payload = dict(rec.get("payload") or {})
+    payload = _with_contract_terms(dict(rec.get("payload") or {}), rec)
     # Reference net mid captured at ticket time (the placement limit) for R5.
     if rec.get("net_limit") is not None:
         payload["reference_net_mid"] = round(float(rec["net_limit"]), 4)
@@ -6357,7 +6376,7 @@ def _place_live_roll(payload, ticker, contracts, stock_price, price_source):
         "account_hash": account_hash, "close_option_symbol": close_symbol,
         "open_option_symbol": open_symbol, "contracts": contracts,
         "net_limit": signed_net, "order_type": order_type,
-        "request": order, "placed_at": log.utcnow(), "unknown_attempts": 0,
+        "request": order, "payload": payload, "placed_at": log.utcnow(), "unknown_attempts": 0,
         "stock_price": stock_price, "price_source": price_source,
     })
 
@@ -6523,7 +6542,7 @@ def submission_status(client_order_ref: str) -> dict:
             # Register a pending record so the normal poll/settle lifecycle owns it.
             if not log.get_pending_order(order_id):
                 log.save_pending_order(order_id, {
-                    "kind": "roll_short", "payload": rec.get("request", {}),
+                    "kind": "roll_short", "payload": rec.get("payload") or {},
                     "ticker": rec.get("ticker"), "action": "roll_short",
                     "contracts": rec.get("contracts"), "account_hash": account_hash,
                     "close_option_symbol": rec.get("close_option_symbol"),
