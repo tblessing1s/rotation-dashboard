@@ -278,8 +278,11 @@ def resolve_operating_cash(state: dict) -> dict:
     except Exception as e:  # noqa: BLE001 — degrade to the manual fallback
         return {"amount": manual, "source": "manual", "error": str(e)}
     if live != manual:
+        # This copy of the state was loaded BEFORE the (possibly slow) Schwab read, so
+        # saving it whole could undo anything booked meanwhile (a fill, an auto-roll):
+        # write only this one field, under the state lock, and keep the caller's copy in step.
         state.setdefault("metadata", {})["operating_cash"] = live
-        log.save_state(state)
+        log.mutate_state(lambda st: st.setdefault("metadata", {}).__setitem__("operating_cash", live))
     return {"amount": live, "source": "schwab", "error": None}
 
 

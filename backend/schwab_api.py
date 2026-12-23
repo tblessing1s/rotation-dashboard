@@ -150,6 +150,19 @@ class _RateLimiter:
                 wait = max(wait, -self._tokens / per_sec)
             return wait
 
+    def refund(self) -> None:
+        """Give back the token ``wait_seconds`` booked for a request that never
+        went out (it gave up on its deadline). Without this a request that is
+        abandoned for waiting too long still keeps its place in the queue, so
+        every poll deepens the backlog and nothing can drain it: once demand
+        passes the rate, the wait grows without bound (seen live: 378 s)."""
+        rate = self._rate()
+        if rate <= 0:
+            return
+        with self._lock:
+            if self._tokens is not None:
+                self._tokens = min(float(rate), self._tokens + 1.0)
+
     def note_rate_limited(self, retry_after=None) -> float:
         """Schwab said 429: pause EVERY caller for Retry-After (else the
         configured default). Returns the pause applied."""
@@ -257,6 +270,7 @@ def _request(method: str, url: str, *, sleep=time.sleep, **kwargs):
         if pace > 0:
             remaining = budget.remaining()
             if remaining is not None and pace > remaining:
+                _limiter.refund()        # never sent: don't leave a place in the queue
                 raise SchwabError(
                     f"rate-limit pacing ({pace:.1f}s) exceeds the request deadline "
                     f"({method.upper()} {url}) — serving cached data instead")

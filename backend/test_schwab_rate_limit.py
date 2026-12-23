@@ -221,3 +221,31 @@ def test_capture_paths_use_the_fresh_quote(monkeypatch):
     rec = {"ticker": "SPCX", "stock_price": 49.0, "price_source": "schwab"}
     executor._stamp_fill_spot(rec, {})
     assert rec["stock_price"] == 50.0 and seen == ["SPCX", "SPCX"]
+
+
+def test_a_request_that_gives_up_on_its_deadline_gives_its_place_back(paced, monkeypatch):
+    """An abandoned request used to keep the token it booked, so the queue only ever
+    grew once demand passed the rate (the 378 s backlog)."""
+    monkeypatch.setattr(schwab_api.requests, "get", lambda url, **kw: _Resp(200))
+    lim = schwab_api._limiter
+    for _ in range(60):
+        lim.wait_seconds()                       # bucket empty
+    debt_before = lim._tokens
+    for _ in range(200):                         # 200 interactive polls, each gives up
+        with fetch_budget.interactive(deadline_seconds=0.5):
+            with pytest.raises(schwab_api.SchwabError):
+                schwab_api._request("get", "http://x", sleep=lambda s: None)
+    assert lim._tokens == pytest.approx(debt_before)          # nothing left booked
+    # ...so the next legitimate caller waits ~1 s, not ~200 s.
+    assert lim.wait_seconds() == pytest.approx(1.0, abs=0.01)
+
+
+def test_refund_never_overfills_the_bucket(paced):
+    lim = schwab_api._limiter
+    lim.wait_seconds()
+    for _ in range(5):
+        lim.refund()
+    assert lim._tokens == 60.0
+    lim.reset()
+    lim.refund()                                  # nothing booked yet: harmless
+    assert lim._tokens is None

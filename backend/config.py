@@ -504,6 +504,13 @@ SCHWAB_429_PAUSE_SECONDS = float(os.environ.get("SCHWAB_429_PAUSE_SECONDS") or 2
 # position card, the alert sweep), so they share one request instead of each
 # asking. Order placement and fill capture always bypass it (data_handler.fresh_quote).
 QUOTE_CACHE_SECONDS = float(os.environ.get("QUOTE_CACHE_SECONDS") or 5.0)
+# A DISPLAY read (the Freedom game screen) may show a quote this old rather than call
+# Schwab per fund while a human waits; one batched call refreshes the stale ones first.
+VIEW_QUOTE_MAX_AGE_SECONDS = float(os.environ.get("VIEW_QUOTE_MAX_AGE_SECONDS") or 300.0)
+VIEW_QUOTE_PRIME_AGE_SECONDS = float(os.environ.get("VIEW_QUOTE_PRIME_AGE_SECONDS") or 30.0)
+# /api/index/game is shared by every open tab for this long (and recomputed at once
+# when the book's state file changes), so polling tabs don't each pay for it.
+GAME_VIEW_CACHE_SECONDS = float(os.environ.get("GAME_VIEW_CACHE_SECONDS") or 20.0)
 
 # ---- INTERACTIVE fetch budget (a human is waiting) -------------------------
 # The knobs above are the BACKGROUND budget: 4 attempts x a 20s call timeout plus

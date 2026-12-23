@@ -263,7 +263,32 @@ def _cached(key: str, fn, ttl: int = _RESULT_TTL, store_if=None):
 # ---------------------------------------------------------------------------
 # Level 1 — market regime
 # ---------------------------------------------------------------------------
+_regime_refreshing = threading.Lock()
+
+
+def _refresh_regime_in_background() -> None:
+    """Recompute the regime off the request path (single-flight)."""
+    def run():
+        if not _regime_refreshing.acquire(blocking=False):
+            return
+        try:
+            regime()                      # this thread has no cached-reads flag: it may fetch
+        except Exception:  # noqa: BLE001 — best-effort warm-up
+            pass
+        finally:
+            _regime_refreshing.release()
+    threading.Thread(target=run, name="regime-refresh", daemon=True).start()
+
+
 def regime() -> dict:
+    import data_handler
+    if data_handler.is_cached_reads():
+        # A display read must not recompute the breadth universe while a human
+        # waits: serve the last regime we computed (any age) and refresh it behind.
+        hit = _results.get("regime")
+        if hit is None or time.time() - hit[0] >= _RESULT_TTL:
+            _refresh_regime_in_background()
+        return hit[1] if hit is not None else {"status": None, "warming": True}
     # Don't cache a regime whose VIX failed to load — retry on the next poll so
     # it self-heals once the Schwab token is valid again.
     return _cached("regime", _compute_regime, store_if=lambda r: r.get("vix") is not None)

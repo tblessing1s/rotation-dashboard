@@ -453,7 +453,12 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate, onOpen
   // So re-read every minute while it's visible, and the moment you come back to it.
   React.useEffect(() => {
     let last = Date.now();
-    const refresh = () => { last = Date.now(); reload(); };
+    let inFlight = false;          // never stack a refresh on one that hasn't come back yet
+    const refresh = async () => {
+      if (inFlight) return;
+      inFlight = true; last = Date.now();
+      try { await reload(); } finally { inFlight = false; }
+    };
     const tick = setInterval(() => { if (document.visibilityState === "visible") refresh(); }, 60000);
     const onVisible = () => { if (document.visibilityState === "visible" && Date.now() - last > 20000) refresh(); };
     document.addEventListener("visibilitychange", onVisible);
