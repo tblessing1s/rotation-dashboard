@@ -807,6 +807,25 @@ def _feeding(state, metrics, light, spendable, field, cards, today) -> dict | No
         return None
 
 
+def view_fast(state: dict | None = None, today: date | None = None) -> dict:
+    """``view`` for a human who is waiting: ONE batched quote request to refresh the
+    stale quotes, then everything is read from cache (bars of any age, recent
+    quotes, the last market regime) — the request never calls a provider per fund.
+    Without this the page spent its whole 45 s fetch deadline on Schwab round-trips."""
+    import data_handler
+    import fund_deck
+    state = state if state is not None else log.load_state()
+    try:
+        tickers = {f["ticker"] for g in fund_deck.fund_sets(state) for f in g["funds"]}
+        tickers |= {str(p.get("ticker") or "").upper() for p in state.get("positions", [])
+                    if p.get("status") != "closed"}
+        data_handler.prime_quotes(sorted(t for t in tickers if t))
+    except Exception as e:  # noqa: BLE001 — priming is an optimisation
+        log.logger.warning("game view quote priming failed: %s", e)
+    with data_handler.cached_reads():
+        return view(state, today)
+
+
 def view(state: dict | None = None, today: date | None = None) -> dict:
     import account_gate
     import executor

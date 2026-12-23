@@ -3,6 +3,10 @@ compensating reversals, and the derived ledger view. Every write appends one
 event to the execution log; nothing is edited in place."""
 from __future__ import annotations
 
+import os
+import threading
+import time
+
 from flask import Blueprint, jsonify, request
 
 from api_common import _err
@@ -101,13 +105,59 @@ def api_index_allocation_settings():
         return _err(e)
 
 
+# One computed game screen per account, shared by every open tab for a short while and
+# recomputed at once when the book's state file changes (any booking, tap or edit).
+# Single-flight: tabs that arrive while it is being computed wait for that result
+# instead of each starting their own (each used to cost provider calls).
+_game_cache: dict[str, tuple[tuple, float, dict]] = {}
+_game_locks: dict[str, threading.Lock] = {}
+_game_locks_guard = threading.Lock()
+
+
+def _game_state_key(path: str) -> tuple:
+    try:
+        st = os.stat(path)
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return (None, None)
+
+
+def cached_game_view(compute=None, now=time.monotonic) -> dict:
+    import config
+    if compute is None:
+        import game
+        compute = game.view_fast
+    path = config.active_state_path()
+    ttl = float(config.GAME_VIEW_CACHE_SECONDS or 0)
+
+    def fresh():
+        hit = _game_cache.get(path)
+        if hit and ttl > 0 and hit[0] == _game_state_key(path) and now() - hit[1] < ttl:
+            return hit[2]
+        return None
+
+    got = fresh()
+    if got is not None:
+        return got
+    with _game_locks_guard:
+        lock = _game_locks.setdefault(path, threading.Lock())
+    with lock:
+        got = fresh()                     # another tab finished while we waited
+        if got is not None:
+            return got
+        key = _game_state_key(path)
+        payload = compute()
+        _game_cache[path] = (key, now(), payload)
+        return payload
+
+
 @index_bp.route("/api/index/game", methods=["GET"])
 def api_index_game():
     """Step 7 — the Cashflow game screen in one read (game.py). Advisory: its
-    cards only open existing flows; nothing here acts."""
+    cards only open existing flows; nothing here acts. Served from cache for
+    ``GAME_VIEW_CACHE_SECONDS`` (and recomputed the moment the book changes)."""
     try:
-        import game
-        return jsonify(game.view())
+        return jsonify(cached_game_view())
     except Exception as e:  # noqa: BLE001
         return _err(e)
 

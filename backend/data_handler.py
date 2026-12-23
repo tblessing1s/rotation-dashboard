@@ -8,6 +8,8 @@ nothing — the dashboard never blanks out on a transient outage.
 """
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import os
 import threading
 import time
@@ -225,6 +227,12 @@ def get_daily(symbol: str, force: bool = False) -> pd.DataFrame | None:
     # Demo mode is purely cache-backed (synthetic data, no providers).
     if config.demo_enabled():
         return _cached_frame(symbol)
+    if _cached_only.get():
+        # A display read: the last frame we have, however old — never a provider.
+        cached = _cached_frame(symbol)
+        if cached is not None and not cached.empty:
+            return cached
+        return _fallback(symbol)
     path = _cache_path(symbol)
     if not force and _is_fresh(path):
         cached = _cached_frame(symbol)
@@ -289,8 +297,51 @@ _quote_cache_lock = threading.Lock()
 _quote_clock = time.monotonic
 
 
-def _cached_quote(symbol: str) -> dict | None:
-    ttl = float(config.QUOTE_CACHE_SECONDS or 0)
+# CACHED READS — a display screen with a human waiting must not call a provider per
+# fund. Inside ``cached_reads()`` get_daily serves the last cached frame of ANY age
+# and latest_quote a recent cached quote (else the last close); neither goes to a
+# provider. ``prime_quotes`` is the one place a view refreshes quotes: ONE batched call.
+_cached_only: contextvars.ContextVar[bool] = contextvars.ContextVar("cfm_cached_reads", default=False)
+
+
+@contextlib.contextmanager
+def cached_reads():
+    token = _cached_only.set(True)
+    try:
+        yield
+    finally:
+        _cached_only.reset(token)
+
+
+def is_cached_reads() -> bool:
+    return _cached_only.get()
+
+
+def prime_quotes(symbols) -> int:
+    """Refresh, in ONE batched Schwab request, every symbol whose cached quote is
+    older than VIEW_QUOTE_PRIME_AGE_SECONDS (or missing). Best-effort and never
+    raises — a failed read just leaves the view on the older quote / last close.
+    Returns how many symbols were requested."""
+    if config.demo_enabled() or not schwab_api.market_configured():
+        return 0
+    age = float(config.VIEW_QUOTE_PRIME_AGE_SECONDS or 0)
+    syms = [s for s in dict.fromkeys(str(x).upper() for x in symbols if x)
+            if _cached_quote(s, max_age=age) is None]
+    if not syms:
+        return 0
+    try:
+        for s, q in (client().get_quotes(syms) or {}).items():
+            price = (q or {}).get("last") or (q or {}).get("mark") or (q or {}).get("close")
+            if price:
+                _remember_quote(s, {"symbol": s, "price": float(price), "source": "schwab"})
+    except Exception as e:  # noqa: BLE001 — a view degrades to older quotes
+        for s in syms:
+            _last_error[s] = str(e)
+    return len(syms)
+
+
+def _cached_quote(symbol: str, max_age: float | None = None) -> dict | None:
+    ttl = float(config.QUOTE_CACHE_SECONDS or 0) if max_age is None else float(max_age)
     if ttl <= 0:
         return None
     with _quote_cache_lock:
@@ -329,6 +380,14 @@ def latest_quote(symbol: str) -> dict | None:
         df = get_daily(symbol)
         if df is not None and not df.empty:
             return {"symbol": symbol, "price": float(df["Close"].iloc[-1]), "source": "demo"}
+        return None
+    if _cached_only.get():
+        hit = _cached_quote(symbol, max_age=config.VIEW_QUOTE_MAX_AGE_SECONDS)
+        if hit is not None:
+            return hit
+        df = get_daily(symbol)
+        if df is not None and not df.empty:
+            return {"symbol": symbol, "price": float(df["Close"].iloc[-1]), "source": "cache"}
         return None
     hit = _cached_quote(symbol)
     if hit is not None:
@@ -371,13 +430,15 @@ def latest_quotes(symbols) -> dict[str, dict | None]:
     syms = list(dict.fromkeys(s.upper() for s in symbols if s))
     out: dict[str, dict | None] = {}
     missing: list[str] = []
+    view = _cached_only.get()          # a display read: recent cached quotes, never a batch call
     for s in syms:
-        hit = None if config.demo_enabled() else _cached_quote(s)
+        hit = None if config.demo_enabled() else _cached_quote(
+            s, max_age=config.VIEW_QUOTE_MAX_AGE_SECONDS if view else None)
         if hit is not None:
             out[s] = hit
         else:
             missing.append(s)
-    if len(missing) > 1 and not config.demo_enabled() and schwab_api.market_configured():
+    if len(missing) > 1 and not view and not config.demo_enabled() and schwab_api.market_configured():
         try:
             for s, q in live_prices(missing).items():
                 if q and q.get("source") == "schwab":

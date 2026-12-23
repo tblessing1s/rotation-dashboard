@@ -138,6 +138,9 @@ def _pytest_fixtures():
         with the skip off; test_red_entries turns it on to assert the rule."""
         import config
         monkeypatch.setattr(config, "INDEX_SKIP_RED_ENTRIES", False)
+        # The game screen is shared between tabs for a few seconds in production; the
+        # suite recomputes every request (test_game_view_cache turns it on to assert it).
+        monkeypatch.setattr(config, "GAME_VIEW_CACHE_SECONDS", 0.0)
 
     @pytest.fixture(autouse=True)
     def _isolated_account_registry(tmp_path_factory, monkeypatch):
