@@ -19,7 +19,8 @@ it is a limit order and fills at its own price; worse, it is a stop order and fi
 the market once touched. It ends unfilled at the day's 5 PM ET close.
 
 Entries, stops, targets and those closes are checked on every screen refresh and by a
-small background watcher that runs only while a position is open or an entry waits.
+small background watcher that runs only while a position is open or an entry waits. The
+watcher also runs practice_brackets.py, the same for shares.
 """
 from __future__ import annotations
 
@@ -294,16 +295,16 @@ def _entries(book: dict, qs: dict) -> tuple[dict, list[dict], bool]:
     return book, filled, changed
 
 
-def _tag(filled: list[dict]) -> None:
-    """Store the chart's read for the journal. It fetches candles, so it runs beside the
+def _tag(market: str, filled: list[tuple]) -> None:
+    """Store the chart's read for the journal on each (id, symbol, frame) filled. It fetches candles, so it runs beside the
     watcher: a slow answer must not hold up a stop."""
     import practice_journal
     account = accounts.active_id()
 
     def run():
         with accounts.use(account):
-            for w in filled:
-                practice_journal.capture("futures", w["id"], _root(w["contract"]), w.get("frame"))
+            for entry in filled:
+                practice_journal.capture(market, *entry)
     threading.Thread(target=run, name="practice-journal", daemon=True).start()
 
 
@@ -325,7 +326,7 @@ def run_rules() -> dict:
             pt._save(book)
             practice_stream.book_changed()
     if filled:
-        _tag(filled)
+        _tag("futures", [(w["id"], _root(w["contract"]), w.get("frame")) for w in filled])
     return book
 
 
@@ -527,16 +528,18 @@ def view() -> dict:
 
 # --- background watcher ----------------------------------------------------
 def _check_all() -> bool:
-    """Run the rules for every account's game; True while any position is open
-    or an entry waits."""
+    """Run the rules for every account's game; True while a futures position is open, an
+    entry waits, or shares have a stop or target."""
+    import practice_brackets
     any_open = False
     for account_id in accounts.scheduled_ids():
         try:
             with accounts.use(account_id):
                 active = _active(run_rules())
-                if active:
+                shares = practice_brackets.active(practice_brackets.run_rules())
+                if active or shares:
                     any_open = True
-                    practice_stream.want(active)
+                    practice_stream.want([*active, *(shares if pt.market_open() else [])])
         except Exception as e:  # noqa: BLE001 — one bad book must not stop the others
             logger.warning("practice futures check failed for %s: %s", account_id, e)
             any_open = True

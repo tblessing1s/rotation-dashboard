@@ -43,7 +43,7 @@ def market(tmp_path, monkeypatch):
     monkeypatch.setattr(data_handler, "client", lambda: client)
     monkeypatch.setattr(data_handler, "latest_quotes", lambda s: {})
     monkeypatch.setattr(pt, "_now", lambda: datetime(2026, 12, 22, 11, 0, tzinfo=pt.ET))
-    monkeypatch.setattr(pf, "_tag", lambda filled: None)      # it starts a thread
+    monkeypatch.setattr(pf, "_tag", lambda *a: None)      # it starts a thread
     yield client
     pf._cache.clear()
 

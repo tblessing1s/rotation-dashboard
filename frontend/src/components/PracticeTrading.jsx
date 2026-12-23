@@ -2,6 +2,7 @@ import React from "react";
 import { api } from "../api.js";
 import { useLivePrices } from "../livePrices.js";
 import TradeChart, { readFrame } from "./TradeChart.jsx";
+import { EntryPicker, Field, WHY, WaitingCard, waitingLevels } from "./PracticeBits.jsx";
 import { ChartLink, ErrorState, Loading, pctSigned, useApi } from "./ui.jsx";
 
 // Practice trading (backend/practice_trading.py): buy and sell shares by hand with
@@ -72,6 +73,36 @@ function StartOver({ onDone }) {
   );
 }
 
+const ENDED = { expired: "the market closed", cash: "there wasn't enough free practice cash" };
+const cents = (n) => (n == null ? "" : String(Math.round(n * 100) / 100));
+
+/** The stop and target PRICES on shares already held. ``draft`` is null until edited. */
+function HeldExits({ p, draft, onDraft, onSaved }) {
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState(null);
+  const saved = { stop: cents(p.stop), target: cents(p.target) };
+  const v = draft || saved;
+  const changed = v.stop !== saved.stop || v.target !== saved.target;
+  const result = (at) => (Number(at) > 0 ? `about ${gain((Number(at) - p.avg_cost) * p.shares)}` : "none");
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try { await api.practiceExits({ ticker: p.ticker, ...v }); await onSaved(); onDraft(null); } catch (e) { setError(e.message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="mb-3">
+      <p className="mb-1 text-xs text-slate-300">Sell all {p.shares} {p.ticker} on its own at:</p>
+      <div className="grid grid-cols-[1fr_1fr_auto] items-start gap-2">
+        <Field label="Stop price" value={v.stop} onChange={(x) => onDraft({ ...v, stop: x })} note={result(v.stop)} />
+        <Field label="Target price" value={v.target} onChange={(x) => onDraft({ ...v, target: x })} note={result(v.target)} />
+        <button type="button" onClick={save} disabled={busy || !changed}
+                className="mt-5 rounded-lg bg-sky-700 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-40">{changed || !(p.stop || p.target) ? "Save" : "Saved"}</button>
+      </div>
+      {error && <p role="alert" className="mt-1 text-sm text-rose-300">{error}</p>}
+    </div>
+  );
+}
+
 // The last poll with streamed prices laid over it, so totals move with the market.
 function withStream(d, quotes) {
   if (!d) return d;
@@ -84,7 +115,8 @@ function withStream(d, quotes) {
     return { ...p, price, value, pnl: value - cost, pnl_pct: (value / cost - 1) * 100 };
   });
   const total = d.total + moved;
-  return { ...d, positions, quotes: { ...d.quotes, ...quotes }, total,
+  const waiting = d.waiting.map((w) => ({ ...w, now: quotes[w.ticker]?.price ?? w.now }));
+  return { ...d, positions, waiting, quotes: { ...d.quotes, ...quotes }, total,
     pnl: total - d.starting_cash, pnl_pct: (total / d.starting_cash - 1) * 100 };
 }
 
@@ -92,6 +124,9 @@ export default function PracticeTrading() {
   const [ticker, setTicker] = React.useState("SPY");
   const [typed, setTyped] = React.useState("");
   const [shares, setShares] = React.useState("1");
+  const [guards, setGuards] = React.useState({}); // {ticker: {stop, target}} in dollars a share, for the next buy
+  const [entries, setEntries] = React.useState({}); // {ticker: price} when waiting for a price
+  const [drafts, setDrafts] = React.useState({}); // {ticker: {stop, target}} prices being edited on shares held
   const [busy, setBusy] = React.useState(false);
   const [note, setNote] = React.useState(null);
   const attempt = React.useRef(null);
@@ -112,18 +147,34 @@ export default function PracticeTrading() {
   const canTrade = d.market_open || d.demo;
   const most = ask ? Math.max(0, Math.floor(d.free / ask)) : 0;
 
+  const wait = d.waiting.find((w) => w.ticker === ticker);
+  const guard = { stop: "", target: "", ...guards[ticker] };
+  const setGuard = (k) => (v) => setGuards((g) => ({ ...g, [ticker]: { ...guard, [k]: v } }));
+  const setEntry = (v) => setEntries((x) => ({ ...x, [ticker]: v }));
+  const setDraft = (v) => setDrafts((x) => ({ ...x, [ticker]: v }));
+  const planning = !held && !wait && entries[ticker] != null;
+  const entry = Math.round(Number(entries[ticker]) * 100) / 100;
+  const planned = entry > 0 && Number(guard.stop) > 0 && Number(guard.target) > 0;
+  const from = planning ? entry : ask;
+  const exitNote = (k, way) => (Number(guard[k]) > 0 && from > 0 && valid
+    ? `at ${usd(from + way * guard[k])}, ${way > 0 ? "+" : "−"}${usd(guard[k] * n)}` : `no ${k}`);
+  const useExits = (e) => (held ? setDraft({ stop: cents(q.price - e.stop), target: cents(q.price + e.target) })
+    : setGuards((g) => ({ ...g, [ticker]: { stop: cents(e.stop), target: cents(e.target) } })));
+
   const pick = (t) => { setTicker(t); setTyped(""); setNote(null); };
   const trade = async (side) => {
     // The same id is re-sent only when the last try got no answer, so a retry
     // after a timeout can't fill twice.
-    const key = `${side}:${ticker}:${n}`;
+    const extra = side !== "buy" || held ? {} : { stop_away: guard.stop, target_away: guard.target, ...(planning ? { entry_price: entry } : {}) };
+    const key = JSON.stringify([side, ticker, n, extra]);
     if (attempt.current?.key !== key) attempt.current = { key, id: newId() };
     setBusy(true);
     setNote(null);
     try {
-      const { trade: t } = await api.practiceOrder({ side, ticker, shares: n, client_id: attempt.current.id, frame: readFrame() });
+      const { trade: t, waiting: w } = await api.practiceOrder({ side, ticker, shares: n, ...extra, client_id: attempt.current.id, frame: readFrame() });
       attempt.current = null;
-      setNote({ ok: true, text: `${side === "buy" ? "Bought" : "Sold"} ${t.shares} ${t.ticker} at ${usd(t.price)}.` });
+      if (w) setEntry(null);
+      setNote({ ok: true, text: w ? "Your trade is set. You can close the app: it gets in and out on its own." : `${side === "buy" ? "Bought" : "Sold"} ${t.shares} ${t.ticker} at ${usd(t.price)}.` });
       await reload();
     } catch (e) {
       if (e.status) attempt.current = null;
@@ -131,8 +182,27 @@ export default function PracticeTrading() {
     } finally { setBusy(false); }
   };
 
+  const cancel = async (w) => {
+    setBusy(true);
+    setNote(null);
+    try { await api.practiceCancel(w.id); } catch (e) { setNote({ ok: false, text: e.message }); }
+    await reload();
+    setBusy(false);
+  };
   const buttons = (
     <>
+      {wait ? (
+        <button type="button" disabled={busy} onClick={() => cancel(wait)}
+                className="w-full rounded-xl bg-slate-700 py-3 text-sm font-bold text-slate-100 disabled:opacity-40">Cancel the waiting entry</button>
+      ) : planning ? (
+        <button type="button" onClick={() => trade("buy")} disabled={busy || !canTrade || !q || !valid || !planned || n * entry > d.free}
+                className="w-full rounded-xl bg-emerald-700 py-3 text-sm font-bold text-white disabled:opacity-40">
+          Buy {valid ? n : ""} {ticker}
+          <span className="block text-xs font-normal tabular-nums">{!planned ? "set entry, stop and target"
+            : valid && n * entry > d.free ? `needs ${usd(n * entry)}, you have ${usd(d.free)}`
+              : `when it ${entry > ask ? "rises" : "drops"} to ${usd(entry)} · costs ${usd(n * entry)}`}</span>
+        </button>
+      ) : (
       <div className="grid grid-cols-2 gap-2">
         <button type="button" onClick={() => trade("buy")} disabled={busy || !canTrade || !q || !valid || n > most}
                 className="rounded-xl bg-emerald-700 py-3 text-sm font-bold text-white disabled:opacity-40">
@@ -143,13 +213,15 @@ export default function PracticeTrading() {
           Sell{valid && bid ? ` · ${usd(n * bid)}` : ""}
         </button>
       </div>
+      )}
       {note && <p role="status" className={`mt-2 text-sm ${note.ok ? "text-emerald-300" : "text-rose-300"}`}>{note.text}</p>}
     </>
   );
   const controls = (
     <>
       <div className="mb-2 flex items-center justify-between gap-2 text-sm tabular-nums text-slate-300">
-        <span>{valid ? `${n} share${n === 1 ? "" : "s"}` : "Set shares"}{held ? ` · you hold ${held.shares}` : ""}</span>
+        <span>{wait ? `Waiting to buy ${wait.shares} at ${usd(wait.price)} · now ${usd(wait.now)}`
+          : <>{valid ? `${n} share${n === 1 ? "" : "s"}` : "Set shares"}{held ? ` · you hold ${held.shares}` : ""} · stop {held ? (held.stop ? usd(held.stop) : "none") : guard.stop || "none"} · target {held ? (held.target ? usd(held.target) : "none") : guard.target || "none"}</>}</span>
         {held && <b className={tone(held.pnl)}>{gain(held.pnl)}</b>}
       </div>
       {buttons}
@@ -160,6 +232,14 @@ export default function PracticeTrading() {
     <div className="space-y-3">
       {(d.demo || !d.market_open) && (
         <p className="text-sm text-amber-200">{d.demo ? "Demo prices." : "The stock market is closed, so buying and selling shares is off until it opens."}</p>
+      )}
+
+      {d.waiting.map((w) => (
+        <WaitingCard key={w.id} name={w.ticker} what={`buy ${w.shares} share${w.shares === 1 ? "" : "s"}`} w={w} fmt={usd} busy={busy} onCancel={() => cancel(w)}
+                     ends={`the close (${new Date(w.until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" })} ET)`} />
+      ))}
+      {d.entry_ended && (
+        <p className="text-sm text-amber-200">Your entry to buy {d.entry_ended.ticker} at {usd(d.entry_ended.price)} didn't fill: {ENDED[d.entry_ended.why]}.</p>
       )}
 
       <Box title="Buy or sell" right={<LiveBadge on={stream.live} />}>
@@ -182,18 +262,28 @@ export default function PracticeTrading() {
 
         {q && (
           <TradeChart key={ticker} symbol={ticker} price={d.market_open && q.live ? q.price : null}
-                      levels={held ? [{ label: "You paid", price: held.avg_cost, dash: "6 3" }] : []}
+                      levels={held ? [{ label: "You paid", price: held.avg_cost, dash: "6 3" }, { label: "Stop", price: held.stop, dash: "2 3" }, { label: "Target", price: held.target, dash: "2 3" }]
+                        : wait ? waitingLevels(wait) : []}
+                      onUseExits={wait ? null : useExits}
                       fills={d.trades.filter((t) => t.ticker === ticker)} controls={controls} />
         )}
 
-        <div className="mb-3 flex flex-wrap items-center gap-2">
+        {!held && !wait && <EntryPicker key={ticker} value={entries[ticker] ?? null} onChange={setEntry} price={q?.price} />}
+        {!wait && <div className="mb-3 flex flex-wrap items-center gap-2">
           <label className="text-sm text-slate-300">Shares{" "}
             <input type="number" inputMode="numeric" min="1" step="1" value={shares} onChange={(e) => setShares(e.target.value)}
                    className="w-24 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-base text-slate-100" />
           </label>
           {most > 0 && <button type="button" onClick={() => setShares(String(most))} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-slate-300">Most I can buy: {most}</button>}
           {held && <button type="button" onClick={() => setShares(String(held.shares))} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-slate-300">All I hold: {held.shares}</button>}
-        </div>
+        </div>}
+        {held && <HeldExits key={ticker} p={held} draft={drafts[ticker]} onDraft={setDraft} onSaved={reload} />}
+        {!held && !wait && (
+          <div className="mb-3 grid grid-cols-2 gap-2">
+            <Field label="Stop, $ a share below" value={guard.stop} onChange={setGuard("stop")} note={exitNote("stop", -1)} />
+            <Field label="Target, $ a share above" value={guard.target} onChange={setGuard("target")} note={exitNote("target", 1)} />
+          </div>
+        )}
 
         {buttons}
         <form className="mt-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (typed.trim()) pick(typed.trim().toUpperCase()); }}>
@@ -226,6 +316,7 @@ export default function PracticeTrading() {
             <span>
               <span className="font-bold text-slate-100">{p.ticker}</span>
               <span className="block text-xs tabular-nums text-slate-400">{p.shares} shares · paid {usd(p.avg_cost)} each</span>
+              {(p.stop || p.target) && <span className="block text-xs tabular-nums text-slate-400">stop {p.stop ? usd(p.stop) : "none"} · target {p.target ? usd(p.target) : "none"}</span>}
             </span>
             <span className="text-right tabular-nums">
               <span className="text-sm text-slate-100">{usd(p.value)}</span>
@@ -240,7 +331,7 @@ export default function PracticeTrading() {
           {d.trades.map((t, i) => (
             <div key={`${t.at}-${i}`} className="flex justify-between gap-2 border-t border-slate-800 py-1.5 text-sm tabular-nums first:border-t-0">
               <span className="text-slate-200">{t.side === "buy" ? "Bought" : "Sold"} {t.shares} {t.ticker} at {usd(t.price)}
-                <span className="block text-xs text-slate-500">{when(t.at)}</span></span>
+                <span className="block text-xs text-slate-500">{when(t.at)}{WHY[t.reason] ? ` · ${WHY[t.reason]}` : ""}</span></span>
               {t.pnl != null && <span className={tone(t.pnl)}>{gain(t.pnl)}</span>}
             </div>
           ))}
