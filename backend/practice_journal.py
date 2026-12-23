@@ -26,7 +26,8 @@ LIST = 50
 TIMES = ((180, "Night (6 PM–3 AM)"), (480, "London (3–8 AM)"), (570, "Pre-market (8–9:30 AM)"),
          (690, "Morning (9:30–11:30 AM)"), (840, "Midday (11:30 AM–2 PM)"), (960, "Afternoon (2–4 PM)"),
          (1080, "After the close (4–6 PM)"), (1440, "Night (6 PM–3 AM)"))
-FAMILIES = (("Prev", "Yesterday's level"), ("Night", "Overnight level"), ("VWAP", "VWAP"), ("Fib", "Fib line"))
+FAMILIES = (("Prev", "Yesterday's level"), ("Night", "Overnight level"), ("Open", "Opening range"),
+            ("Last week", "Last week's level"), ("VWAP", "VWAP"), ("Fib", "Fib line"))
 UNKNOWN = "Not recorded"
 ENDED = {"stop": "Stop hit", "target": "Target hit", "margin": "Deposit too low", "roll": "Contract month ended",
          "order": "Closed by hand"}

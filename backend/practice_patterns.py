@@ -2,8 +2,11 @@
 drawn on the chart and never traded on.
 
 LEVELS — yesterday's regular-hours high, low and close, and (futures) the high and low
-  from 6 PM to 9:30 AM. Left out when the loaded candles don't cover the whole period.
-FIBONACCI — 38.2 / 50 / 61.8% back along the biggest swing of the last FIB_CANDLES.
+  from 6 PM to 9:30 AM, plus what suits the candle size: the first 15 minutes on 1m and
+  5m, last week on 15m; on Day (``daily_levels``) last week, last month and 52 weeks.
+  Left out when the loaded candles don't cover the whole period.
+FIBONACCI — 38.2 / 50 / 61.8% back along the biggest swing of the last FIB_CANDLES of
+  that chart, so each candle size measures its own swing.
 PATTERNS — engulfing candle, hammer / shooting star (only at a 10-candle low or high)
   and double top / bottom (only once price closes through the middle). Judged on
   finished candles from what was known then, so a mark never moves. Each comes with a
@@ -16,11 +19,38 @@ from datetime import datetime, time as clock, timedelta
 import practice_signals as sg
 
 OPEN, CLOSE = clock(9, 30), clock(16, 0)
+OPENING = clock(9, 45)      # the end of the opening range
+YEAR_CANDLES = 252
 FIB_CANDLES = 80
 FIB_MIN_ATR = 4.0
 FIBS = (0.382, 0.5, 0.618)
 SWING_ATR = 3.0         # a turn this big makes a swing high or low
 EXTREME_CANDLES = 10
+
+
+def _span(name: str, part: list[dict]) -> list[dict]:
+    return [{"label": f"{name} high", "price": max(r["h"] for r in part)},
+            {"label": f"{name} low", "price": min(r["l"] for r in part)}]
+
+
+def _monday(day):
+    return day - timedelta(days=day.weekday())
+
+
+def daily_levels(rows: list[dict], *, today, tz) -> list[dict]:
+    """The Day chart's levels, from daily candles."""
+    if not rows:
+        return []
+    days = [datetime.fromtimestamp(r["t"] / 1000, tz).date() for r in rows]
+    out = []
+    week, month = _monday(today) - timedelta(days=7), (today.replace(day=1) - timedelta(days=1)).replace(day=1)
+    for name, start, end in (("Last week", week, week + timedelta(days=7)), ("Last month", month, today.replace(day=1))):
+        part = [r for r, d in zip(rows, days) if start <= d < end]
+        if part and days[0] < start:
+            out += _span(name, part)
+    if len(rows) >= YEAR_CANDLES:
+        out += _span("52-week", rows[-YEAR_CANDLES:])
+    return out
 
 
 def levels(rows: list[dict], *, minutes: int, futures: bool, tz) -> list[dict]:
@@ -43,8 +73,16 @@ def levels(rows: list[dict], *, minutes: int, futures: bool, tz) -> list[dict]:
         start = datetime.combine(today - timedelta(days=1), clock(18, 0), tz)
         night = [i for i in range(len(rows)) if start <= at[i] < datetime.combine(today, OPEN, tz)]
         if night and at[0] <= start:
-            out += [{"label": "Night high", "price": max(rows[i]["h"] for i in night)},
-                    {"label": "Night low", "price": min(rows[i]["l"] for i in night)}]
+            out += _span("Night", [rows[i] for i in night])
+    if minutes < 15:
+        first = [i for i in range(len(rows)) if at[i].date() == today and OPEN <= at[i].time() < OPENING]
+        if first and at[first[0]].time() < clock(9, 35) and at[-1] >= datetime.combine(today, OPENING, tz):
+            out += _span("Open", [rows[i] for i in first])
+    else:
+        week = _monday(today) - timedelta(days=7)
+        part = [r for r, d in zip(rows, days) if _monday(d) == week]
+        if part and days[0] < week:
+            out += _span("Last week", part)
     return out
 
 

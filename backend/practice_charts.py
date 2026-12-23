@@ -25,7 +25,7 @@ import practice_trading as pt
 logger = logging.getLogger(__name__)
 
 FRAMES = ("1", "5", "15", "day")
-DAYS_BACK = {"1": 1, "5": 4, "15": 9}   # calendar days before today (plus weekends)
+DAYS_BACK = {"1": 1, "5": 4, "15": 14}  # calendar days before today (plus weekends)
 MAX_CANDLES = 300
 RECORDED_MINUTES = 1500                  # about one futures session
 FRESH_SECONDS = 10
@@ -157,6 +157,10 @@ def candles(symbol, frame: str = "5") -> dict:
             if _cap_history.get(key, (None,))[0] != stamp:
                 _cap_history[key] = (stamp, practice_outlook.history(rows, known=source == "schwab", **about))
             outlook["history"] = _cap_history[key][1]
+    elif rows:
+        levels = practice_patterns.daily_levels(rows, today=pt._now().date(), tz=pt.ET)
+        extras = {"fib": practice_patterns.fibonacci(rows, practice_signals._atr(rows)[-1] or float("inf")),
+                  "patterns": [], "records": []}
     return {"symbol": symbol, "frame": frame, "source": source, "read": read,
             "extras": extras, "levels": levels, "outlook": outlook,
             "candles": rows[-MAX_CANDLES:]}

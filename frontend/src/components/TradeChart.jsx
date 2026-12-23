@@ -14,6 +14,9 @@ const LINES = [
   { id: "ema20", label: "EMA 20", color: "#d55181", dash: "2 3", tip: "Average of about the last 20 candles" },
 ];
 const FRAMES = [["1", "1m"], ["5", "5m"], ["15", "15m"], ["day", "Day"]];
+const LEVELS_TIP = { 1: "the first 15 minutes", 5: "the first 15 minutes", 15: "last week" };
+const levelsTip = (frame, futures) => (frame === "day" ? "last week, last month and 52 weeks"
+  : `yesterday${futures ? ", overnight" : ""} and ${LEVELS_TIP[frame]}`);
 const FRAME_KEY = "cfm-daytrader-frame", SHOWN_KEY = "cfm-daytrader-shown";
 const SHOWN = { cap: true, vwap: true, ema9: true, ema20: true, signals: true, levels: true, fib: false, patterns: false };
 const ZOOMS = [16, 11, 7.5, 5, 3.5];   // px per candle: a wider chart shows more of them
@@ -265,15 +268,16 @@ function Read({ read, outlook, shorts, compact, onUseExits }) {
 }
 
 /** The words behind the Levels, Fib and Patterns switches. */
-function Extras({ shown, levels, extras, lo, hi, unit }) {
+function Extras({ shown, levels, extras, lo, hi, unit, frame, tip }) {
   const off = shown.levels ? levels.filter((l) => l.price < lo || l.price > hi) : [];
   const fib = shown.fib ? extras?.fib : null;
   const latest = extras?.patterns.at(-1);
   return (
     <div className="mt-1.5 space-y-1.5 text-xs text-slate-300">
+      {shown.levels && levels.length > 0 && <p>Levels on {frame}: {tip}.</p>}
       {off.length > 0 && <p>Off the chart: {off.map((l) => `${l.label} ${px(l.price)}`).join(" · ")}</p>}
-      {shown.fib && <p>{fib ? `Fib measures the ${fib.up ? "rise" : "drop"} from ${px(fib.from)} to ${px(fib.to)}. Many traders watch for a pullback to turn between 50% and 61.8%. It doesn't have to.` : "No swing big enough for Fib right now."}</p>}
-      {shown.patterns && (
+      {shown.fib && <p>{fib ? `Fib is set for the ${frame} chart: its last 80 candles. It measures the ${fib.up ? "rise" : "drop"} from ${px(fib.from)} to ${px(fib.to)}. Many traders watch for a pullback to turn between 50% and 61.8%. It doesn't have to.` : `No swing big enough for Fib on the ${frame} chart right now.`}</p>}
+      {shown.patterns && frame !== "Day" && (
         <div className="rounded-lg bg-slate-950 p-2">
           <p>{latest ? <>Latest: <b className="text-slate-100">{latest.name}</b>, {clock(latest.t)}, leans {latest.way}.</> : "No patterns on the candles loaded."}</p>
           {extras?.records.length > 0 && (
@@ -345,7 +349,8 @@ export default function TradeChart({ symbol, price, levels = [], fills = [], sta
     way !== "down" && outlook.ceiling && { label: way === "up" ? "Cap" : "Ceiling", price: outlook.ceiling.price, dash: "10 4" },
     way !== "up" && outlook.floor && { label: way === "down" ? "Cap" : "Floor", price: outlook.floor.price, dash: "10 4" },
   ].filter(Boolean);
-  const marks = !hasRead ? [] : [
+  const hasTools = ready && all.length > 0;         // levels and Fib work on Day too
+  const marks = !hasTools ? [] : [
     ...(shown.levels ? data.levels.map((l) => ({ ...l, color: "#cbd5e1", dash: "1 3" })) : []),
     ...(shown.fib && data.extras?.fib ? data.extras.fib.levels.map((l) => ({ ...l, color: "#a78bfa", dash: "8 4" })) : []),
   ];
@@ -397,8 +402,8 @@ export default function TradeChart({ symbol, price, levels = [], fills = [], sta
             ))}
             {!daily && <Chip on={shown.cap} title="Where the move may stall" onClick={() => toggle("cap")}>Cap</Chip>}
             {!daily && <Chip on={shown.signals} title="Pullback entries in the trend's direction" onClick={() => toggle("signals")}>Entries</Chip>}
-            {hasRead && data.levels.length > 0 && <Chip on={shown.levels} title="Yesterday's and the overnight high and low" onClick={() => toggle("levels")}>Levels</Chip>}
-            {!daily && <Chip on={shown.fib} title="How far price has pulled back along the last big swing" onClick={() => toggle("fib")}>Fib</Chip>}
+            {hasTools && data.levels.length > 0 && <Chip on={shown.levels} title={`From ${levelsTip(active, futures && own)}`} onClick={() => toggle("levels")}>Levels</Chip>}
+            <Chip on={shown.fib} title="How far price has pulled back along the last big swing" onClick={() => toggle("fib")}>Fib</Chip>
             {!daily && <Chip on={shown.patterns} title="Candle and double top / bottom patterns" onClick={() => toggle("patterns")}>Patterns</Chip>}
             {rows.length > 0 && <Chip on={table} onClick={() => setTable(!table)}>Table</Chip>}
             {futures && (recorded || !own) && <Chip on={!own} onClick={() => setUseStandIn(!useStandIn)}>{own ? `Show ${standIn} instead` : `Back to ${symbol}`}</Chip>}
@@ -408,8 +413,8 @@ export default function TradeChart({ symbol, price, levels = [], fills = [], sta
             {rows.some((r) => r.v) ? " Volume bars: hollow = buyers likely led, solid = sellers. That's estimated from where each candle closed." : ""}
             {recorded && own ? ` Schwab has no past ${symbol} candles, so this chart only covers the time the app has been reading its price.` : ""}
           </p>
-          {hasRead && rows.length > 0 && (
-            <Extras shown={shown} levels={data.levels} extras={data.extras} unit={futures ? "points after fees" : "dollars a share"}
+          {hasTools && rows.length > 0 && (
+            <Extras tip={levelsTip(active, futures && own)} frame={FRAMES.find(([id]) => id === active)[1]} shown={shown} levels={data.levels} extras={data.extras} unit={futures ? "points after fees" : "dollars a share"}
                     lo={Math.min(...rows.map((r) => r.l))} hi={Math.max(...rows.map((r) => r.h))} />
           )}
         </>
