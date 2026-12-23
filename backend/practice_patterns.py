@@ -29,8 +29,10 @@ EXTREME_CANDLES = 10
 
 
 def _span(name: str, part: list[dict]) -> list[dict]:
-    return [{"label": f"{name} high", "price": max(r["h"] for r in part)},
-            {"label": f"{name} low", "price": min(r["l"] for r in part)}]
+    """``since`` is the last candle that made the level: later ones can test it."""
+    since = part[-1]["t"]
+    return [{"label": f"{name} high", "price": max(r["h"] for r in part), "since": since},
+            {"label": f"{name} low", "price": min(r["l"] for r in part), "since": since}]
 
 
 def _monday(day):
@@ -49,7 +51,10 @@ def daily_levels(rows: list[dict], *, today, tz) -> list[dict]:
         if part and days[0] < start:
             out += _span(name, part)
     if len(rows) >= YEAR_CANDLES:
-        out += _span("52-week", rows[-YEAR_CANDLES:])
+        year = rows[-YEAR_CANDLES:]
+        high, low = max(year, key=lambda r: r["h"]), min(year, key=lambda r: r["l"])
+        out += [{"label": "52-week high", "price": high["h"], "since": high["t"]},
+                {"label": "52-week low", "price": low["l"], "since": low["t"]}]
     return out
 
 
@@ -66,14 +71,15 @@ def levels(rows: list[dict], *, minutes: int, futures: bool, tz) -> list[dict]:
     if before:
         day = [i for i in before if days[i] == days[before[-1]]]
         if at[day[0]] < datetime.combine(days[day[0]], OPEN, tz) + timedelta(minutes=max(minutes, 5)):
-            out += [{"label": "Prev high", "price": max(rows[i]["h"] for i in day)},
-                    {"label": "Prev low", "price": min(rows[i]["l"] for i in day)},
-                    {"label": "Prev close", "price": rows[day[-1]]["c"]}]
+            out += _span("Prev", [rows[i] for i in day])
+            out.append({"label": "Prev close", "price": rows[day[-1]]["c"], "since": rows[day[-1]]["t"]})
     if futures:
         start = datetime.combine(today - timedelta(days=1), clock(18, 0), tz)
         night = [i for i in range(len(rows)) if start <= at[i] < datetime.combine(today, OPEN, tz)]
         if night and at[0] <= start:
             out += _span("Night", [rows[i] for i in night])
+            if at[-1] < datetime.combine(today, OPEN, tz):       # still being made
+                out = [{**x, "since": None} if x["label"].startswith("Night") else x for x in out]
     if minutes < 15:
         first = [i for i in range(len(rows)) if at[i].date() == today and OPEN <= at[i].time() < OPENING]
         if first and at[first[0]].time() < clock(9, 35) and at[-1] >= datetime.combine(today, OPENING, tz):
@@ -97,7 +103,8 @@ def fibonacci(rows: list[dict], atr: float) -> dict | None:
     up = lo < hi
     start, end = (low, top) if up else (top, low)
     return {"up": up, "from": start, "to": end,
-            "levels": [{"label": f"Fib {f * 100:g}%", "price": round(end - (end - start) * f, 4)} for f in FIBS]}
+            "levels": [{"label": f"Fib {f * 100:g}%", "price": round(end - (end - start) * f, 4),
+                        "since": w[max(hi, lo)]["t"]} for f in FIBS]}
 
 
 def _candle(rows: list[dict], i: int, atr: float) -> tuple[str, str, int] | None:

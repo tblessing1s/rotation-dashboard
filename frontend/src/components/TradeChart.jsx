@@ -142,8 +142,9 @@ function Plot({ rows, daily, shown, levels, marks, patterns, fills, signals, liv
             ))}
             {drawn.map((m, k) => (
               <g key={m.label}>
-                <line x1={0} x2={plotW} y1={y(m.price)} y2={y(m.price)} stroke={m.color} strokeDasharray={m.dash} />
-                <text x={plotW - 4} y={markY[k]} fontSize="10" fill={m.color} stroke={SURFACE} strokeWidth="3" paintOrder="stroke" textAnchor="end">{m.label}</text>
+                <line x1={0} x2={plotW} y1={y(m.price)} y2={y(m.price)} stroke={m.color} strokeDasharray={m.dash}
+                      strokeWidth={m.grade === "strong" ? 2 : 1} strokeOpacity={m.grade === "weak" ? 0.6 : 1} />
+                <text x={plotW - 4} y={markY[k]} fontSize="10" fill={m.color} stroke={SURFACE} strokeWidth="3" paintOrder="stroke" textAnchor="end">{m.label}{m.grade ? ` ${GRADE[m.grade][0]}` : ""}</text>
               </g>
             ))}
             {patterns.map((p) => {
@@ -202,6 +203,39 @@ function Plot({ rows, daily, shown, levels, marks, patterns, fills, signals, liv
 
 const HEADLINE = { up: ["▲ Up", "text-emerald-300"], down: ["▼ Down", "text-rose-300"], mixed: ["◆ Mixed", "text-amber-200"] };
 
+const GRADE = { strong: ["●●●", "Strong"], medium: ["●●○", "Medium"], weak: ["●○○", "Weak"] };
+const WITH = { Prev: "yesterday's level", Night: "an overnight level", Open: "the opening range", "Last week": "last week's level",
+  "Last month": "last month's level", "52-week": "the 52-week level", VWAP: "VWAP", Fib: "a Fib line" };
+const reasons = (l) => [
+  !l.grade && "still forming",
+  l.held + l.broke > 0 ? `turned price back ${l.held} of ${l.held + l.broke} times` : l.grade && "not tested yet",
+  l.company?.length > 0 && `lines up with ${l.company.map((c) => WITH[c] || c).join(" and ")}`,
+].filter(Boolean).join(", ");
+
+/** Every level from high to low with the price among them, and how strong each one is. */
+function Ladder({ levels, now }) {
+  const rows = [...levels, { label: "Price now", price: now, now: true }].sort((a, b) => b.price - a.price);
+  return (
+    <div className="rounded-lg bg-slate-950 p-2">
+      <ul>
+        {rows.map((l) => (l.now ? (
+          <li key="now" className="my-1 flex justify-between rounded bg-slate-700 px-1.5 py-0.5 font-bold tabular-nums text-slate-100"><span>{l.label}</span><span>{px(l.price)}</span></li>
+        ) : (
+          <li key={l.label} className="px-1.5 py-1">
+            <div className="flex justify-between gap-2 tabular-nums">
+              <span className={l.grade === "strong" ? "font-bold text-slate-100" : "text-slate-200"}>{l.label}{" "}
+                {l.grade && <span className="ml-1 whitespace-nowrap text-amber-200"><span aria-hidden="true">{GRADE[l.grade][0]}</span> {GRADE[l.grade][1]}</span>}</span>
+              <span className="text-slate-100">{px(l.price)}</span>
+            </div>
+            <p className="text-slate-400">{reasons(l)}</p>
+          </li>
+        )))}
+      </ul>
+      <p className="mt-1.5 px-1.5 text-slate-400">Strength is a rule of thumb: longer periods, levels that line up, and levels that have turned price back score higher. By chance, a level would turn price back about half the time.</p>
+    </div>
+  );
+}
+
 const CapLine = ({ word, cap }) => (
   <p className="text-slate-300">
     {word} <b className="tabular-nums text-slate-100">{px(cap.price)}</b>{cap.far !== cap.price ? ` to ${px(cap.far)}` : ""}
@@ -258,7 +292,7 @@ function Read({ read, outlook, shorts, compact, onUseExits }) {
           </p>
           <p>
             <b className="text-slate-100">How caps did:</b>{" "}
-            {past.reached ? `price reached ${past.reached} of ${past.caps}. It turned back at ${past.turned} and broke through ${past.broke}. A coin flip would turn back at about half.` : "price hasn't reached one yet."}
+            {past.reached ? `price reached ${past.reached} of ${past.caps}. It turned back at ${past.turned} and broke through ${past.broke}. A coin flip would turn back at about half.${past.joined.turned + past.joined.broke > 0 ? ` Where different levels met, it turned back ${past.joined.turned} of ${past.joined.turned + past.joined.broke} times.` : ""}` : "price hasn't reached one yet."}
           </p>
           <p className="text-slate-400">Fewer than 30 of either is too few to trust, and past results don't tell you the next one.</p>
         </div>
@@ -268,15 +302,14 @@ function Read({ read, outlook, shorts, compact, onUseExits }) {
 }
 
 /** The words behind the Levels, Fib and Patterns switches. */
-function Extras({ shown, levels, extras, lo, hi, unit, frame, tip }) {
-  const off = shown.levels ? levels.filter((l) => l.price < lo || l.price > hi) : [];
+function Extras({ shown, levels, extras, now, unit, frame, tip }) {
   const fib = shown.fib ? extras?.fib : null;
   const latest = extras?.patterns.at(-1);
   return (
     <div className="mt-1.5 space-y-1.5 text-xs text-slate-300">
       {shown.levels && levels.length > 0 && <p>Levels on {frame}: {tip}.</p>}
-      {off.length > 0 && <p>Off the chart: {off.map((l) => `${l.label} ${px(l.price)}`).join(" · ")}</p>}
       {shown.fib && <p>{fib ? `Fib is set for the ${frame} chart: its last 80 candles. It measures the ${fib.up ? "rise" : "drop"} from ${px(fib.from)} to ${px(fib.to)}. Many traders watch for a pullback to turn between 50% and 61.8%. It doesn't have to.` : `No swing big enough for Fib on the ${frame} chart right now.`}</p>}
+      {((shown.levels && levels.length > 0) || fib) && <Ladder levels={[...(shown.levels ? levels : []), ...(fib?.levels || [])]} now={now} />}
       {shown.patterns && frame !== "Day" && (
         <div className="rounded-lg bg-slate-950 p-2">
           <p>{latest ? <>Latest: <b className="text-slate-100">{latest.name}</b>, {clock(latest.t)}, leans {latest.way}.</> : "No patterns on the candles loaded."}</p>
@@ -414,8 +447,7 @@ export default function TradeChart({ symbol, price, levels = [], fills = [], sta
             {recorded && own ? ` Schwab has no past ${symbol} candles, so this chart only covers the time the app has been reading its price.` : ""}
           </p>
           {hasTools && rows.length > 0 && (
-            <Extras tip={levelsTip(active, futures && own)} frame={FRAMES.find(([id]) => id === active)[1]} shown={shown} levels={data.levels} extras={data.extras} unit={futures ? "points after fees" : "dollars a share"}
-                    lo={Math.min(...rows.map((r) => r.l))} hi={Math.max(...rows.map((r) => r.h))} />
+            <Extras tip={levelsTip(active, futures && own)} frame={FRAMES.find(([id]) => id === active)[1]} shown={shown} levels={data.levels} extras={data.extras} unit={futures ? "points after fees" : "dollars a share"} now={rows[rows.length - 1].c} />
           )}
         </>
       )}

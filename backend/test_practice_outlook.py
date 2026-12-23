@@ -39,8 +39,15 @@ def lv(**kw):
 
 def test_cap_is_the_nearest_cluster_and_names_what_is_there():
     c = po.caps(100, 4, vwap=95, levels=lv(Prev_high=110, Night_high=111.5, Prev_low=80), fib=None, usual=None)
-    assert c["up"] == {"price": 110, "far": 111.5, "room": 10, "names": ["Prev high", "Night high"]}
+    assert c["up"] == {"price": 110, "far": 111.5, "room": 10, "names": ["Prev high", "Night high"],
+                       "kinds": 2}
     assert c["down"]["price"] == 95 and c["down"]["names"] == ["VWAP"]
+
+
+def test_one_high_seen_twice_is_one_level():
+    fib = {"up": True, "from": 80, "to": 110, "levels": []}
+    c = po.caps(100, 4, vwap=None, levels=lv(Night_high=110), fib=fib, usual=None)["up"]
+    assert (c["names"], c["kinds"]) == (["Night high", "Swing high"], 1)
 
 
 def test_no_level_ahead_is_no_cap():
@@ -84,7 +91,7 @@ def test_target_stops_short_of_the_cap_only_when_it_still_pays():
 
 def test_history_counts_a_turn_and_a_break(monkeypatch):
     monkeypatch.setattr(po, "_at", lambda rows, days, atr, i, **k: {
-        "up": {"price": 1045, "far": 1045, "room": 1045 - rows[i]["c"], "names": ["x"]} if rows[i]["c"] < 1044 else None,
+        "up": {"price": 1045, "far": 1045, "room": 1045 - rows[i]["c"], "names": ["x"], "kinds": 2} if rows[i]["c"] < 1044 else None,
         "down": None})
     base = rising(44)
     kw = {**KW, "known": True}
@@ -92,9 +99,9 @@ def test_history_counts_a_turn_and_a_break(monkeypatch):
     def run(*more):
         rows = lines(base + list(more))
         return po.history(rows, now_ms=rows[-1]["t"] + M5, **kw)
-    assert run() == {"caps": 0, "reached": 0, "turned": 0, "broke": 0}
+    assert run() == {"caps": 0, "reached": 0, "turned": 0, "broke": 0, "joined": {"turned": 0, "broke": 0}}
     turn = run(bar(44, 1044, 1044.8), bar(45, 1044.8, 1042))
-    assert (turn["reached"], turn["turned"], turn["broke"]) == (1, 1, 0)
+    assert (turn["reached"], turn["turned"], turn["broke"], turn["joined"]) == (1, 1, 0, {"turned": 1, "broke": 0})
     through = run(bar(44, 1044, 1044.8), bar(45, 1044.8, 1048))
     assert (through["reached"], through["turned"], through["broke"]) == (1, 0, 1)
 

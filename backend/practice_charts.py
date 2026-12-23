@@ -20,6 +20,7 @@ import data_handler
 import practice_outlook
 import practice_patterns
 import practice_signals
+import practice_strength
 import practice_trading as pt
 
 logger = logging.getLogger(__name__)
@@ -161,6 +162,16 @@ def candles(symbol, frame: str = "5") -> dict:
         levels = practice_patterns.daily_levels(rows, today=pt._now().date(), tz=pt.ET)
         extras = {"fib": practice_patterns.fibonacci(rows, practice_signals._atr(rows)[-1] or float("inf")),
                   "patterns": [], "records": []}
+    if rows and extras:
+        # The last candle of the Day view, and the one still forming, are not finished.
+        done = practice_outlook._finished(rows, 1440 if frame == "day" else int(frame), time.time() * 1000)
+        atr, fib, vwap = practice_signals._atr(rows), extras["fib"], rows[-1]["vwap"]
+        spot = [] if vwap is None else [{"label": "VWAP", "price": vwap}]
+        lines = fib["levels"] if fib else []
+        rated = practice_strength.rate(rows, levels, atr=atr, done=done, others=[*lines, *spot])
+        if fib:
+            extras["fib"] = {**fib, "levels": practice_strength.rate(rows, lines, atr=atr, done=done, others=[*levels, *spot])}
+        levels = rated
     return {"symbol": symbol, "frame": frame, "source": source, "read": read,
             "extras": extras, "levels": levels, "outlook": outlook,
             "candles": rows[-MAX_CANDLES:]}
