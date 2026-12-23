@@ -209,6 +209,7 @@ const WITH = { Prev: "yesterday's level", Night: "an overnight level", Open: "th
 const reasons = (l) => [
   !l.grade && "still forming",
   l.held + l.broke > 0 ? `turned price back ${l.held} of ${l.held + l.broke} times` : l.grade && "not tested yet",
+  l.volume && `${l.volume.word} volume for a turn (${l.volume.times.toFixed(1)}× usual)`,
   l.company?.length > 0 && `lines up with ${l.company.map((c) => WITH[c] || c).join(" and ")}`,
 ].filter(Boolean).join(", ");
 
@@ -231,7 +232,7 @@ function Ladder({ levels, now }) {
           </li>
         )))}
       </ul>
-      <p className="mt-1.5 px-1.5 text-slate-400">Strength is a rule of thumb: longer periods, levels that line up, and levels that have turned price back score higher. By chance, a level would turn price back about half the time.</p>
+      <p className="mt-1.5 px-1.5 text-slate-400">Strength is a rule of thumb: longer periods, levels that line up, levels that have turned price back, and heavy volume at those turns score higher. Price usually turns on extra volume, so heavy is at least twice the usual for that time of day, and light is no more than usual. The Day chart compares with the 20 days before. By chance, a level would turn price back about half the time.</p>
     </div>
   );
 }
