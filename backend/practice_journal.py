@@ -155,6 +155,7 @@ GROUPS = (
     ("Checklist", lambda t: UNKNOWN if not t["seen"] else "All four met" if checklist(t["seen"]) else "Not all met"),
     ("Setup", lambda t: t["seen"]["setup"] if t["seen"] else UNKNOWN),
     ("Trend", _said("trend", {"with": "With the trend", "against": "Against the trend", "mixed": "Trend was mixed"})),
+    ("Long vs short", lambda t: "Long" if t["side"] == "long" else "Short"),
     ("Time of day", _time),
     ("Nearest level", _near),
     ("Room to the cap", _said("room", {"tight": "Little room", "ok": "Enough room", "none": "No cap ahead"})),

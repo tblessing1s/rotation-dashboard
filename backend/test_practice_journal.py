@@ -82,18 +82,19 @@ def test_stop_is_named_and_open_trades_are_left_out(market):  # noqa: F811
     assert v["trades"][0]["ended"] == "Stop hit" and v["summary"]["wins"] == 0
 
 
-def row(pnl, seen=None, opened="2026-12-22T10:00:00-05:00"):
-    return {"pnl": pnl, "seen": seen, "opened": opened, "ended": "Stop hit", "symbol": "MES"}
+def row(pnl, seen=None, opened="2026-12-22T10:00:00-05:00", side="long"):
+    return {"pnl": pnl, "side": side, "seen": seen, "opened": opened, "ended": "Stop hit", "symbol": "MES"}
 
 
 def test_summary_groups_and_breakeven():
     good = pj.describe(chart(), "buy", 7000.0, NOW)
-    s = pj.summary([row(30, good), row(-10, good), row(-10), row(0, opened="2026-12-22T19:00:00-05:00")])
+    s = pj.summary([row(30, good), row(-10, good), row(-10, side="short"), row(0, opened="2026-12-22T19:00:00-05:00")])
     assert (s["trades"], s["wins"], s["total"], s["average"]) == (4, 1, 10, 2.5)
     assert s["needed"] == 25.0
     g = {x["title"]: x["rows"] for x in s["groups"]}
     assert g["Checklist"][0] == {"name": "All four met", "trades": 2, "wins": 1, "total": 20, "average": 10.0}
     assert g["Checklist"][-1]["name"] == pj.UNKNOWN
+    assert [(r["name"], r["trades"], r["total"]) for r in g["Long vs short"]] == [("Long", 3, 20), ("Short", 1, -10)]
     assert {r["name"] for r in g["Time of day"]} == {"Morning (9:30–11:30 AM)", "Night (6 PM–3 AM)"}
     assert all(sum(r["trades"] for r in rows) == 4 for rows in g.values())
     assert pj.summary([row(5)])["needed"] is None
