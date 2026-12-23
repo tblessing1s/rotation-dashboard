@@ -206,3 +206,18 @@ def test_put_drift_schwab_does_not_confirm_is_held(store):
     _book([], pos, holdings=[_put("SPCX", 59.5, "2026-12-11")])     # Schwab HAS it: the log is missing it
     rep = position_heal.heal()
     assert rep["healed"] == [] and [d["part"] for d in rep["held"]] == ["short_puts"]
+
+
+def test_share_replay_counts_put_assignments_and_equity_adjustments():
+    """Assigned shares once replayed as 0, so "Rebuild from log" would have wiped them."""
+    import executor
+    state = {"executions": [
+        {"id": "exec_001", "ticker": "EEM", "action": "put_assigned", "strike": 56.0,
+         "shares_received": 300, "cost_basis_per_share": 56.0, "date": "2026-12-19T14:00:00Z"},
+        {"id": "exec_002", "ticker": "EEM", "action": "adjustment", "instrument_type": "OPTION",
+         "quantity_delta": 1, "date": "2026-12-20T14:00:00Z"},
+        {"id": "exec_003", "ticker": "EEM", "action": "adjustment", "instrument_type": "EQUITY",
+         "quantity_delta": -100, "date": "2026-12-21T14:00:00Z"},
+    ]}
+    shares = executor.replay_shares_from_log("EEM", state)
+    assert (shares["count"], shares["cost_basis_per_share"]) == (200, 56.0)

@@ -1872,7 +1872,10 @@ def set_position_legs(ticker: str, legs: list, reason: str | None = None) -> dic
             "short_calls": new_shorts, "leap_legs": new_leaps}
 
 
-_SHARE_ACTIONS = ("buy_shares", "sell_shares", "close_shares_assigned")
+# Everything that moves the share count — the same list index_ledger.owned_shares
+# replays. An EQUITY adjustment counts too (an OPTION one does not).
+_SHARE_ACTIONS = ("buy_shares", "put_assigned", "sell_shares", "close_shares_assigned",
+                  "adjustment")
 
 
 def _replay_shares(execs: list[dict]) -> dict:
@@ -1880,24 +1883,38 @@ def _replay_shares(execs: list[dict]) -> dict:
     weighted-average cost-basis math _buy_shares/_reduce_shares already apply,
     just replayed from scratch in chronological order instead of insertion
     order. ``execs`` must already be filtered to one ticker's buy_shares/
-    sell_shares/close_shares_assigned executions; any other action is ignored."""
+    share-moving executions (_SHARE_ACTIONS); any other action is ignored."""
     count = 0
     cost_basis = None
     records: list[dict] = []
-    for e in sorted(execs, key=lambda e: (str(e.get("date") or ""), str(e.get("id") or ""))):
+    def when(e):
+        if e.get("action") == "put_assigned":
+            return str(e.get("assignment_date") or e.get("date") or "")
+        return str(e.get("date") or "")
+
+    for e in sorted(execs, key=lambda e: (when(e), str(e.get("id") or ""))):
         action = e.get("action")
         if action not in _SHARE_ACTIONS:
             continue
+        if action == "adjustment":
+            if (e.get("instrument_type") or "").upper() == "EQUITY":
+                count = max(count + int(round(float(e.get("quantity_delta") or 0))), 0)
+                if count == 0:
+                    cost_basis = None
+            continue
         qty = int(e.get("qty") or 0)
-        if action == "buy_shares":
-            price = float(e.get("price_per_share") or 0)
+        if action in ("buy_shares", "put_assigned"):
+            if action == "put_assigned":
+                qty = int(e.get("shares_received") or 0)
+            price = float((e.get("cost_basis_per_share") or e.get("strike")
+                           if action == "put_assigned" else e.get("price_per_share")) or 0)
             new_count = count + qty
             if new_count > 0:
                 cost_basis = round(((count * (cost_basis or 0)) + qty * price) / new_count, 4)
             count = new_count
             records.append({
-                "date": str(e.get("date") or "")[:10], "qty": qty,
-                "price": round(price, 4), "source": e.get("source") or "app",
+                "date": when(e)[:10], "qty": qty, "price": round(price, 4),
+                "source": "put_assignment" if action == "put_assigned" else e.get("source") or "app",
                 "execution_id": e.get("id"),
             })
         else:  # sell_shares, close_shares_assigned
@@ -1943,7 +1960,7 @@ def rebuild_shares_from_log(ticker: str, reason: str | None = None) -> dict:
     running count silently nets out wrong, with no error.
 
     This replaces the shares mirror with a full replay of the ticker's
-    buy_shares/sell_shares/close_shares_assigned executions in DATE order —
+    share-moving executions (_SHARE_ACTIONS) in DATE order —
     the one thing an incremental apply() can't do after the fact. Append-only
     audit marker (mirrors set_position_legs/rebuild_position_from_broker);
     derived ledgers recompute (they were never wrong — they already derive
