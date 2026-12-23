@@ -17,6 +17,7 @@ import pandas as pd
 
 import config
 import data_handler
+import practice_patterns
 import practice_signals
 import practice_trading as pt
 
@@ -119,7 +120,7 @@ def add_lines(rows: list[dict], frame: str, futures: bool) -> list[dict]:
 
 
 def candles(symbol, frame: str = "5") -> dict:
-    """{symbol, frame, source, read, candles}. ``symbol`` is a ticker, or MES / MNQ."""
+    """{symbol, frame, source, read, extras, levels, candles}. ``symbol`` is a ticker, or MES / MNQ."""
     if frame not in FRAMES:
         raise ValueError(f"frame must be one of {', '.join(FRAMES)}")
     import practice_futures               # it records into this module
@@ -138,12 +139,16 @@ def candles(symbol, frame: str = "5") -> dict:
         rows = None if config.demo_enabled() else _history(symbol, frame, False)
         rows, source = rows or [], "schwab" if rows else "none"
     rows = add_lines([dict(r) for r in rows], frame, futures)
-    read = None
+    read, extras, levels = None, None, []
     if frame != "day":
         spec = practice_futures.CONTRACTS.get(symbol)
-        read = practice_signals.read(
-            rows, minutes=int(frame), futures=futures, tz=pt.ET, now_ms=time.time() * 1000,
-            tick=spec["tick"] if spec else 0.01,
-            cost=2 * practice_futures.FEE / spec["point_value"] if spec else 0.0)
+        about = {"minutes": int(frame), "futures": futures, "tz": pt.ET, "now_ms": time.time() * 1000,
+                 "tick": spec["tick"] if spec else 0.01,
+                 "cost": 2 * practice_futures.FEE / spec["point_value"] if spec else 0.0}
+        read = practice_signals.read(rows, **about)
+        extras = practice_patterns.read(rows, **about)
+        if source == "schwab":            # a recording has gaps, so its highs and lows aren't the day's
+            levels = practice_patterns.levels(rows, minutes=int(frame), futures=futures, tz=pt.ET)
     return {"symbol": symbol, "frame": frame, "source": source, "read": read,
+            "extras": extras, "levels": levels,
             "candles": rows[-MAX_CANDLES:]}

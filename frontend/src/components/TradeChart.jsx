@@ -1,7 +1,7 @@
 import React from "react";
 import { api } from "../api.js";
 import { useApi } from "./ui.jsx";
-import { candleAt, priceRange, priceTicks, withLivePrice } from "../tradeChart.js";
+import { buyShare, candleAt, priceRange, priceTicks, spread, withLivePrice } from "../tradeChart.js";
 
 // Candles for the Day Trader game (backend/practice_charts.py), with the player's own
 // entry, stop, target and trades drawn on. Up candles are HOLLOW and down candles
@@ -14,14 +14,17 @@ const LINES = [
   { id: "ema20", label: "EMA 20", color: "#d55181", dash: "2 3", tip: "Average of about the last 20 candles" },
 ];
 const FRAMES = [["1", "1m"], ["5", "5m"], ["15", "15m"], ["day", "Day"]];
-const FRAME_KEY = "cfm-daytrader-frame";
+const FRAME_KEY = "cfm-daytrader-frame", SHOWN_KEY = "cfm-daytrader-shown";
+const SHOWN = { vwap: true, ema9: true, ema20: true, signals: true, levels: true, fib: false, patterns: false };
 const ZOOMS = [16, 11, 7.5, 5, 3.5];   // px per candle: a wider chart shows more of them
-const MIN_H = 300, VOL_H = 40, PAD_T = 8, PAD_B = 18, AXIS_W = 58;
+const MIN_H = 300, INFO_H = 52, VOL_H = 52, PAD_T = 8, PAD_B = 18, AXIS_W = 58;
 
 const px = (n) => n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const clock = (t) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 const dayOf = (t) => new Date(t).toLocaleDateString([], { month: "short", day: "numeric" });
 const readFrame = () => { try { return localStorage.getItem(FRAME_KEY) || "5"; } catch { return "5"; } };
+
+const readShown = () => { try { return { ...SHOWN, ...JSON.parse(localStorage.getItem(SHOWN_KEY)) }; } catch { return SHOWN; } };
 
 function useSize() {
   const [size, setSize] = React.useState([0, 0]);
@@ -42,7 +45,7 @@ const Chip = ({ on, children, ...p }) => (
           className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold ${on ? "bg-slate-700 text-slate-100" : "bg-slate-950 text-slate-400"}`}>{children}</button>
 );
 
-function Plot({ rows, daily, shown, levels, fills, signals, live, label, width, height: H }) {
+function Plot({ rows, daily, shown, levels, marks, patterns, fills, signals, live, label, width, height: H }) {
   const [at, setAt] = React.useState(null);           // the inspected candle's time
   const plotW = Math.max(0, width - AXIS_W);
   const slot = plotW / rows.length;
@@ -58,6 +61,9 @@ function Plot({ rows, daily, shown, levels, fills, signals, live, label, width, 
   const stamp = (r) => (daily ? dayOf(r.t) : `${dayOf(r.t)}, ${clock(r.t)}`);
   const visible = levels.filter((l) => l.price != null && l.price > lo && l.price < hi);
   const last = rows[rows.length - 1];
+  const drawn = marks.filter((m) => m.price > lo && m.price < hi);
+  const markY = spread(drawn.map((m) => y(m.price) - 4), 11);
+  const seenPattern = patterns.find((p) => p.t === seen.t);
 
   // Time labels: about one per 80px; a new day shows its date.
   const every = Math.max(1, Math.ceil(80 / slot));
@@ -88,13 +94,15 @@ function Plot({ rows, daily, shown, levels, fills, signals, live, label, width, 
 
   return (
     <div className="absolute inset-0 flex flex-col">
-      <div className="mb-1 h-8 shrink-0 overflow-hidden text-[11px] tabular-nums text-slate-400">
+      <div className="mb-1 h-12 shrink-0 overflow-hidden text-[11px] tabular-nums text-slate-400">
         <span className="text-slate-300">{stamp(seen)}</span>{" "}
         open <b className="text-slate-100">{px(seen.o)}</b> high <b className="text-slate-100">{px(seen.h)}</b>{" "}
         low <b className="text-slate-100">{px(seen.l)}</b> close <b className="text-slate-100">{px(seen.c)}</b>
         {LINES.filter((l) => shown[l.id] && seen[l.id] != null).map((l) => (
           <span key={l.id}> · {l.label} <b className="text-slate-100">{px(seen[l.id])}</b></span>
         ))}
+        {seen.v > 0 && <span> · volume <b className="text-slate-100">{Math.round(seen.v).toLocaleString()}</b>, about <b className="text-slate-100">{Math.round(buyShare(seen) * 100)}%</b> buyers</span>}
+        {seenPattern && <b className="text-slate-100"> · {seenPattern.name}</b>}
       </div>
       <div>
         {width > 0 && (
@@ -121,13 +129,30 @@ function Plot({ rows, daily, shown, levels, fills, signals, live, label, width, 
                 <g key={r.t}>
                   <line x1={x(i)} x2={x(i)} y1={y(r.h)} y2={y(r.l)} stroke={color} />
                   <rect x={x(i) - body / 2} y={top} width={body} height={h} stroke={color} fill={up ? SURFACE : color} />
-                  {vh > 0 && <rect x={x(i) - body / 2} y={H - PAD_B - vh} width={body} height={vh} fill="#475569" />}
+                  {vh > 0 && <rect x={x(i) - body / 2} y={H - PAD_B - vh} width={body} height={vh} stroke={buyShare(r) >= 0.5 ? UP : DOWN} fill={buyShare(r) >= 0.5 ? SURFACE : DOWN} />}
                 </g>
               );
             })}
             {LINES.filter((l) => shown[l.id]).map((l) => (
               <path key={l.id} d={path(l.id)} fill="none" stroke={l.color} strokeWidth="2" strokeDasharray={l.dash} strokeLinejoin="round" />
             ))}
+            {drawn.map((m, k) => (
+              <g key={m.label}>
+                <line x1={0} x2={plotW} y1={y(m.price)} y2={y(m.price)} stroke={m.color} strokeDasharray={m.dash} />
+                <text x={plotW - 4} y={markY[k]} fontSize="10" fill={m.color} stroke={SURFACE} strokeWidth="3" paintOrder="stroke" textAnchor="end">{m.label}</text>
+              </g>
+            ))}
+            {patterns.map((p) => {
+              const i = rows.findIndex((r) => r.t === p.t);
+              if (i < 0) return null;
+              const up = p.way === "up";
+              const yy = up ? Math.min(bottom - 2, y(rows[i].l) + 32) : Math.max(PAD_T + 8, y(rows[i].h) - 26);
+              return (
+                <text key={p.t} x={x(i)} y={yy} fontSize="10" fontWeight="800" fill="#fde68a" stroke={SURFACE} strokeWidth="3" paintOrder="stroke" textAnchor="middle">
+                  {p.code}<title>{p.name}, leans {p.way}</title>
+                </text>
+              );
+            })}
             {visible.map((l) => (
               <g key={l.label}>
                 <line x1={0} x2={plotW} y1={y(l.price)} y2={y(l.price)} stroke="#e2e8f0" strokeDasharray={l.dash} />
@@ -212,6 +237,38 @@ function Read({ read, shorts, compact, onUseExits }) {
   );
 }
 
+/** The words behind the Levels, Fib and Patterns switches. */
+function Extras({ shown, levels, extras, lo, hi, unit }) {
+  const off = shown.levels ? levels.filter((l) => l.price < lo || l.price > hi) : [];
+  const fib = shown.fib ? extras?.fib : null;
+  const latest = extras?.patterns.at(-1);
+  return (
+    <div className="mt-1.5 space-y-1.5 text-xs text-slate-300">
+      {off.length > 0 && <p>Off the chart: {off.map((l) => `${l.label} ${px(l.price)}`).join(" · ")}</p>}
+      {shown.fib && <p>{fib ? `Fib measures the ${fib.up ? "rise" : "drop"} from ${px(fib.from)} to ${px(fib.to)}. Many traders watch for a pullback to turn between 50% and 61.8%. It doesn't have to.` : "No swing big enough for Fib right now."}</p>}
+      {shown.patterns && (
+        <div className="rounded-lg bg-slate-950 p-2">
+          <p>{latest ? <>Latest: <b className="text-slate-100">{latest.name}</b>, {clock(latest.t)}, leans {latest.way}.</> : "No patterns on the candles loaded."}</p>
+          {extras?.records.length > 0 && (
+            <>
+              <table className="mt-1.5 w-full tabular-nums">
+                <thead><tr className="text-left text-slate-400"><th className="font-normal">On these candles</th><th className="text-right font-normal">Seen</th><th className="text-right font-normal">Hit target</th><th className="text-right font-normal">Average</th></tr></thead>
+                <tbody>
+                  {extras.records.map((r) => (
+                    <tr key={r.name}><td><b className="text-amber-200">{r.code}</b> {r.name}</td><td className="text-right">{r.trades}</td><td className="text-right">{r.targets}</td>
+                      <td className="text-right">{r.average >= 0 ? "+" : "−"}{px(Math.abs(r.average))}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="mt-1.5 text-slate-400">Average is {unit}, with a target twice the stop. Under 30 is too few to trust.</p>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** ``price`` is the live quote (null when it isn't live), ``levels`` [{label, price, dash}],
  *  ``fills`` [{side, price, at}]. ``standIn`` is the fund offered while a futures
  *  chart is still being recorded. ``controls`` are the trade buttons shown under the
@@ -219,7 +276,7 @@ function Read({ read, shorts, compact, onUseExits }) {
 export default function TradeChart({ symbol, price, levels = [], fills = [], standIn = null, controls = null, onUseExits = null }) {
   const [frame, setFrameState] = React.useState(readFrame);
   const [zoom, setZoom] = React.useState(2);
-  const [shown, setShown] = React.useState({ vwap: true, ema9: true, ema20: true, signals: true });
+  const [shown, setShown] = React.useState(readShown);
   const [useStandIn, setUseStandIn] = React.useState(false);
   const [table, setTable] = React.useState(false);
   const [full, setFull] = React.useState(false);
@@ -250,7 +307,15 @@ export default function TradeChart({ symbol, price, levels = [], fills = [], sta
   const recorded = ready && data.source === "recorded";
   const hasRead = ready && !daily && all.length > 0;
   const lines = LINES.filter((l) => !(l.id === "vwap" && (daily || (recorded && own))));
-  const toggle = (id) => setShown((s) => ({ ...s, [id]: !s[id] }));
+  const toggle = (id) => {
+    const next = { ...shown, [id]: !shown[id] };
+    setShown(next);
+    try { localStorage.setItem(SHOWN_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+  };
+  const marks = !hasRead ? [] : [
+    ...(shown.levels ? data.levels.map((l) => ({ ...l, color: "#cbd5e1", dash: "1 3" })) : []),
+    ...(shown.fib && data.extras?.fib ? data.extras.fib.levels.map((l) => ({ ...l, color: "#a78bfa", dash: "8 4" })) : []),
+  ];
 
   return (
     <div className={full ? "fixed inset-0 z-[60] flex flex-col px-2 sideways:flex-row sideways:gap-3" : "-mx-2 mb-3 rounded-xl border border-white/10 p-2"}
@@ -269,9 +334,10 @@ export default function TradeChart({ symbol, price, levels = [], fills = [], sta
       {!own && <p className="mb-1 text-xs text-amber-200">Showing {sym}, not {symbol}. It moves the same way, but the price levels are different.</p>}
       {hasRead && <Read read={data.read} shorts={futures && own} compact={full} onUseExits={own && data.read ? onUseExits : null} />}
 
-      <div ref={ref} className={`relative ${full ? "min-h-0 flex-1" : ""}`} style={full ? undefined : { height: `clamp(${MIN_H + 36}px, 56vh, 620px)` }}>
+      <div ref={ref} className={`relative ${full ? "min-h-0 flex-1" : ""}`} style={full ? undefined : { height: `clamp(${MIN_H + INFO_H}px, 56vh, 620px)` }}>
         {rows.length > 0 && width > 0 ? (
-          <Plot rows={rows} daily={daily} shown={shown} live={own && price != null} width={width} height={Math.max(140, boxH - 36)}
+          <Plot rows={rows} daily={daily} shown={shown} live={own && price != null} width={width} height={Math.max(140, boxH - INFO_H)}
+                marks={marks} patterns={shown.patterns && hasRead ? data.extras?.patterns || [] : []}
                 levels={own ? levels : []} fills={own && !daily ? fills.map((f) => ({ ...f, ms: Date.parse(f.at) })) : []}
                 signals={shown.signals && hasRead ? data.read?.signals || [] : []}
                 label={`${sym} candles, ${rows.length} shown, last price ${px(rows[rows.length - 1].c)}`} />
@@ -297,13 +363,21 @@ export default function TradeChart({ symbol, price, levels = [], fills = [], sta
               </Chip>
             ))}
             {!daily && <Chip on={shown.signals} title="Pullback entries in the trend's direction" onClick={() => toggle("signals")}>Entries</Chip>}
+            {hasRead && data.levels.length > 0 && <Chip on={shown.levels} title="Yesterday's and the overnight high and low" onClick={() => toggle("levels")}>Levels</Chip>}
+            {!daily && <Chip on={shown.fib} title="How far price has pulled back along the last big swing" onClick={() => toggle("fib")}>Fib</Chip>}
+            {!daily && <Chip on={shown.patterns} title="Candle and double top / bottom patterns" onClick={() => toggle("patterns")}>Patterns</Chip>}
             {rows.length > 0 && <Chip on={table} onClick={() => setTable(!table)}>Table</Chip>}
             {futures && (recorded || !own) && <Chip on={!own} onClick={() => setUseStandIn(!useStandIn)}>{own ? `Show ${standIn} instead` : `Back to ${symbol}`}</Chip>}
           </div>
           <p className="mt-1.5 text-[11px] text-slate-400">
             Hollow candle = price rose, solid = fell. ▲ your buys, ▼ your sells.
+            {rows.some((r) => r.v) ? " Volume bars: hollow = buyers likely led, solid = sellers. That's estimated from where each candle closed." : ""}
             {recorded && own ? ` Schwab has no past ${symbol} candles, so this chart only covers the time the app has been reading its price.` : ""}
           </p>
+          {hasRead && rows.length > 0 && (
+            <Extras shown={shown} levels={data.levels} extras={data.extras} unit={futures ? "points after fees" : "dollars a share"}
+                    lo={Math.min(...rows.map((r) => r.l))} hi={Math.max(...rows.map((r) => r.h))} />
+          )}
         </>
       )}
       {table && !full && rows.length > 0 && (

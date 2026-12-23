@@ -27,6 +27,20 @@ export function priceRange(candles, levels = []) {
   return [lo - pad, hi + pad];
 }
 
+/** Roughly how much of a candle's volume was buying, from where it closed between its
+ *  low and high. An estimate: candles don't say who started each trade. */
+export function buyShare({ h, l, c }) {
+  return h > l ? (c - l) / (h - l) : 0.5;
+}
+
+/** Label heights kept at least ``gap`` apart, in the order given. */
+export function spread(ys, gap) {
+  const order = ys.map((_, i) => i).sort((a, b) => ys[a] - ys[b]);
+  const out = [...ys];
+  for (let k = 1; k < order.length; k++) out[order[k]] = Math.max(out[order[k]], out[order[k - 1]] + gap);
+  return out;
+}
+
 /** Round axis values inside [lo, hi]. */
 export function priceTicks(lo, hi, count = 5) {
   const raw = (hi - lo) / count;
