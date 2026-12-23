@@ -448,6 +448,17 @@ export default function FreedomGame({ onOpenTicket, onAction, onNavigate, onOpen
     window.addEventListener("cfm-game-scene", onScene);
     return () => window.removeEventListener("cfm-game-scene", onScene);
   }, []);
+  // Keep the board fresh. An auto-roll (or any fill the server books on its own)
+  // happens with no click here, and this screen only read the book when it opened.
+  // So re-read every minute while it's visible, and the moment you come back to it.
+  React.useEffect(() => {
+    let last = Date.now();
+    const refresh = () => { last = Date.now(); reload(); };
+    const tick = setInterval(() => { if (document.visibilityState === "visible") refresh(); }, 60000);
+    const onVisible = () => { if (document.visibilityState === "visible" && Date.now() - last > 20000) refresh(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { clearInterval(tick); document.removeEventListener("visibilitychange", onVisible); };
+  }, [reload]);
   if (loading && !data) return <Loading label="Setting up the board…" />;
   if (error && !data) return <ErrorState error={error} onRetry={reload} />;
   const g = data;
