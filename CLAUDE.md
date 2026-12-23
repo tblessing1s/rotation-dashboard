@@ -284,7 +284,9 @@ Match the surrounding style; don't introduce a linter unless asked.
   (`CFM_PRACTICE_WATCH=0` disables it). Charts (`practice_charts.py`, `TradeChart.jsx`):
   Schwab minute candles / daily bars, EMA 9/20 + session VWAP, and `practice_signals.py`'s
   read of them (direction, pullback entries, ATR stop/target, a replay of past entries —
-  display only, finished candles only); futures fall back to candles
+  display only, finished candles only) plus `practice_patterns.py` (prior-day / overnight
+  levels, Fibonacci, candle and double-top patterns, same rules); buyer / seller volume is an
+  ESTIMATE from where each candle closed (`buyShare`); futures fall back to candles
   recorded in memory from the game's own quotes when Schwab has no futures history.
   LIVE PRICES (`practice_stream.py`): one read-only WebSocket to Schwab's streamer, open
   only while a screen or the futures watcher wants a symbol, pushed to the browser as

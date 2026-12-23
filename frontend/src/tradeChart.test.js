@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { candleAt, priceRange, priceTicks, withLivePrice } from "./tradeChart.js";
+import { buyShare, spread, candleAt, priceRange, priceTicks, withLivePrice } from "./tradeChart.js";
 
 const c = (t, o, h, l, cl) => ({ t, o, h, l, c: cl, v: 10 });
 const M = 60000;
@@ -36,5 +36,15 @@ describe("tradeChart", () => {
   it("finds the candle a trade belongs to", () => {
     const rows = [c(100, 1, 1, 1, 1), c(200, 1, 1, 1, 1)];
     expect([candleAt(rows, 50), candleAt(rows, 150), candleAt(rows, 999)]).toEqual([-1, 0, 1]);
+  });
+});
+
+describe("buyShare and spread", () => {
+  it("reads buying from where the candle closed", () => {
+    expect(buyShare({ h: 10, l: 0, c: 8 })).toBe(0.8);
+    expect(buyShare({ h: 5, l: 5, c: 5 })).toBe(0.5);
+  });
+  it("keeps labels apart without reordering them", () => {
+    expect(spread([50, 10, 12], 11)).toEqual([50, 10, 21]);
   });
 });
