@@ -29,8 +29,8 @@ def series(*closes, start=None):
     return [bar(start + i * M5, closes[max(0, i - 1)], c) for i, c in enumerate(closes)]
 
 
-def lv(rows, futures=True):
-    return {x["label"]: x["price"] for x in pp.levels(rows, minutes=5, futures=futures, tz=pt.ET)}
+def lv(rows, futures=True, minutes=5):
+    return {x["label"]: x["price"] for x in pp.levels(rows, minutes=minutes, futures=futures, tz=pt.ET)}
 
 
 def found(rows):
@@ -45,7 +45,7 @@ def test_levels_use_regular_hours_and_the_night():
             + span(ms(21, 16), ms(21, 17), 130) + span(ms(21, 18), ms(22, 9, 30), 110)
             + span(ms(22, 9, 30), ms(22, 11), 150))
     assert lv(rows) == {"Prev high": 100.5, "Prev low": 99.5, "Prev close": 100,
-                        "Night high": 110.5, "Night low": 109.5}
+                        "Night high": 110.5, "Night low": 109.5, "Open high": 150.5, "Open low": 149.5}
 
 
 def test_levels_after_6pm_belong_to_the_next_day():
@@ -60,7 +60,45 @@ def test_levels_need_the_whole_period():
 
 def test_shares_have_no_night_and_skip_the_weekend():
     rows = span(ms(18, 9, 30), ms(18, 16), 100) + span(ms(21, 9, 30), ms(21, 10), 120)
-    assert lv(rows, futures=False) == {"Prev high": 100.5, "Prev low": 99.5, "Prev close": 100}
+    assert lv(rows, futures=False) == {"Prev high": 100.5, "Prev low": 99.5, "Prev close": 100,
+                                       "Open high": 120.5, "Open low": 119.5}
+
+
+def test_opening_range_waits_until_it_is_over_and_is_not_on_15m():
+    early = span(ms(21, 18), ms(22, 9, 30), 110) + span(ms(22, 9, 30), ms(22, 9, 45), 115)
+    assert "Open high" not in lv(early)
+    rows = early + span(ms(22, 9, 45), ms(22, 10, 30), 140)
+    assert (lv(rows)["Open high"], lv(rows)["Open low"]) == (115.5, 114.5)
+    assert "Open high" not in lv(rows, minutes=15)
+    assert "Open high" not in lv(rows[-8:])             # the open isn't loaded
+
+
+def test_last_week_is_on_15m_and_needs_the_whole_week():
+    week = (span(ms(13, 18), ms(14, 12), 200) + span(ms(18, 10), ms(18, 12), 210)      # Sun night – Fri
+            + span(ms(20, 18), ms(21, 12), 100))
+    assert "Last week high" not in lv(week, minutes=15)
+    rows = span(ms(11, 10), ms(11, 11), 300) + week
+    out = lv(rows, minutes=15)
+    assert (out["Last week high"], out["Last week low"]) == (210.5, 199.5)
+    assert "Last week high" not in lv(rows)
+
+
+def test_daily_levels():
+    from datetime import date
+    start = datetime(2025, 12, 1, 12, tzinfo=pt.ET)
+    rows = []
+    for k in range(388):
+        d = start + timedelta(days=k)
+        if d.weekday() < 5:
+            rows.append(bar(int(d.timestamp() * 1000), k, k))
+    at = {datetime.fromtimestamp(r["t"] / 1000, pt.ET).date(): r["c"] for r in rows}
+    today = date(2026, 12, 23)                          # a Wednesday
+    out = {x["label"]: x["price"] for x in pp.daily_levels(rows, today=today, tz=pt.ET)}
+    assert out["Last week high"] == at[date(2026, 12, 18)] + .5 and out["Last week low"] == at[date(2026, 12, 14)] - .5
+    assert out["Last month high"] == at[date(2026, 11, 30)] + .5 and out["Last month low"] == at[date(2026, 11, 2)] - .5
+    assert out["52-week low"] == rows[-252]["l"]
+    assert "52-week high" not in {x["label"] for x in pp.daily_levels(rows[-100:], today=today, tz=pt.ET)}
+    assert pp.daily_levels([], today=today, tz=pt.ET) == []
 
 
 def test_fibonacci_both_ways_and_none_when_flat():
@@ -131,3 +169,12 @@ def test_recorded_futures_get_no_levels(monkeypatch):
     monkeypatch.setattr(pc, "_history", lambda *a: rows)
     out = pc.candles("MES", "5")
     assert len(out["levels"]) == 5 and "fib" in out["extras"]
+
+
+def test_day_view_gets_its_own_levels_and_fib(monkeypatch):
+    end = pt._now().replace(hour=12, minute=0, second=0, microsecond=0)
+    rows = [bar(int((end - timedelta(days=300 - k)).timestamp() * 1000), 100 + k, 101 + k) for k in range(300)]
+    monkeypatch.setattr(pc, "_daily", lambda s: rows)
+    out = pc.candles("SPY", "day")
+    assert {"Last week high", "Last month low", "52-week high"} <= {x["label"] for x in out["levels"]}
+    assert out["extras"]["fib"]["up"] and out["read"] is None and out["outlook"] is None
