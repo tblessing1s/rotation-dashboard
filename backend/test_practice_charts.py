@@ -115,7 +115,7 @@ def test_day_view_and_no_history(feed, monkeypatch):
     r = pc.candles("SPY", "day")
     assert r["source"] == "daily" and r["candles"][1]["vwap"] is None
     assert datetime.fromtimestamp(r["candles"][1]["t"] / 1000, pt.ET).day == 22
-    assert pc.candles("SPY", "1") == {"symbol": "SPY", "frame": "1", "source": "none", "candles": []}
+    assert pc.candles("SPY", "1") == {"symbol": "SPY", "frame": "1", "source": "none", "read": None, "candles": []}
 
 
 def test_bad_requests(feed):
