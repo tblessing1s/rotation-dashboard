@@ -168,9 +168,10 @@ def candles(symbol, frame: str = "5") -> dict:
         atr, fib, vwap = practice_signals._atr(rows), extras["fib"], rows[-1]["vwap"]
         spot = [] if vwap is None else [{"label": "VWAP", "price": vwap}]
         lines = fib["levels"] if fib else []
-        rated = practice_strength.rate(rows, levels, atr=atr, done=done, others=[*lines, *spot])
+        about = {"atr": atr, "done": done, "ratio": practice_strength.volume_ratio(rows, done, daily=frame == "day", tz=pt.ET)}
+        rated = practice_strength.rate(rows, levels, others=[*lines, *spot], **about)
         if fib:
-            extras["fib"] = {**fib, "levels": practice_strength.rate(rows, lines, atr=atr, done=done, others=[*levels, *spot])}
+            extras["fib"] = {**fib, "levels": practice_strength.rate(rows, lines, others=[*levels, *spot], **about)}
         levels = rated
     return {"symbol": symbol, "frame": frame, "source": source, "read": read,
             "extras": extras, "levels": levels, "outlook": outlook,

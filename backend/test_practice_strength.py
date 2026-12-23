@@ -1,6 +1,8 @@
 """How strong a Day Trader level is: its record, its company, its period."""
 from __future__ import annotations
 
+from datetime import timezone
+
 import pytest
 
 import practice_strength as ps
@@ -67,3 +69,55 @@ def test_the_same_high_seen_twice_is_not_company():
 def test_a_level_still_forming_is_not_graded():
     assert grade("Night high", since=None)["grade"] is None
     assert ps.rate([], [], atr=[], done=0, others=[]) == []
+
+
+T0 = 1_790_000_000_000
+
+
+def vbar(i, c, v, step=60_000, **kw):
+    return {**bar(i, c, **kw), "t": T0 + i * step, "v": v}
+
+
+def test_usual_volume_is_for_the_same_time_of_day():
+    day = 86_400_000
+    # Busy at one hour, quiet six hours later, on twelve days.
+    rows = [{**vbar(0, 50, v), "t": T0 + d * day + h * 3_600_000} for d in range(12) for h, v in ((0, 1000), (6, 100))]
+    rows[-1]["v"] = 200
+    ratio = ps.volume_ratio(rows, len(rows), daily=False, tz=timezone.utc)
+    assert (ratio(len(rows) - 2), ratio(len(rows) - 1)) == (1, 2)
+
+
+def test_too_little_or_no_volume_is_unknown():
+    rows = [vbar(i, 50, 100) for i in range(10)]
+    assert ps.volume_ratio(rows, 10, daily=False, tz=timezone.utc)(0) is None      # nine others
+    rows = [{**r, "v": None} for r in rows] * 3
+    assert ps.volume_ratio(rows, 30, daily=False, tz=timezone.utc)(0) is None
+
+
+def test_the_day_chart_compares_with_the_days_before_only():
+    rows = [vbar(i, 50, 100, 86_400_000) for i in range(20)] + [vbar(20 + i, 50, 900, 86_400_000) for i in range(5)]
+    assert ps.volume_ratio(rows, 25, daily=True, tz=timezone.utc)(20) == 9
+
+
+def vgrade(label, closes, volumes, since=-1):
+    rows = [vbar(i, 60, 100) for i in range(12)] + [vbar(12 + i, c, v) for i, (c, v) in enumerate(zip(closes, volumes))]
+    level = {"label": label, "price": 50, "since": since if since < 0 else rows[since]["t"]}
+    return ps.rate(rows, [level], atr=[1.0] * len(rows), done=len(rows), others=[],
+                   ratio=ps.volume_ratio(rows, len(rows), daily=False, tz=timezone.utc))[0]
+
+
+@pytest.mark.parametrize("v,word,expected", [(300, "heavy", "strong"), (150, "normal", "medium"), (50, "light", "weak")])
+def test_volume_when_it_held_moves_the_grade(v, word, expected):
+    g = vgrade("Night low", (52, 50, 51.5), (100, v, 100))
+    assert (g["held"], g["broke"], g["grade"]) == (1, 0, expected)
+    assert g["volume"] == {"times": v / 100, "word": word}
+
+
+def test_volume_on_a_break_is_not_strength():
+    g = vgrade("Prev close", (52, 50, 48.5), (100, 900, 900))
+    assert (g["broke"], g["volume"]) == (1, None)
+
+
+def test_the_candle_that_made_the_level_counts():
+    g = vgrade("Prev low", (50.2, 60), (300, 100), since=12)       # its low is 50.0
+    assert (g["held"], g["volume"], g["grade"]) == (0, {"times": 3, "word": "heavy"}, "strong")
