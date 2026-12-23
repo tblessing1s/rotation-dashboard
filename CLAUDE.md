@@ -278,7 +278,7 @@ Match the surrounding style; don't introduce a linter unless asked.
   (`backend/daytrade/`). One file per account under `DATA_DIR/practice_trading/`; cash,
   positions and P/L derive from its trade list. Buys fill at the ask, sales at the bid,
   only on a live quote in market hours (demo mode any time). Micro futures
-  (`practice_futures.py`, MES / MNQ) share the same file and cash: quarterly contract
+  (`practice_futures.py`, MES / MNQ / M2K / MYM) share the same file and cash: quarterly contract
   symbols (`/MESH27`), $2.25 a side, stops / targets / margin and roll-day closes checked
   on each poll and by a watcher thread that runs only while a position is open
   (`CFM_PRACTICE_WATCH=0` disables it). Charts (`practice_charts.py`, `TradeChart.jsx`):

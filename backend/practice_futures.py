@@ -1,4 +1,4 @@
-"""Play-money micro futures (MES, MNQ) for the Day Trader game.
+"""Play-money micro futures (MES, MNQ, M2K, MYM) for the Day Trader game.
 
 Same rules as practice_trading.py, whose saved game this extends: ZERO AUTHORITY,
 quotes are only READ, and there is no route to a real order. Fills live in the
@@ -34,10 +34,13 @@ import practice_trading as pt
 
 logger = logging.getLogger(__name__)
 
+# Only contracts on the quarterly index calendar (``_MONTHS``, ``_roll_day``) belong here.
 # margin_pct approximates a broker's deposit as a share of the contract's value.
 CONTRACTS = {
     "MES": {"name": "S&P 500", "point_value": 5.0, "tick": 0.25, "margin_pct": 0.08, "stop": 5, "target": 5},
     "MNQ": {"name": "Nasdaq 100", "point_value": 2.0, "tick": 0.25, "margin_pct": 0.10, "stop": 20, "target": 20},
+    "M2K": {"name": "Russell 2000", "point_value": 5.0, "tick": 0.1, "margin_pct": 0.10, "stop": 4, "target": 4},
+    "MYM": {"name": "Dow", "point_value": 0.5, "tick": 1.0, "margin_pct": 0.08, "stop": 40, "target": 40},
 }
 FEE = 2.25                       # per contract, per side
 MAX_CONTRACTS = 100
@@ -252,7 +255,7 @@ def _points(raw, tick: float, label: str) -> float | None:
         raise ValueError(f"{label} must be a number of points") from None
     if not (math.isfinite(value) and value >= tick):
         raise ValueError(f"{label} must be at least {tick} points")
-    return round(value / tick) * tick
+    return round(round(value / tick) * tick, 4)
 
 
 def order(side: str, root: str, qty, stop_points=None, target_points=None,

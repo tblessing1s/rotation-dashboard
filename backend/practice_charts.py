@@ -122,7 +122,7 @@ def add_lines(rows: list[dict], frame: str, futures: bool) -> list[dict]:
 
 
 def candles(symbol, frame: str = "5") -> dict:
-    """{symbol, frame, source, read, extras, levels, outlook, candles}. ``symbol`` is a ticker, or MES / MNQ."""
+    """{symbol, frame, source, read, extras, levels, outlook, candles}. ``symbol`` is a ticker, or a micro future like MES."""
     if frame not in FRAMES:
         raise ValueError(f"frame must be one of {', '.join(FRAMES)}")
     import practice_futures               # it records into this module

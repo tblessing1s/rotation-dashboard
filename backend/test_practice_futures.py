@@ -190,3 +190,19 @@ def test_reset_archives_a_futures_only_game(market):
     pf.order("buy", "MES", 1)
     pt.reset()
     assert pf.view()["positions"] == [] and pt.view()["past_games"] == 1
+
+
+@pytest.mark.parametrize("root,contract,move,tick,made", [("M2K", "/M2KH27", 4.0, 0.1, 20.0), ("MYM", "/MYMH27", 40.0, 1.0, 20.0)])
+def test_russell_and_dow(market, root, contract, move, tick, made):
+    assert pf.front_contract(root, date(2026, 12, 22)) == contract and pf.current_contract(root) == contract
+    market.set(2500.0, contract=contract, half=tick)
+    pf.order("buy", root, 1, stop_points=move, target_points=move)
+    p = pf.view()["positions"][0]
+    assert (p["root"], p["stop"], p["target"]) == (root, pytest.approx(2500 + tick - move), pytest.approx(2500 + tick + move))
+    market.set(2500 + move + 5 * tick, contract=contract, half=tick)
+    f = pf.view()["fills"][0]
+    assert (f["reason"], f["pnl"]) == ("target", made - 2 * pf.FEE)
+
+
+def test_points_snap_cleanly_to_a_tenth():
+    assert pf._points("4.3", 0.1, "stop") == 4.3

@@ -11,7 +11,7 @@ import { Box, Figure, LiveBadge, gain, newId, tone, usd, when } from "./Practice
 const POLL_MS = 2000;
 const pts = (n) => (n == null ? "—" : n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const plural = (n) => `${n} contract${n === 1 ? "" : "s"}`;
-const STAND_IN = { MES: "SPY", MNQ: "QQQ" }; // same index, as a fund
+const STAND_IN = { MES: "SPY", MNQ: "QQQ", M2K: "IWM", MYM: "DIA" }; // same index, as a fund
 const WHY = { stop: "stop hit", target: "target hit", margin: "closed: deposit too low", roll: "closed: contract month ending" };
 
 // The last poll with streamed prices laid over it, so P/L moves with the market.
@@ -39,8 +39,8 @@ function Field({ label, value, onChange, note }) {
 export default function PracticeFutures() {
   const visible = useVisible();
   const { data: polled, error, loading, reload } = useApi(() => api.practiceFutures(), [], visible ? POLL_MS : null);
-  // Kept on both contracts, so both charts keep recording while the tab is open.
-  const stream = useLivePrices(["MES", "MNQ"], reload);
+  // Kept on every contract, so all the charts keep recording while the tab is open.
+  const stream = useLivePrices(Object.keys(STAND_IN), reload);
   const d = React.useMemo(() => withStream(polled, stream.quotes), [polled, stream.quotes]);
   const [root, setRoot] = React.useState("MES");
   const [qty, setQty] = React.useState("1");
@@ -144,12 +144,12 @@ export default function PracticeFutures() {
       ))}
 
       <Box title="Trade" right={<LiveBadge on={stream.live} />}>
-        <div className="mb-3 grid grid-cols-2 gap-2">
+        <div className="mb-3 grid grid-cols-4 gap-1.5">
           {d.contracts.map((x) => (
             <button key={x.root} type="button" onClick={() => { setRoot(x.root); setNote(null); }} aria-pressed={x.root === root}
-                    className={`rounded-xl p-2 text-left ${x.root === root ? "bg-sky-500/25" : "bg-slate-800"}`}>
-              <span className="text-sm font-bold text-slate-100">{x.root}</span> <span className="text-xs text-slate-300">{x.name}</span>
-              <span className="block text-lg font-bold tabular-nums text-slate-100">{pts(x.quote?.price)}</span>
+                    className={`rounded-xl px-1.5 py-2 text-left sm:px-2 ${x.root === root ? "bg-sky-500/25" : "bg-slate-800"}`}>
+              <span className="text-sm font-bold text-slate-100">{x.root}</span> <span className="hidden text-xs text-slate-300 sm:inline">{x.name}</span>
+              <span className="block text-[13px] font-bold tabular-nums text-slate-100 sm:text-lg">{pts(x.quote?.price)}</span>
             </button>
           ))}
         </div>
@@ -159,8 +159,8 @@ export default function PracticeFutures() {
                     onUseExits={(e) => setGuards((g) => ({ ...g, [root]: { stop: String(e.stop), target: String(e.target) } }))} />
         <p className="mb-3 text-xs tabular-nums text-slate-400">
           {q?.bid && q?.ask ? `Sell at ${pts(q.bid)} · buy at ${pts(q.ask)}. ` : ""}
-          One point is {usd(c.point_value)}, one tick ({c.tick}) is {usd(c.tick_value)}.
-          {" "}<a href={`https://www.tradingview.com/chart/?symbol=CME_MINI%3A${root}1!`} target="_blank" rel="noreferrer" className="text-sky-300 underline">TradingView</a>
+          {root} follows the {c.name}. One point is {usd(c.point_value)}, one tick ({c.tick}) is {usd(c.tick_value)}.
+          {" "}<a href={`https://www.tradingview.com/chart/?symbol=${root === "MYM" ? "CBOT" : "CME"}_MINI%3A${root}1!`} target="_blank" rel="noreferrer" className="text-sky-300 underline">TradingView</a>
         </p>
         <div className="mb-3 grid grid-cols-3 gap-2">
           <Field label="Contracts" value={qty} onChange={setQty} note={deposit && valid ? `deposit ${usd(deposit * n)}` : ""} />
