@@ -285,7 +285,8 @@ Match the surrounding style; don't introduce a linter unless asked.
   Schwab minute candles / daily bars, EMA 9/20 + session VWAP, and `practice_signals.py`'s
   read of them (direction, pullback entries, ATR stop/target, a replay of past entries —
   display only, finished candles only) plus `practice_patterns.py` (prior-day / overnight
-  levels, Fibonacci, candle and double-top patterns, same rules); buyer / seller volume is an
+  levels, Fibonacci, candle and double-top patterns, same rules) and `practice_outlook.py` (all of it combined: what backs
+  the direction, and the CAP — the nearest cluster of levels ahead — with a replay); buyer / seller volume is an
   ESTIMATE from where each candle closed (`buyShare`); futures fall back to candles
   recorded in memory from the game's own quotes when Schwab has no futures history.
   LIVE PRICES (`practice_stream.py`): one read-only WebSocket to Schwab's streamer, open
