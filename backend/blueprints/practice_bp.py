@@ -128,12 +128,29 @@ def api_practice_futures_order():
     p = request.get_json(silent=True) or {}
     try:
         closing = p.get("close_only") is True
+        if not closing and p.get("entry_price") not in (None, ""):
+            placed = practice_futures.place_entry(
+                p.get("side"), p.get("root"), p.get("qty"), p.get("entry_price"), p.get("stop_points"),
+                p.get("target_points"), client_id=p.get("client_id"), frame=p.get("frame"))
+            return jsonify({"waiting" if "until" in placed else "fill": placed})
         fill = practice_futures.order(
             p.get("side"), p.get("root"), p.get("qty"), p.get("stop_points"), p.get("target_points"),
             close_only=closing, client_id=p.get("client_id"))
         if not closing:
             practice_journal.capture("futures", p.get("client_id"), p.get("root"), p.get("frame"))
         return jsonify({"fill": fill})
+    except ValueError as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+@practice_bp.route("/api/practice/futures/cancel", methods=["POST"])
+def api_practice_futures_cancel():
+    p = request.get_json(silent=True) or {}
+    try:
+        practice_futures.cancel_entry(p.get("id"))
+        return jsonify({"ok": True})
     except ValueError as e:
         return _err(e, 400)
     except Exception as e:  # noqa: BLE001
