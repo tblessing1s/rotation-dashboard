@@ -17,6 +17,7 @@ import pandas as pd
 
 import config
 import data_handler
+import practice_outlook
 import practice_patterns
 import practice_signals
 import practice_trading as pt
@@ -33,6 +34,7 @@ RETRY_SECONDS = 60                       # after a failed or empty answer
 _lock = threading.Lock()
 _recorded: dict[str, dict[int, dict]] = {}
 _cache: dict[tuple, tuple[float, list | None]] = {}
+_cap_history: dict[tuple, tuple[tuple, dict]] = {}
 
 
 def record(symbol: str, price: float, at: float | None = None) -> None:
@@ -120,7 +122,7 @@ def add_lines(rows: list[dict], frame: str, futures: bool) -> list[dict]:
 
 
 def candles(symbol, frame: str = "5") -> dict:
-    """{symbol, frame, source, read, extras, levels, candles}. ``symbol`` is a ticker, or MES / MNQ."""
+    """{symbol, frame, source, read, extras, levels, outlook, candles}. ``symbol`` is a ticker, or MES / MNQ."""
     if frame not in FRAMES:
         raise ValueError(f"frame must be one of {', '.join(FRAMES)}")
     import practice_futures               # it records into this module
@@ -139,7 +141,7 @@ def candles(symbol, frame: str = "5") -> dict:
         rows = None if config.demo_enabled() else _history(symbol, frame, False)
         rows, source = rows or [], "schwab" if rows else "none"
     rows = add_lines([dict(r) for r in rows], frame, futures)
-    read, extras, levels = None, None, []
+    read, extras, outlook, levels = None, None, None, []
     if frame != "day":
         spec = practice_futures.CONTRACTS.get(symbol)
         about = {"minutes": int(frame), "futures": futures, "tz": pt.ET, "now_ms": time.time() * 1000,
@@ -149,6 +151,12 @@ def candles(symbol, frame: str = "5") -> dict:
         extras = practice_patterns.read(rows, **about)
         if source == "schwab":            # a recording has gaps, so its highs and lows aren't the day's
             levels = practice_patterns.levels(rows, minutes=int(frame), futures=futures, tz=pt.ET)
+        outlook = practice_outlook.read(rows, read, extras, levels, **about)
+        if outlook:                       # the replay changes only when a candle finishes
+            key, stamp = (symbol, frame), (source, len(rows), rows[-1]["t"])
+            if _cap_history.get(key, (None,))[0] != stamp:
+                _cap_history[key] = (stamp, practice_outlook.history(rows, known=source == "schwab", **about))
+            outlook["history"] = _cap_history[key][1]
     return {"symbol": symbol, "frame": frame, "source": source, "read": read,
-            "extras": extras, "levels": levels,
+            "extras": extras, "levels": levels, "outlook": outlook,
             "candles": rows[-MAX_CANDLES:]}

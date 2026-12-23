@@ -15,7 +15,7 @@ const LINES = [
 ];
 const FRAMES = [["1", "1m"], ["5", "5m"], ["15", "15m"], ["day", "Day"]];
 const FRAME_KEY = "cfm-daytrader-frame", SHOWN_KEY = "cfm-daytrader-shown";
-const SHOWN = { vwap: true, ema9: true, ema20: true, signals: true, levels: true, fib: false, patterns: false };
+const SHOWN = { cap: true, vwap: true, ema9: true, ema20: true, signals: true, levels: true, fib: false, patterns: false };
 const ZOOMS = [16, 11, 7.5, 5, 3.5];   // px per candle: a wider chart shows more of them
 const MIN_H = 300, INFO_H = 52, VOL_H = 52, PAD_T = 8, PAD_B = 18, AXIS_W = 58;
 
@@ -198,40 +198,66 @@ function Plot({ rows, daily, shown, levels, marks, patterns, fills, signals, liv
 
 const HEADLINE = { up: ["▲ Up", "text-emerald-300"], down: ["▼ Down", "text-rose-300"], mixed: ["◆ Mixed", "text-amber-200"] };
 
-/** What the lines say, in one place: direction, then whether there is an entry. */
-function Read({ read, shorts, compact, onUseExits }) {
+const CapLine = ({ word, cap }) => (
+  <p className="text-slate-300">
+    {word} <b className="tabular-nums text-slate-100">{px(cap.price)}</b>{cap.far !== cap.price ? ` to ${px(cap.far)}` : ""}
+    <span className="text-slate-400"> · {cap.names.join(" + ")} · {px(cap.room)} away</span>
+  </p>
+);
+
+/** Everything combined: direction and what backs it, the cap ahead, then the entry. */
+function Read({ read, outlook, shorts, compact, onUseExits }) {
   const [why, setWhy] = React.useState(false);
-  if (!read) return <p className="mb-2 text-xs text-slate-400">Direction and entries show up after about 25 finished candles.</p>;
+  if (!read || !outlook) return <p className="mb-2 text-xs text-slate-400">Direction, cap and entries show up after about 25 finished candles.</p>;
   const [word, color] = HEADLINE[read.direction];
-  const s = read.setup, rec = read.record;
-  const wait = read.direction === "mixed" ? "Wait: the lines disagree."
+  const s = read.setup, rec = read.record, past = outlook.history;
+  const mixed = read.direction === "mixed";
+  const cap = read.direction === "up" ? outlook.ceiling : read.direction === "down" ? outlook.floor : null;
+  const wait = mixed ? "Wait: the trend lines disagree."
     : read.direction === "down" && !shorts ? "Wait: falling, and shares can only be bought here."
       : `No entry yet. Wait for a pullback to EMA 9 that turns back ${read.direction}.`;
+  const agree = read.direction === "up" ? outlook.up : outlook.down;
+  const exits = outlook.exits;
   return (
-    <div className={`mb-2 shrink-0 text-sm ${compact ? "sideways:flex sideways:items-center sideways:justify-between sideways:gap-2" : ""}`}>
+    <div className="mb-2 shrink-0 space-y-0.5 text-sm">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-        <span className="text-slate-400">Direction <b className={color}>{word}</b></span>
-        {s ? <span className="font-bold text-slate-100">{s.side === "long" ? "Long" : "Short"} setup at {px(s.price)}</span>
-          : <span className="text-slate-300">{wait}</span>}
+        <span className="text-slate-400">Direction <b className={color}>{word}</b>{" "}
+          {mixed ? `${outlook.up} up, ${outlook.down} down` : `${agree} of ${outlook.up + outlook.down} agree`}</span>
         {!compact && <button type="button" onClick={() => setWhy(!why)} aria-expanded={why} className="text-xs text-sky-300 underline">{why ? "Hide details" : "Why?"}</button>}
       </div>
+      {mixed ? (
+        <>
+          {outlook.ceiling && <CapLine word="Ceiling" cap={outlook.ceiling} />}
+          {outlook.floor && <CapLine word="Floor" cap={outlook.floor} />}
+        </>
+      ) : cap ? <CapLine word="Possible cap" cap={cap} /> : <p className="text-slate-300">No cap in sight: no known level ahead.</p>}
+      {outlook.room === "tight" && <p className="text-amber-200">Little room: the cap is closer than a normal stop.</p>}
+      {outlook.stretched && !compact && <p className="text-amber-200">Today has already moved as much as a usual day.</p>}
+      <div className={compact ? "sideways:flex sideways:items-center sideways:justify-between sideways:gap-2" : ""}>
+        <p className={s ? "font-bold text-slate-100" : "text-slate-300"}>{s ? `${s.side === "long" ? "Long" : "Short"} setup at ${px(s.price)}` : wait}</p>
+        {onUseExits && (
+          <button type="button" onClick={() => onUseExits(exits)} className={`mt-1.5 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 ${compact ? "sideways:mt-0" : ""}`}>
+            Use stop {exits.stop} · target {exits.target}{exits.before_cap ? " (before the cap)" : ""}
+          </button>
+        )}
+      </div>
       {why && !compact && (
-        <div className="mt-2 space-y-2 rounded-lg bg-slate-950 p-2 text-xs text-slate-300">
+        <div className="!mt-2 space-y-2 rounded-lg bg-slate-950 p-2 text-xs text-slate-300">
           <ul className="space-y-0.5">
-            {read.checks.map((c) => <li key={c.id}>{c.up == null ? "·" : c.up ? "▲" : "▼"} {c.up == null ? c.unknown : c.up ? c.yes : c.no}</li>)}
+            {outlook.votes.map((c) => <li key={c.id}>{c.up == null ? "·" : c.up ? "▲" : "▼"} {c.up == null ? c.unknown : c.up ? c.yes : c.no}</li>)}
           </ul>
-          <p>Up or down needs every line to agree. An entry (Ⓛ or Ⓢ on the chart) is a dip to EMA 9 that closes back in that direction, past the last candle.</p>
+          <p>The first three set the direction, and all three must agree. The rest show how much backs it up.</p>
+          <p>An entry (Ⓛ or Ⓢ on the chart) is a dip to EMA 9 that closes back in that direction, past the last candle.</p>
           <p>
-            <b className="text-slate-100">How it did on the candles loaded:</b>{" "}
-            {rec.trades ? `${rec.trades} entries, ${rec.targets} reached the target, ${rec.stops} hit the stop. Average ${rec.average >= 0 ? "+" : "−"}${px(Math.abs(rec.average))} ${shorts ? "points a trade after fees" : "a share, before the buy/sell gap"}.` : "no finished entries yet."}
-            {rec.trades > 0 && rec.trades < 30 ? " That's too few to trust." : ""} Past results don't tell you the next one.
+            <b className="text-slate-100">How entries did on the candles loaded:</b>{" "}
+            {rec.trades ? `${rec.trades} entries, ${rec.targets} reached the target, ${rec.stops} hit the stop. Average ${rec.average >= 0 ? "+" : "−"}${px(Math.abs(rec.average))} ${shorts ? "points a trade after fees" : "a share, before the buy/sell gap"}. That's with a target twice the stop, ignoring the cap.` : "no finished entries yet."}
           </p>
+          <p>
+            <b className="text-slate-100">How caps did:</b>{" "}
+            {past.reached ? `price reached ${past.reached} of ${past.caps}. It turned back at ${past.turned} and broke through ${past.broke}. A coin flip would turn back at about half.` : "price hasn't reached one yet."}
+          </p>
+          <p className="text-slate-400">Fewer than 30 of either is too few to trust, and past results don't tell you the next one.</p>
         </div>
-      )}
-      {onUseExits && (
-        <button type="button" onClick={() => onUseExits(s || read)} className={`mt-1.5 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 ${compact ? "sideways:mt-0" : ""}`}>
-          Use stop {(s || read).stop} · target {(s || read).target}
-        </button>
       )}
     </div>
   );
@@ -312,6 +338,12 @@ export default function TradeChart({ symbol, price, levels = [], fills = [], sta
     setShown(next);
     try { localStorage.setItem(SHOWN_KEY, JSON.stringify(next)); } catch { /* ignore */ }
   };
+  const outlook = hasRead ? data.outlook : null;
+  const way = data?.read?.direction;
+  const capLines = !shown.cap || !outlook ? [] : [
+    way !== "down" && outlook.ceiling && { label: way === "up" ? "Cap" : "Ceiling", price: outlook.ceiling.price, dash: "10 4" },
+    way !== "up" && outlook.floor && { label: way === "down" ? "Cap" : "Floor", price: outlook.floor.price, dash: "10 4" },
+  ].filter(Boolean);
   const marks = !hasRead ? [] : [
     ...(shown.levels ? data.levels.map((l) => ({ ...l, color: "#cbd5e1", dash: "1 3" })) : []),
     ...(shown.fib && data.extras?.fib ? data.extras.fib.levels.map((l) => ({ ...l, color: "#a78bfa", dash: "8 4" })) : []),
@@ -332,13 +364,13 @@ export default function TradeChart({ symbol, price, levels = [], fills = [], sta
         </span>
       </div>
       {!own && <p className="mb-1 text-xs text-amber-200">Showing {sym}, not {symbol}. It moves the same way, but the price levels are different.</p>}
-      {hasRead && <Read read={data.read} shorts={futures && own} compact={full} onUseExits={own && data.read ? onUseExits : null} />}
+      {hasRead && <Read read={data.read} outlook={data.outlook} shorts={futures && own} compact={full} onUseExits={own && data.read ? onUseExits : null} />}
 
       <div ref={ref} className={`relative ${full ? "min-h-0 flex-1" : ""}`} style={full ? undefined : { height: `clamp(${MIN_H + INFO_H}px, 56vh, 620px)` }}>
         {rows.length > 0 && width > 0 ? (
           <Plot rows={rows} daily={daily} shown={shown} live={own && price != null} width={width} height={Math.max(140, boxH - INFO_H)}
                 marks={marks} patterns={shown.patterns && hasRead ? data.extras?.patterns || [] : []}
-                levels={own ? levels : []} fills={own && !daily ? fills.map((f) => ({ ...f, ms: Date.parse(f.at) })) : []}
+                levels={own ? [...levels, ...capLines] : capLines} fills={own && !daily ? fills.map((f) => ({ ...f, ms: Date.parse(f.at) })) : []}
                 signals={shown.signals && hasRead ? data.read?.signals || [] : []}
                 label={`${sym} candles, ${rows.length} shown, last price ${px(rows[rows.length - 1].c)}`} />
         ) : (
@@ -362,6 +394,7 @@ export default function TradeChart({ symbol, price, levels = [], fills = [], sta
                 {l.label}
               </Chip>
             ))}
+            {!daily && <Chip on={shown.cap} title="Where the move may stall" onClick={() => toggle("cap")}>Cap</Chip>}
             {!daily && <Chip on={shown.signals} title="Pullback entries in the trend's direction" onClick={() => toggle("signals")}>Entries</Chip>}
             {hasRead && data.levels.length > 0 && <Chip on={shown.levels} title="Yesterday's and the overnight high and low" onClick={() => toggle("levels")}>Levels</Chip>}
             {!daily && <Chip on={shown.fib} title="How far price has pulled back along the last big swing" onClick={() => toggle("fib")}>Fib</Chip>}
