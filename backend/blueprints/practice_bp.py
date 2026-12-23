@@ -10,6 +10,7 @@ from flask import Blueprint, Response, jsonify, request
 
 from api_common import _err
 
+import practice_brackets
 import practice_charts
 import practice_futures
 import practice_journal
@@ -41,10 +42,41 @@ def api_practice():
 def api_practice_order():
     p = request.get_json(silent=True) or {}
     try:
-        trade = practice_trading.order(p.get("side"), p.get("ticker"), p.get("shares"), p.get("client_id"))
+        if p.get("entry_price") not in (None, ""):
+            if p.get("side") != "buy":
+                raise ValueError("only a buy can wait for a price")
+            placed = practice_brackets.place_entry(
+                p.get("ticker"), p.get("shares"), p.get("entry_price"), p.get("stop_away"), p.get("target_away"),
+                client_id=p.get("client_id"), frame=p.get("frame"))
+            return jsonify({"waiting" if "until" in placed else "trade": placed})
+        trade = practice_trading.order(p.get("side"), p.get("ticker"), p.get("shares"), p.get("client_id"),
+                                       stop_away=p.get("stop_away"), target_away=p.get("target_away"))
         if trade["side"] == "buy":
             practice_journal.capture("shares", p.get("client_id"), trade["ticker"], p.get("frame"))
         return jsonify({"trade": trade})
+    except ValueError as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+@practice_bp.route("/api/practice/cancel", methods=["POST"])
+def api_practice_cancel():
+    p = request.get_json(silent=True) or {}
+    try:
+        practice_brackets.cancel_entry(p.get("id"))
+        return jsonify({"ok": True})
+    except ValueError as e:
+        return _err(e, 400)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+@practice_bp.route("/api/practice/exits", methods=["POST"])
+def api_practice_exits():
+    p = request.get_json(silent=True) or {}
+    try:
+        return jsonify(practice_brackets.set_exits(p.get("ticker"), p.get("stop"), p.get("target")))
     except ValueError as e:
         return _err(e, 400)
     except Exception as e:  # noqa: BLE001

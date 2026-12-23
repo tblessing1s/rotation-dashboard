@@ -283,7 +283,8 @@ Match the surrounding style; don't introduce a linter unless asked.
   on each poll and by a watcher thread that runs only while a position is open
   or an entry waits (`CFM_PRACTICE_WATCH=0` disables it). WAITING ENTRIES (`place_entry`, the
   book's `waiting`): entry price + stop + target, one per contract while flat, limit or stop
-  order by side of the market, ends at 5 PM ET. Charts (`practice_charts.py`, `TradeChart.jsx`):
+  order by side of the market, ends at 5 PM ET. `practice_brackets.py` is the same for shares
+  (stop / target on a held position, waiting buys, ends at the close), run by the same watcher. Charts (`practice_charts.py`, `TradeChart.jsx`):
   Schwab minute candles / daily bars, EMA 9/20 + session VWAP, and `practice_signals.py`'s
   read of them (direction, pullback entries, ATR stop/target, a replay of past entries —
   display only, finished candles only) plus `practice_patterns.py` (levels

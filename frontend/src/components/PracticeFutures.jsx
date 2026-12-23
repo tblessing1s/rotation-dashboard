@@ -3,6 +3,7 @@ import { api } from "../api.js";
 import { useLivePrices, useVisible } from "../livePrices.js";
 import TradeChart, { readFrame } from "./TradeChart.jsx";
 import { ErrorState, Loading, useApi } from "./ui.jsx";
+import { EntryPicker, Field, WHY, WaitingCard, waitingLevels } from "./PracticeBits.jsx";
 import { Box, Figure, LiveBadge, gain, newId, tone, usd, when } from "./PracticeTrading.jsx";
 
 // Play-money micro futures (backend/practice_futures.py). The server fills stops and
@@ -12,7 +13,6 @@ const POLL_MS = 2000;
 const pts = (n) => (n == null ? "—" : n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const plural = (n) => `${n} contract${n === 1 ? "" : "s"}`;
 const STAND_IN = { MES: "SPY", MNQ: "QQQ", M2K: "IWM", MYM: "DIA" }; // same index, as a fund
-const WHY = { entry: "your entry price", stop: "stop hit", target: "target hit", margin: "closed: deposit too low", roll: "closed: contract month ending" };
 const ENDED = { expired: "the futures day ended at 5 PM ET", roll: "the contract month was ending", cash: "there wasn't enough free practice cash" };
 
 // The last poll with streamed prices laid over it, so P/L moves with the market.
@@ -26,16 +26,6 @@ function withStream(d, quotes) {
   });
   const waiting = d.waiting.map((w) => ({ ...w, now: quotes[w.root]?.price ?? w.now }));
   return { ...d, contracts, positions, waiting, open_pnl: positions.reduce((a, p) => a + (p.pnl || 0), 0) };
-}
-
-function Field({ label, value, onChange, note }) {
-  return (
-    <label className="min-w-0 text-xs text-slate-300">{label}
-      <input type="number" inputMode="decimal" min="0" value={value} onChange={(e) => onChange(e.target.value)}
-             className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-base text-slate-100" />
-      <span className="mt-0.5 block text-[11px] tabular-nums text-slate-400">{note}</span>
-    </label>
-  );
 }
 
 export default function PracticeFutures() {
@@ -171,18 +161,7 @@ export default function PracticeFutures() {
       ))}
 
       {d.waiting.map((w) => (
-        <Box key={w.id}>
-          <div className="flex items-center justify-between gap-2">
-            <div className="tabular-nums">
-              <div className="font-bold text-slate-100">{w.root} <span className="text-sky-300">waiting to {w.side} {plural(w.qty)}</span></div>
-              <div className="text-xs text-slate-300">gets in at {pts(w.price)} · now {pts(w.now)}{w.now != null && `, ${pts(Math.abs(w.now - w.price))} away`}</div>
-              <div className="text-xs text-slate-300">then stop {pts(w.stop)} · target {pts(w.target)}</div>
-              <div className="text-xs text-slate-400">Ends at 5 PM ET if it hasn't filled.</div>
-            </div>
-            <button type="button" disabled={busy} onClick={() => cancel(w)}
-                    className="shrink-0 rounded-lg bg-slate-700 px-4 py-2 text-sm font-bold text-slate-100 disabled:opacity-40">Cancel</button>
-          </div>
-        </Box>
+        <WaitingCard key={w.id} name={w.root} what={`${w.side} ${plural(w.qty)}`} w={w} fmt={pts} ends="5 PM ET" busy={busy} onCancel={() => cancel(w)} />
       ))}
       {d.entry_ended && (
         <p className="text-sm text-amber-200">Your entry to {d.entry_ended.side} {d.entry_ended.root} at {pts(d.entry_ended.price)} didn't fill: {ENDED[d.entry_ended.why]}.</p>
@@ -200,7 +179,7 @@ export default function PracticeFutures() {
         </div>
         <TradeChart key={root} symbol={root} standIn={STAND_IN[root]} price={d.open && q?.live ? q.price : null}
                     levels={pos ? [{ label: "Entry", price: pos.avg, dash: "6 3" }, { label: "Stop", price: pos.stop, dash: "2 3" }, { label: "Target", price: pos.target, dash: "2 3" }]
-                      : wait ? [{ label: "Waiting entry", price: wait.price, dash: "6 3" }, { label: "Stop", price: wait.stop, dash: "2 3" }, { label: "Target", price: wait.target, dash: "2 3" }] : []}
+                      : wait ? waitingLevels(wait) : []}
                     fills={d.fills.filter((f) => f.contract === c.contract)} controls={controls}
                     onUseExits={(e) => setGuards((g) => ({ ...g, [root]: { stop: String(e.stop), target: String(e.target) } }))} />
         <p className="mb-3 text-xs tabular-nums text-slate-400">
@@ -208,23 +187,7 @@ export default function PracticeFutures() {
           {root} follows the {c.name}. One point is {usd(c.point_value)}, one tick ({c.tick}) is {usd(c.tick_value)}.
           {" "}<a href={`https://www.tradingview.com/chart/?symbol=${root === "MYM" ? "CBOT" : "CME"}_MINI%3A${root}1!`} target="_blank" rel="noreferrer" className="text-sky-300 underline">TradingView</a>
         </p>
-        {!pos && !wait && (
-          <div className="mb-3">
-            <div className="flex items-center gap-2 text-xs text-slate-300">
-              <span>Get in</span>
-              {[["Now", false], ["At my price", true]].map(([label, on]) => (
-                <button key={label} type="button" aria-pressed={planning === on} disabled={on && !q}
-                        onClick={() => setEntry(on ? entries[root] ?? String(q.price) : null)}
-                        className={`rounded-lg px-3 py-2 text-sm font-semibold ${planning === on ? "bg-sky-500/25 text-slate-100" : "bg-slate-800 text-slate-300"}`}>{label}</button>
-              ))}
-            </div>
-            {planning && (
-              <div className="mt-2">
-                <Field label="Entry price" value={entries[root]} onChange={setEntry} note="Set it, then you can close the app. It gets in at this price and out at your stop or target." />
-              </div>
-            )}
-          </div>
-        )}
+        {!pos && !wait && <EntryPicker key={root} value={entries[root] ?? null} onChange={setEntry} price={q?.price} />}
         {!wait && <div className="mb-3 grid grid-cols-3 gap-2">
           <Field label="Contracts" value={qty} onChange={setQty} note={deposit && valid ? `deposit ${usd(deposit * n)}` : ""} />
           <Field label="Stop, points" value={guard.stop} onChange={setGuard("stop")} note={risk(guard.stop) ? `about −${usd(risk(guard.stop))}` : "no stop"} />
