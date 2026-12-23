@@ -131,11 +131,78 @@ export default function PracticeTrading() {
     } finally { setBusy(false); }
   };
 
+  const buttons = (
+    <>
+      <div className="grid grid-cols-2 gap-2">
+        <button type="button" onClick={() => trade("buy")} disabled={busy || !canTrade || !q || !valid || n > most}
+                className="rounded-xl bg-emerald-700 py-3 text-sm font-bold text-white disabled:opacity-40">
+          Buy{valid && ask ? ` · ${usd(n * ask)}` : ""}
+        </button>
+        <button type="button" onClick={() => trade("sell")} disabled={busy || !canTrade || !q || !valid || n > (held?.shares || 0)}
+                className="rounded-xl bg-rose-700 py-3 text-sm font-bold text-white disabled:opacity-40">
+          Sell{valid && bid ? ` · ${usd(n * bid)}` : ""}
+        </button>
+      </div>
+      {note && <p role="status" className={`mt-2 text-sm ${note.ok ? "text-emerald-300" : "text-rose-300"}`}>{note.text}</p>}
+    </>
+  );
+  const controls = (
+    <>
+      <div className="mb-2 flex items-center justify-between gap-2 text-sm tabular-nums text-slate-300">
+        <span>{valid ? `${n} share${n === 1 ? "" : "s"}` : "Set shares"}{held ? ` · you hold ${held.shares}` : ""}</span>
+        {held && <b className={tone(held.pnl)}>{gain(held.pnl)}</b>}
+      </div>
+      {buttons}
+    </>
+  );
+
   return (
     <div className="space-y-3">
       {(d.demo || !d.market_open) && (
         <p className="text-sm text-amber-200">{d.demo ? "Demo prices." : "The stock market is closed, so buying and selling shares is off until it opens."}</p>
       )}
+
+      <Box title="Buy or sell" right={<LiveBadge on={stream.live} />}>
+        <div className="mb-3 flex flex-wrap gap-1.5">
+          {d.watch.map((t) => (
+            <button key={t} type="button" onClick={() => pick(t)} aria-pressed={t === ticker}
+                    className={`rounded-lg px-3 py-2 text-xs font-semibold tabular-nums ${t === ticker ? "bg-sky-500/25 text-sky-100" : "bg-slate-800 text-slate-300"}`}>
+              {t} <span className="font-normal text-slate-400">{usd(d.quotes[t]?.price)}</span>
+            </button>
+          ))}
+        </div>
+        <div className="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <span className="text-lg font-black text-slate-100">{ticker}<ChartLink ticker={ticker} className="ml-1 align-middle" /></span>
+          <span className="text-lg font-bold tabular-nums text-slate-100">{usd(q?.price)}</span>
+          {q?.bid && q?.ask ? <span className="text-xs tabular-nums text-slate-400">sell at {usd(q.bid)} · buy at {usd(q.ask)}</span> : null}
+          {!q && !loading && !error && <span className="text-xs text-amber-300">No price found — check the ticker.</span>}
+          {!q && error && <span className="text-xs text-amber-300">{error}</span>}
+          {held && <span className="text-xs text-slate-400">You hold {held.shares}</span>}
+        </div>
+
+        {q && (
+          <TradeChart key={ticker} symbol={ticker} price={d.market_open && q.live ? q.price : null}
+                      levels={held ? [{ label: "You paid", price: held.avg_cost, dash: "6 3" }] : []}
+                      fills={d.trades.filter((t) => t.ticker === ticker)} controls={controls} />
+        )}
+
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <label className="text-sm text-slate-300">Shares{" "}
+            <input type="number" inputMode="numeric" min="1" step="1" value={shares} onChange={(e) => setShares(e.target.value)}
+                   className="w-24 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-base text-slate-100" />
+          </label>
+          {most > 0 && <button type="button" onClick={() => setShares(String(most))} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-slate-300">Most I can buy: {most}</button>}
+          {held && <button type="button" onClick={() => setShares(String(held.shares))} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-slate-300">All I hold: {held.shares}</button>}
+        </div>
+
+        {buttons}
+        <form className="mt-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (typed.trim()) pick(typed.trim().toUpperCase()); }}>
+          <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Another ticker" aria-label="Ticker"
+                 autoCapitalize="characters" autoCorrect="off" spellCheck="false"
+                 className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-base uppercase text-slate-100 placeholder:normal-case" />
+          <button type="submit" className="rounded-lg bg-slate-800 px-4 py-2 text-sm font-semibold text-slate-200">Look up</button>
+        </form>
+      </Box>
 
       <Box>
         <div className="mb-2 flex items-baseline justify-between gap-2">
@@ -150,59 +217,6 @@ export default function PracticeTrading() {
         {d.futures_margin > 0 && <p className="mt-2 text-xs text-slate-400">{usd(d.futures_margin)} of your cash is held as the deposit on open futures.</p>}
         {d.unpriced.length > 0 && <p className="mt-2 text-xs text-amber-300">No price for {d.unpriced.join(", ")} right now — counted at what you paid.</p>}
         {error && q && <p className="mt-2 text-xs text-amber-300">Prices aren't updating: {error}</p>}
-      </Box>
-
-      <Box title="Buy or sell" right={<LiveBadge on={stream.live} />}>
-        <div className="mb-3 flex flex-wrap gap-1.5">
-          {d.watch.map((t) => (
-            <button key={t} type="button" onClick={() => pick(t)} aria-pressed={t === ticker}
-                    className={`rounded-lg px-3 py-2 text-xs font-semibold tabular-nums ${t === ticker ? "bg-sky-500/25 text-sky-100" : "bg-slate-800 text-slate-300"}`}>
-              {t} <span className="font-normal text-slate-400">{usd(d.quotes[t]?.price)}</span>
-            </button>
-          ))}
-        </div>
-        <form className="mb-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (typed.trim()) pick(typed.trim().toUpperCase()); }}>
-          <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Another ticker" aria-label="Ticker"
-                 autoCapitalize="characters" autoCorrect="off" spellCheck="false"
-                 className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-base uppercase text-slate-100 placeholder:normal-case" />
-          <button type="submit" className="rounded-lg bg-slate-800 px-4 py-2 text-sm font-semibold text-slate-200">Look up</button>
-        </form>
-
-        <div className="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <span className="text-lg font-black text-slate-100">{ticker}<ChartLink ticker={ticker} className="ml-1 align-middle" /></span>
-          <span className="text-lg font-bold tabular-nums text-slate-100">{usd(q?.price)}</span>
-          {q?.bid && q?.ask ? <span className="text-xs tabular-nums text-slate-400">sell at {usd(q.bid)} · buy at {usd(q.ask)}</span> : null}
-          {!q && !loading && !error && <span className="text-xs text-amber-300">No price found — check the ticker.</span>}
-          {!q && error && <span className="text-xs text-amber-300">{error}</span>}
-          {held && <span className="text-xs text-slate-400">You hold {held.shares}</span>}
-        </div>
-
-        {q && (
-          <TradeChart key={ticker} symbol={ticker} price={d.market_open && q.live ? q.price : null}
-                      levels={held ? [{ label: "You paid", price: held.avg_cost, dash: "6 3" }] : []}
-                      fills={d.trades.filter((t) => t.ticker === ticker)} />
-        )}
-
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          <label className="text-sm text-slate-300">Shares{" "}
-            <input type="number" inputMode="numeric" min="1" step="1" value={shares} onChange={(e) => setShares(e.target.value)}
-                   className="w-24 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-base text-slate-100" />
-          </label>
-          {most > 0 && <button type="button" onClick={() => setShares(String(most))} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-slate-300">Most I can buy: {most}</button>}
-          {held && <button type="button" onClick={() => setShares(String(held.shares))} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-slate-300">All I hold: {held.shares}</button>}
-        </div>
-
-        <div className="grid grid-cols-2 gap-2">
-          <button type="button" onClick={() => trade("buy")} disabled={busy || !canTrade || !q || !valid || n > most}
-                  className="rounded-xl bg-emerald-700 py-3 text-sm font-bold text-white disabled:opacity-40">
-            Buy{valid && ask ? ` · ${usd(n * ask)}` : ""}
-          </button>
-          <button type="button" onClick={() => trade("sell")} disabled={busy || !canTrade || !q || !valid || n > (held?.shares || 0)}
-                  className="rounded-xl bg-rose-700 py-3 text-sm font-bold text-white disabled:opacity-40">
-            Sell{valid && bid ? ` · ${usd(n * bid)}` : ""}
-          </button>
-        </div>
-        {note && <p role="status" className={`mt-2 text-sm ${note.ok ? "text-emerald-300" : "text-rose-300"}`}>{note.text}</p>}
       </Box>
 
       <Box title="What you hold">

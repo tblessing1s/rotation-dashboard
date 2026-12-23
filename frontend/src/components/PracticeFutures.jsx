@@ -82,6 +82,38 @@ export default function PracticeFutures() {
   };
   const trade = (side) => send({ side, root, qty: n, stop_points: guard.stop, target_points: guard.target });
 
+  const close = (p) => send({ side: p.qty > 0 ? "sell" : "buy", root: p.root, qty: Math.abs(p.qty), close_only: true });
+  const buttons = (
+    <>
+      <div className="grid grid-cols-2 gap-2">
+        <button type="button" onClick={() => trade("buy")} disabled={busy || !ready || !valid}
+                className="rounded-xl bg-emerald-700 py-3 text-sm font-bold text-white disabled:opacity-40">
+          Buy<span className="block text-xs font-normal">{pos?.qty < 0 ? "reduces your short" : "you want it to rise"}</span>
+        </button>
+        <button type="button" onClick={() => trade("sell")} disabled={busy || !ready || !valid}
+                className="rounded-xl bg-rose-700 py-3 text-sm font-bold text-white disabled:opacity-40">
+          Sell<span className="block text-xs font-normal">{pos?.qty > 0 ? "reduces your long" : "you want it to fall"}</span>
+        </button>
+      </div>
+      {note && <p role="status" className={`mt-2 text-sm ${note.ok ? "text-emerald-300" : "text-rose-300"}`}>{note.text}</p>}
+    </>
+  );
+  // Under the full-screen chart: the open trade, or what the next one risks.
+  const controls = (
+    <>
+      <div className="mb-2 flex items-center justify-between gap-2 text-sm tabular-nums text-slate-300">
+        {pos ? (
+          <>
+            <span>{pos.qty > 0 ? "Long" : "Short"} {Math.abs(pos.qty)} from {pts(pos.avg)} <b className={tone(pos.pnl)}>{gain(pos.pnl)}</b></span>
+            <button type="button" disabled={busy || !d.open} onClick={() => close(pos)}
+                    className="rounded-lg bg-amber-400 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-40">Close trade</button>
+          </>
+        ) : <span>{valid ? plural(n) : "Set contracts"} · stop {guard.stop || "none"} · target {guard.target || "none"}</span>}
+      </div>
+      {buttons}
+    </>
+  );
+
   return (
     <div className="space-y-3">
       {(d.demo || !d.open || !q?.live) && (
@@ -92,16 +124,6 @@ export default function PracticeFutures() {
         </p>
       )}
       {error && <p className="text-xs text-amber-300">Prices aren't updating: {error}</p>}
-
-      <Box>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          <Figure label="Open profit / loss" value={gain(d.open_pnl)} cls={tone(d.open_pnl)} />
-          <Figure label="Closed today, after fees" value={gain(d.today)} cls={tone(d.today)} />
-          <Figure label="Free cash" value={usd(d.free)} />
-          <Figure label="Fees paid so far" value={usd(d.fees)} />
-        </div>
-        {d.closes > 0 && <p className="mt-2 text-xs text-slate-400">{d.wins} of {d.closes} closing trades made money after fees.</p>}
-      </Box>
 
       {d.positions.map((p) => (
         <Box key={p.contract}>
@@ -114,7 +136,7 @@ export default function PracticeFutures() {
             <div className="text-right">
               <div className={`text-lg font-bold tabular-nums ${tone(p.pnl)}`}>{gain(p.pnl)}</div>
               <button type="button" disabled={busy || !d.open}
-                      onClick={() => send({ side: p.qty > 0 ? "sell" : "buy", root: p.root, qty: Math.abs(p.qty), close_only: true })}
+                      onClick={() => close(p)}
                       className="mt-1 rounded-lg bg-amber-400 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-40">Close</button>
             </div>
           </div>
@@ -131,31 +153,32 @@ export default function PracticeFutures() {
             </button>
           ))}
         </div>
+        <TradeChart key={root} symbol={root} standIn={STAND_IN[root]} price={d.open && q?.live ? q.price : null}
+                    levels={pos ? [{ label: "Entry", price: pos.avg, dash: "6 3" }, { label: "Stop", price: pos.stop, dash: "2 3" }, { label: "Target", price: pos.target, dash: "2 3" }] : []}
+                    fills={d.fills.filter((f) => f.contract === c.contract)} controls={controls}
+                    onUseExits={(e) => setGuards((g) => ({ ...g, [root]: { stop: String(e.stop), target: String(e.target) } }))} />
         <p className="mb-3 text-xs tabular-nums text-slate-400">
           {q?.bid && q?.ask ? `Sell at ${pts(q.bid)} · buy at ${pts(q.ask)}. ` : ""}
           One point is {usd(c.point_value)}, one tick ({c.tick}) is {usd(c.tick_value)}.
           {" "}<a href={`https://www.tradingview.com/chart/?symbol=CME_MINI%3A${root}1!`} target="_blank" rel="noreferrer" className="text-sky-300 underline">TradingView</a>
         </p>
-        <TradeChart key={root} symbol={root} standIn={STAND_IN[root]} price={d.open && q?.live ? q.price : null}
-                    levels={pos ? [{ label: "Entry", price: pos.avg, dash: "6 3" }, { label: "Stop", price: pos.stop, dash: "2 3" }, { label: "Target", price: pos.target, dash: "2 3" }] : []}
-                    fills={d.fills.filter((f) => f.contract === c.contract)} />
         <div className="mb-3 grid grid-cols-3 gap-2">
           <Field label="Contracts" value={qty} onChange={setQty} note={deposit && valid ? `deposit ${usd(deposit * n)}` : ""} />
           <Field label="Stop, points" value={guard.stop} onChange={setGuard("stop")} note={risk(guard.stop) ? `about −${usd(risk(guard.stop))}` : "no stop"} />
           <Field label="Target, points" value={guard.target} onChange={setGuard("target")} note={risk(guard.target) ? `+${usd(risk(guard.target))}` : "no target"} />
         </div>
-        <div className="grid grid-cols-2 gap-2">
-          <button type="button" onClick={() => trade("buy")} disabled={busy || !ready || !valid}
-                  className="rounded-xl bg-emerald-700 py-3 text-sm font-bold text-white disabled:opacity-40">
-            Buy<span className="block text-xs font-normal">{pos?.qty < 0 ? "reduces your short" : "you want it to rise"}</span>
-          </button>
-          <button type="button" onClick={() => trade("sell")} disabled={busy || !ready || !valid}
-                  className="rounded-xl bg-rose-700 py-3 text-sm font-bold text-white disabled:opacity-40">
-            Sell<span className="block text-xs font-normal">{pos?.qty > 0 ? "reduces your long" : "you want it to fall"}</span>
-          </button>
-        </div>
-        {note && <p role="status" className={`mt-2 text-sm ${note.ok ? "text-emerald-300" : "text-rose-300"}`}>{note.text}</p>}
+        {buttons}
         <p className="mt-2 text-xs text-slate-400">Fees: {usd(d.fee)} per contract each way, so {usd(d.fee * 2)} to get in and out.</p>
+      </Box>
+
+      <Box>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <Figure label="Open profit / loss" value={gain(d.open_pnl)} cls={tone(d.open_pnl)} />
+          <Figure label="Closed today, after fees" value={gain(d.today)} cls={tone(d.today)} />
+          <Figure label="Free cash" value={usd(d.free)} />
+          <Figure label="Fees paid so far" value={usd(d.fees)} />
+        </div>
+        {d.closes > 0 && <p className="mt-2 text-xs text-slate-400">{d.wins} of {d.closes} closing trades made money after fees.</p>}
       </Box>
 
       {d.fills.length > 0 && (

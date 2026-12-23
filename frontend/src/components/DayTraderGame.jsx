@@ -21,10 +21,10 @@ export default function DayTraderGame({ onOpenFreedom, accountSwitcher = null, b
     <div className="flex min-h-screen flex-col bg-gradient-to-b from-cyan-950 via-slate-950 to-slate-950">
       <header className="sticky top-0 z-40 border-b border-cyan-400/20 bg-slate-950/90 backdrop-blur"
               style={{ paddingTop: "env(safe-area-inset-top)" }}>
-        <div className="mx-auto flex max-w-2xl items-center gap-2 px-3 py-2.5">
+        <div className="mx-auto flex max-w-5xl items-center gap-2 px-3 py-2.5">
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-lg font-black tracking-tight text-slate-100">🎮 Day Trader</h1>
-            <div className="text-[11px] font-semibold text-cyan-300">Play money, live prices</div>
+            <div className="text-[11px] font-semibold text-cyan-300">Play money. Nothing here places a real order.</div>
           </div>
           {accountSwitcher}
           <button type="button" onClick={onOpenFreedom}
@@ -33,11 +33,8 @@ export default function DayTraderGame({ onOpenFreedom, accountSwitcher = null, b
           </button>
         </div>
       </header>
-      <main className="mx-auto w-full max-w-2xl flex-1 px-3 pb-[max(2rem,env(safe-area-inset-bottom))] pt-3">
+      <main className="mx-auto w-full max-w-5xl flex-1 px-3 pb-[max(2rem,env(safe-area-inset-bottom))] pt-3">
         {banner}
-        <div className="mb-3 rounded-xl border border-sky-500/50 bg-sky-500/10 px-3 py-2 text-sm text-sky-100">
-          <b>Play money.</b> Nothing here places a real order or touches your Schwab account.
-        </div>
         <div className="mb-3 grid grid-cols-2 gap-1 rounded-xl bg-slate-900 p-1">
           {MARKETS.map(([id, label]) => (
             <button key={id} type="button" onClick={() => setMarket(id)} aria-pressed={market === id}
