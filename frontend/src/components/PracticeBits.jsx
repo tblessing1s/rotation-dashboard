@@ -15,6 +15,27 @@ export function Field({ label, value, onChange, note }) {
   );
 }
 
+// Keys on the pieces below must differ from each other as well as per symbol: siblings that
+// share a key make React leave the old chart on the page.
+/** One chart at a time, and only when asked for. ``open`` is the symbol whose chart shows;
+ *  ``call`` (a position's Chart button) also scrolls to it. Put ``ref`` where it is drawn. */
+export function useChart() {
+  const [open, setOpen] = React.useState(null);
+  const [called, setCalled] = React.useState(0);
+  const ref = React.useRef(null);
+  React.useEffect(() => { if (called) ref.current?.scrollIntoView({ block: "start" }); }, [called]);
+  return { open, setOpen, ref, call: (symbol) => { setOpen(symbol); setCalled((n) => n + 1); } };
+}
+
+export function ChartButton({ symbol, onClick, open, className = "" }) {
+  return (
+    <button type="button" onClick={onClick} aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} the ${symbol} chart`}
+            className={`shrink-0 rounded-lg bg-slate-800 px-3 py-2 text-sm font-semibold text-sky-200 ${className}`}>
+      {open == null ? "Chart" : open ? "Hide chart" : "Show chart"}
+    </button>
+  );
+}
+
 /** Trade now, or wait for a price. ``value`` is null for now, else the price typed. */
 export function EntryPicker({ value, onChange, price }) {
   const last = React.useRef(null);
@@ -41,7 +62,7 @@ export function EntryPicker({ value, onChange, price }) {
   );
 }
 
-export function WaitingCard({ name, what, w, fmt, ends, busy, onCancel }) {
+export function WaitingCard({ name, what, w, fmt, ends, busy, onCancel, onChart }) {
   return (
     <Box>
       <div className="flex items-center justify-between gap-2">
@@ -51,8 +72,11 @@ export function WaitingCard({ name, what, w, fmt, ends, busy, onCancel }) {
           <div className="text-xs text-slate-300">then stop {fmt(w.stop)} · target {fmt(w.target)}</div>
           <div className="text-xs text-slate-400">Ends at {ends} if it hasn't filled.</div>
         </div>
+        <div className="flex shrink-0 flex-col gap-1.5">
+        <ChartButton symbol={name} onClick={onChart} />
         <button type="button" disabled={busy} onClick={onCancel}
-                className="shrink-0 rounded-lg bg-slate-700 px-4 py-2 text-sm font-bold text-slate-100 disabled:opacity-40">Cancel</button>
+                className="rounded-lg bg-slate-700 px-4 py-2 text-sm font-bold text-slate-100 disabled:opacity-40">Cancel</button>
+        </div>
       </div>
     </Box>
   );
