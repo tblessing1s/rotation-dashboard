@@ -2,7 +2,7 @@ import React from "react";
 import { api } from "../api.js";
 import { useLivePrices } from "../livePrices.js";
 import TradeChart, { readFrame } from "./TradeChart.jsx";
-import { ChartButton, EntryPicker, Field, WHY, WaitingCard, useChart, waitingLevels } from "./PracticeBits.jsx";
+import { ChartButton, EntryPicker, Field, WHY, WaitingCard, useJump, waitingLevels } from "./PracticeBits.jsx";
 import { ChartLink, ErrorState, Loading, pctSigned, useApi } from "./ui.jsx";
 
 // Practice trading (backend/practice_trading.py): buy and sell shares by hand with
@@ -122,7 +122,7 @@ function withStream(d, quotes) {
 
 export default function PracticeTrading() {
   const [ticker, setTicker] = React.useState("SPY");
-  const chart = useChart();
+  const [chartRef, jump] = useJump();
   const [typed, setTyped] = React.useState("");
   const [shares, setShares] = React.useState("1");
   const [guards, setGuards] = React.useState({}); // {ticker: {stop, target}} in dollars a share, for the next buy
@@ -162,8 +162,8 @@ export default function PracticeTrading() {
   const useExits = (e) => (held ? setDraft({ stop: cents(q.price - e.stop), target: cents(q.price + e.target) })
     : setGuards((g) => ({ ...g, [ticker]: { stop: cents(e.stop), target: cents(e.target) } })));
 
-  const pick = (t) => { setTicker(t); setTyped(""); setNote(null); if (t !== ticker) chart.setOpen(null); };
-  const show = (t) => { pick(t); chart.call(t); };
+  const pick = (t) => { setTicker(t); setTyped(""); setNote(null); };
+  const show = (t) => { pick(t); jump(); };
   const trade = async (side) => {
     // The same id is re-sent only when the last try got no answer, so a retry
     // after a timeout can't fill twice.
@@ -262,12 +262,8 @@ export default function PracticeTrading() {
           {held && <span className="text-xs text-slate-400">You hold {held.shares}</span>}
         </div>
 
+        <div ref={chartRef} className="scroll-mt-28" />
         {q && (
-          <div ref={chart.ref} className="mb-3 scroll-mt-28">
-            <ChartButton symbol={ticker} open={chart.open === ticker} onClick={() => chart.setOpen(chart.open === ticker ? null : ticker)} className="w-full" />
-          </div>
-        )}
-        {q && chart.open === ticker && (
           <TradeChart key={`TradeChart-${ticker}`} symbol={ticker} price={d.market_open && q.live ? q.price : null}
                       levels={held ? [{ label: "You paid", price: held.avg_cost, dash: "6 3" }, { label: "Stop", price: held.stop, dash: "2 3" }, { label: "Target", price: held.target, dash: "2 3" }]
                         : wait ? waitingLevels(wait) : []}

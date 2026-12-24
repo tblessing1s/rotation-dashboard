@@ -15,24 +15,22 @@ export function Field({ label, value, onChange, note }) {
   );
 }
 
-// Keys on the pieces below must differ from each other as well as per symbol: siblings that
-// share a key make React leave the old chart on the page.
-/** One chart at a time, and only when asked for. ``open`` is the symbol whose chart shows;
- *  ``call`` (a position's Chart button) also scrolls to it. Put ``ref`` where it is drawn. */
-export function useChart() {
-  const [open, setOpen] = React.useState(null);
-  const [called, setCalled] = React.useState(0);
+// One chart, always on screen, following the symbol picked. Keys on the pieces beside it
+// must differ from each other as well as per symbol: siblings that share a key make React
+// leave the old chart on the page.
+
+/** ``jump`` scrolls to where ``ref`` is, for a position's Chart button further away. */
+export function useJump() {
+  const [jumps, setJumps] = React.useState(0);
   const ref = React.useRef(null);
-  React.useEffect(() => { if (called) ref.current?.scrollIntoView({ block: "start" }); }, [called]);
-  return { open, setOpen, ref, call: (symbol) => { setOpen(symbol); setCalled((n) => n + 1); } };
+  React.useEffect(() => { if (jumps) ref.current?.scrollIntoView({ block: "start" }); }, [jumps]);
+  return [ref, () => setJumps((n) => n + 1)];
 }
 
-export function ChartButton({ symbol, onClick, open, className = "" }) {
+export function ChartButton({ symbol, onClick, className = "" }) {
   return (
-    <button type="button" onClick={onClick} aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} the ${symbol} chart`}
-            className={`shrink-0 rounded-lg bg-slate-800 px-3 py-2 text-sm font-semibold text-sky-200 ${className}`}>
-      {open == null ? "Chart" : open ? "Hide chart" : "Show chart"}
-    </button>
+    <button type="button" onClick={onClick} aria-label={`Go to the ${symbol} chart`}
+            className={`shrink-0 rounded-lg bg-slate-800 px-3 py-2 text-sm font-semibold text-sky-200 ${className}`}>Chart</button>
   );
 }
 
