@@ -291,7 +291,7 @@ Match the surrounding style; don't introduce a linter unless asked.
   chosen per candle size — prior day / overnight, opening range on 1m and 5m, last week on 15m,
   week / month / 52-week on Day —, Fibonacci, candle and double-top patterns, same rules), `practice_strength.py` (strong / medium / weak per level: its
   period, other levels beside it, its held-vs-broke record since it formed, volume at its turns vs the usual for that time of day) and `practice_outlook.py` (all of it combined: what backs
-  the direction, and the CAP — the nearest cluster of levels ahead — with a replay); buyer / seller volume is an
+  the direction, and the CAP — the nearest cluster of levels ahead — with a replay); `tradeThinking.js` words it all as the questions to ask before a trade ("Think it through" card, with the next chart size's direction, `practice_charts.bigger`); buyer / seller volume is an
   ESTIMATE from where each candle closed (`buyShare`); futures fall back to candles
   recorded in memory from the game's own quotes when Schwab has no futures history.
   JOURNAL (`practice_journal.py`, `PracticeJournal.jsx`): an order's route stores the chart's

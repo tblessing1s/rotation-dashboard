@@ -140,7 +140,8 @@ def api_practice_stream():
 @practice_bp.route("/api/practice/chart")
 def api_practice_chart():
     try:
-        return jsonify(practice_charts.candles(request.args.get("symbol"), request.args.get("frame", "5")))
+        symbol, frame = request.args.get("symbol"), request.args.get("frame", "5")
+        return jsonify({**practice_charts.candles(symbol, frame), "bigger": practice_charts.bigger(symbol, frame)})
     except ValueError as e:
         return _err(e, 400)
     except Exception as e:  # noqa: BLE001

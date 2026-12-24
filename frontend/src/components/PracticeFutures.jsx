@@ -181,7 +181,7 @@ export default function PracticeFutures() {
           ))}
         </div>
         <div ref={chartRef} className="scroll-mt-28" />
-        <TradeChart key={`TradeChart-${root}`} symbol={root} standIn={STAND_IN[root]} price={d.open && q?.live ? q.price : null}
+        <TradeChart key={`TradeChart-${root}`} position={pos && { side: pos.qty > 0 ? "long" : "short", stop: pos.stop }} symbol={root} standIn={STAND_IN[root]} price={d.open && q?.live ? q.price : null}
                     levels={pos ? [{ label: "Entry", price: pos.avg, dash: "6 3" }, { label: "Stop", price: pos.stop, dash: "2 3" }, { label: "Target", price: pos.target, dash: "2 3" }]
                       : wait ? waitingLevels(wait) : []}
                     fills={d.fills.filter((f) => f.contract === c.contract)} controls={controls}

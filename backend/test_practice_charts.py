@@ -11,6 +11,7 @@ import config
 import data_handler
 import practice_charts as pc
 import practice_futures as pf
+import practice_signals
 import practice_trading as pt
 import schwab_api
 
@@ -40,9 +41,9 @@ def feed(tmp_path, monkeypatch):
     monkeypatch.setattr(accounts, "active_id", lambda: "primary")
     monkeypatch.setattr(data_handler, "client", lambda: client)
     monkeypatch.setattr(pt, "_now", lambda: datetime(2026, 12, 22, 11, 0, tzinfo=pt.ET))
-    pc._cache.clear(), pc._recorded.clear()
+    pc._cache.clear(), pc._recorded.clear(), pc._bigger.clear()
     yield client
-    pc._cache.clear(), pc._recorded.clear()
+    pc._cache.clear(), pc._recorded.clear(), pc._bigger.clear()
 
 
 def test_share_candles_with_lines_and_cache(feed):
@@ -150,3 +151,25 @@ def test_a_blank_candle_is_dropped_without_shifting_the_rest():
     rows = pc._rows(df)
     assert [r["t"] for r in rows] == [int(T0 * 1000), int((T0 + 600) * 1000)]
     assert (rows[1]["c"], rows[1]["v"]) == (102.0, 0.0)
+
+
+def test_the_next_chart_size_up(feed, monkeypatch):
+    feed.bars["SPY"] = frame([100.0 + i for i in range(30)], freq="15min", start="2026-12-21 09:30")
+    assert pc.bigger("spy", "5") == {"frame": "15", "direction": "up"}
+    pc._cache.clear()
+    pc.bigger("SPY", "5")
+    assert feed.calls == [("SPY", 15, 14, False)]                    # kept for a minute
+    assert pc.bigger("SPY", "1")["frame"] == "5"
+    assert pc.bigger("SPY", "15") is None and pc.bigger("SPY", "day") is None
+    assert pc.bigger("MES", "5") is None                             # no history: no opinion
+
+
+def test_the_chart_route_survives_without_a_bigger_chart(feed, monkeypatch):
+    from flask import Flask
+    from blueprints.practice_bp import practice_bp
+    app = Flask(__name__)
+    app.register_blueprint(practice_bp)
+    feed.bars["SPY"] = frame([100.0] * 30)
+    monkeypatch.setattr(practice_signals, "read", lambda rows, **k: 1 / 0 if k["minutes"] == 15 else None)
+    r = app.test_client().get("/api/practice/chart?symbol=SPY&frame=5")
+    assert (r.status_code, r.get_json()["bigger"]) == (200, None)
