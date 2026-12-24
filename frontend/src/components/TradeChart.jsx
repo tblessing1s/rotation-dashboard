@@ -1,5 +1,6 @@
 import React from "react";
 import { api } from "../api.js";
+import { think } from "../tradeThinking.js";
 import { useApi } from "./ui.jsx";
 import { liveOutlook, buyShare, candleAt, priceRange, priceTicks, spread, withLivePrice } from "../tradeChart.js";
 
@@ -244,6 +245,25 @@ const CapLine = ({ word, cap }) => (
   </p>
 );
 
+const LEAN = { up: "text-emerald-300", down: "text-rose-300", wait: "text-amber-200" };
+
+/** The chart's read as the questions to ask before a trade (tradeThinking.js). */
+function Think({ thought }) {
+  if (!thought) return null;
+  return (
+    <section aria-label="Think it through" className="mt-3 rounded-lg bg-slate-950 p-3 text-sm">
+      <h3 className="text-xs font-semibold text-slate-400">Think it through</h3>
+      <p className={`mb-2 text-base font-bold ${LEAN[thought.tone]}`}>{thought.verdict}</p>
+      <ol className="space-y-1.5">
+        {thought.steps.map((s) => (
+          <li key={s.q}><b className="text-slate-100">{s.q}</b> <span className="text-slate-300">{s.a}</span></li>
+        ))}
+      </ol>
+      <p className="mt-2 text-xs text-slate-400">This only knows the chart, not the news. It's a way to think, not a prediction.</p>
+    </section>
+  );
+}
+
 /** Everything combined: direction and what backs it, the cap ahead, then the entry. */
 function Read({ read, outlook, shorts, compact, onUseExits }) {
   const [why, setWhy] = React.useState(false);
@@ -337,8 +357,9 @@ function Extras({ shown, levels, extras, now, unit, frame, tip }) {
 /** ``price`` is the live quote (null when it isn't live), ``levels`` [{label, price, dash}],
  *  ``fills`` [{side, price, at}]. ``standIn`` is the fund offered while a futures
  *  chart is still being recorded. ``controls`` are the trade buttons shown under the
- *  full-screen chart; ``onUseExits`` takes the suggested {stop, target} in points. */
-export default function TradeChart({ symbol, price, levels = [], fills = [], standIn = null, controls = null, onUseExits = null }) {
+ *  full-screen chart; ``onUseExits`` takes the suggested {stop, target} in points;
+ *  ``position`` is the open trade, {side, stop}. */
+export default function TradeChart({ symbol, price, levels = [], fills = [], standIn = null, controls = null, onUseExits = null, position = null }) {
   const [frame, setFrameState] = React.useState(readFrame);
   const [zoom, setZoom] = React.useState(2);
   const [shown, setShown] = React.useState(readShown);
@@ -379,6 +400,10 @@ export default function TradeChart({ symbol, price, levels = [], fills = [], sta
   };
   const outlook = hasRead ? liveOutlook(data.outlook, data.read, all[all.length - 1].c) : null;
   const way = data?.read?.direction;
+  const named = (id) => FRAMES.find(([f]) => f === id)[1];
+  const thought = !hasRead ? null : think({
+    read: data.read, outlook, last: all[all.length - 1], frame: named(active), position: own ? position : null, shorts: futures,
+    bigger: data.bigger && { label: named(data.bigger.frame), direction: data.bigger.direction }, unit: futures && own ? "points after fees" : "dollars a share" });
   const capLines = !shown.cap || !outlook ? [] : [
     way !== "down" && outlook.ceiling && { label: way === "up" ? "Cap" : "Ceiling", price: outlook.ceiling.price, dash: "10 4" },
     way !== "up" && outlook.floor && { label: way === "down" ? "Cap" : "Floor", price: outlook.floor.price, dash: "10 4" },
@@ -442,6 +467,7 @@ export default function TradeChart({ symbol, price, levels = [], fills = [], sta
             {rows.length > 0 && <Chip on={table} onClick={() => setTable(!table)}>Table</Chip>}
             {futures && (recorded || !own) && <Chip on={!own} onClick={() => setUseStandIn(!useStandIn)}>{own ? `Show ${standIn} instead` : `Back to ${symbol}`}</Chip>}
           </div>
+          <Think thought={thought} />
           <p className="mt-1.5 text-[11px] text-slate-400">
             Hollow candle = price rose, solid = fell. ▲ your buys, ▼ your sells.
             {rows.some((r) => r.v) ? " Volume bars: hollow = buyers likely led, solid = sellers. That's estimated from where each candle closed." : ""}

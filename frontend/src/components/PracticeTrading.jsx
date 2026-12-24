@@ -264,7 +264,7 @@ export default function PracticeTrading() {
 
         <div ref={chartRef} className="scroll-mt-28" />
         {q && (
-          <TradeChart key={`TradeChart-${ticker}`} symbol={ticker} price={d.market_open && q.live ? q.price : null}
+          <TradeChart key={`TradeChart-${ticker}`} position={held && { side: "long", stop: held.stop }} symbol={ticker} price={d.market_open && q.live ? q.price : null}
                       levels={held ? [{ label: "You paid", price: held.avg_cost, dash: "6 3" }, { label: "Stop", price: held.stop, dash: "2 3" }, { label: "Target", price: held.target, dash: "2 3" }]
                         : wait ? waitingLevels(wait) : []}
                       onUseExits={wait ? null : useExits}

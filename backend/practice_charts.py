@@ -36,6 +36,9 @@ _lock = threading.Lock()
 _recorded: dict[str, dict[int, dict]] = {}
 _cache: dict[tuple, tuple[float, list | None]] = {}
 _cap_history: dict[tuple, tuple[tuple, dict]] = {}
+BIGGER = {"1": "5", "5": "15"}
+BIGGER_SECONDS = 60                      # it changes slowly, and each look is a Schwab request
+_bigger: dict[tuple, tuple[float, str | None]] = {}
 
 
 def record(symbol: str, price: float, at: float | None = None) -> None:
@@ -176,3 +179,26 @@ def candles(symbol, frame: str = "5") -> dict:
     return {"symbol": symbol, "frame": frame, "source": source, "read": read,
             "extras": extras, "levels": levels, "outlook": outlook,
             "candles": rows[-MAX_CANDLES:]}
+
+
+def bigger(symbol, frame: str) -> dict | None:
+    """{frame, direction} of the next chart size up, or None when it can't be read. The
+    chart is worth showing without it, so nothing here raises."""
+    up = BIGGER.get(frame)
+    if not up or config.demo_enabled():
+        return None
+    import practice_futures
+    symbol = pt.clean_ticker(symbol)
+    futures = symbol in practice_futures.CONTRACTS
+    hit = _bigger.get((symbol, up))
+    if not hit or time.monotonic() >= hit[0]:
+        way = None
+        try:
+            rows = _history(practice_futures.current_contract(symbol) if futures else symbol, up, futures)
+            read = practice_signals.read(add_lines([dict(r) for r in rows or []], up, futures), minutes=int(up),
+                                         futures=futures, tick=0.01, cost=0.0, tz=pt.ET, now_ms=time.time() * 1000)
+            way = read["direction"] if read else None
+        except Exception as e:  # noqa: BLE001
+            logger.info("no %sm direction for %s: %s", up, symbol, e)
+        hit = _bigger[(symbol, up)] = (time.monotonic() + BIGGER_SECONDS, way)
+    return {"frame": up, "direction": hit[1]} if hit[1] else None
