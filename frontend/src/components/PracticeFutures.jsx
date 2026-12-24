@@ -3,7 +3,7 @@ import { api } from "../api.js";
 import { useLivePrices, useVisible } from "../livePrices.js";
 import TradeChart, { readFrame } from "./TradeChart.jsx";
 import { ErrorState, Loading, useApi } from "./ui.jsx";
-import { EntryPicker, Field, WHY, WaitingCard, waitingLevels } from "./PracticeBits.jsx";
+import { ChartButton, EntryPicker, Field, WHY, WaitingCard, useChart, waitingLevels } from "./PracticeBits.jsx";
 import { Box, Figure, LiveBadge, gain, newId, tone, usd, when } from "./PracticeTrading.jsx";
 
 // Play-money micro futures (backend/practice_futures.py). The server fills stops and
@@ -35,6 +35,7 @@ export default function PracticeFutures() {
   const stream = useLivePrices(Object.keys(STAND_IN), reload);
   const d = React.useMemo(() => withStream(polled, stream.quotes), [polled, stream.quotes]);
   const [root, setRoot] = React.useState("MES");
+  const chart = useChart();
   const [qty, setQty] = React.useState("1");
   const [guards, setGuards] = React.useState({}); // {root: {stop, target}} once edited
   const [entries, setEntries] = React.useState({}); // {root: price} when waiting for a price; absent = trade now
@@ -49,6 +50,7 @@ export default function PracticeFutures() {
   const q = c.quote;
   const pos = d.positions.find((p) => p.root === root);
   const guard = { stop: String(c.stop), target: String(c.target), ...guards[root] };
+  const show = (r) => { setRoot(r); setNote(null); chart.call(r); };
   const setGuard = (k) => (v) => setGuards((g) => ({ ...g, [root]: { ...guard, [k]: v } }));
   const n = Number(qty);
   const valid = Number.isInteger(n) && n > 0;
@@ -152,6 +154,7 @@ export default function PracticeFutures() {
             </div>
             <div className="text-right">
               <div className={`text-lg font-bold tabular-nums ${tone(p.pnl)}`}>{gain(p.pnl)}</div>
+              <ChartButton symbol={p.root} onClick={() => show(p.root)} className="mr-1.5 mt-1" />
               <button type="button" disabled={busy || !d.open}
                       onClick={() => close(p)}
                       className="mt-1 rounded-lg bg-amber-400 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-40">Close</button>
@@ -161,7 +164,7 @@ export default function PracticeFutures() {
       ))}
 
       {d.waiting.map((w) => (
-        <WaitingCard key={w.id} name={w.root} what={`${w.side} ${plural(w.qty)}`} w={w} fmt={pts} ends="5 PM ET" busy={busy} onCancel={() => cancel(w)} />
+        <WaitingCard key={w.id} name={w.root} what={`${w.side} ${plural(w.qty)}`} w={w} fmt={pts} ends="5 PM ET" busy={busy} onCancel={() => cancel(w)} onChart={() => show(w.root)} />
       ))}
       {d.entry_ended && (
         <p className="text-sm text-amber-200">Your entry to {d.entry_ended.side} {d.entry_ended.root} at {pts(d.entry_ended.price)} didn't fill: {ENDED[d.entry_ended.why]}.</p>
@@ -170,24 +173,27 @@ export default function PracticeFutures() {
       <Box title="Trade" right={<LiveBadge on={stream.live} />}>
         <div className="mb-3 grid grid-cols-4 gap-1.5">
           {d.contracts.map((x) => (
-            <button key={x.root} type="button" onClick={() => { setRoot(x.root); setNote(null); }} aria-pressed={x.root === root}
+            <button key={x.root} type="button" onClick={() => { setRoot(x.root); setNote(null); if (x.root !== root) chart.setOpen(null); }} aria-pressed={x.root === root}
                     className={`rounded-xl px-1.5 py-2 text-left sm:px-2 ${x.root === root ? "bg-sky-500/25" : "bg-slate-800"}`}>
               <span className="text-sm font-bold text-slate-100">{x.root}</span> <span className="hidden text-xs text-slate-300 sm:inline">{x.name}</span>
               <span className="block text-[13px] font-bold tabular-nums text-slate-100 sm:text-lg">{pts(x.quote?.price)}</span>
             </button>
           ))}
         </div>
-        <TradeChart key={root} symbol={root} standIn={STAND_IN[root]} price={d.open && q?.live ? q.price : null}
+        <div ref={chart.ref} className="mb-3 scroll-mt-28">
+          <ChartButton symbol={root} open={chart.open === root} onClick={() => chart.setOpen(chart.open === root ? null : root)} className="w-full" />
+        </div>
+        {chart.open === root && <TradeChart key={`TradeChart-${root}`} symbol={root} standIn={STAND_IN[root]} price={d.open && q?.live ? q.price : null}
                     levels={pos ? [{ label: "Entry", price: pos.avg, dash: "6 3" }, { label: "Stop", price: pos.stop, dash: "2 3" }, { label: "Target", price: pos.target, dash: "2 3" }]
                       : wait ? waitingLevels(wait) : []}
                     fills={d.fills.filter((f) => f.contract === c.contract)} controls={controls}
-                    onUseExits={(e) => setGuards((g) => ({ ...g, [root]: { stop: String(e.stop), target: String(e.target) } }))} />
+                    onUseExits={(e) => setGuards((g) => ({ ...g, [root]: { stop: String(e.stop), target: String(e.target) } }))} />}
         <p className="mb-3 text-xs tabular-nums text-slate-400">
           {q?.bid && q?.ask ? `Sell at ${pts(q.bid)} · buy at ${pts(q.ask)}. ` : ""}
           {root} follows the {c.name}. One point is {usd(c.point_value)}, one tick ({c.tick}) is {usd(c.tick_value)}.
           {" "}<a href={`https://www.tradingview.com/chart/?symbol=${root === "MYM" ? "CBOT" : "CME"}_MINI%3A${root}1!`} target="_blank" rel="noreferrer" className="text-sky-300 underline">TradingView</a>
         </p>
-        {!pos && !wait && <EntryPicker key={root} value={entries[root] ?? null} onChange={setEntry} price={q?.price} />}
+        {!pos && !wait && <EntryPicker key={`EntryPicker-${root}`} value={entries[root] ?? null} onChange={setEntry} price={q?.price} />}
         {!wait && <div className="mb-3 grid grid-cols-3 gap-2">
           <Field label="Contracts" value={qty} onChange={setQty} note={deposit && valid ? `deposit ${usd(deposit * n)}` : ""} />
           <Field label="Stop, points" value={guard.stop} onChange={setGuard("stop")} note={risk(guard.stop) ? `about −${usd(risk(guard.stop))}` : "no stop"} />

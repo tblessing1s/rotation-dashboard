@@ -2,7 +2,7 @@ import React from "react";
 import { api } from "../api.js";
 import { useLivePrices } from "../livePrices.js";
 import TradeChart, { readFrame } from "./TradeChart.jsx";
-import { EntryPicker, Field, WHY, WaitingCard, waitingLevels } from "./PracticeBits.jsx";
+import { ChartButton, EntryPicker, Field, WHY, WaitingCard, useChart, waitingLevels } from "./PracticeBits.jsx";
 import { ChartLink, ErrorState, Loading, pctSigned, useApi } from "./ui.jsx";
 
 // Practice trading (backend/practice_trading.py): buy and sell shares by hand with
@@ -122,6 +122,7 @@ function withStream(d, quotes) {
 
 export default function PracticeTrading() {
   const [ticker, setTicker] = React.useState("SPY");
+  const chart = useChart();
   const [typed, setTyped] = React.useState("");
   const [shares, setShares] = React.useState("1");
   const [guards, setGuards] = React.useState({}); // {ticker: {stop, target}} in dollars a share, for the next buy
@@ -161,7 +162,8 @@ export default function PracticeTrading() {
   const useExits = (e) => (held ? setDraft({ stop: cents(q.price - e.stop), target: cents(q.price + e.target) })
     : setGuards((g) => ({ ...g, [ticker]: { stop: cents(e.stop), target: cents(e.target) } })));
 
-  const pick = (t) => { setTicker(t); setTyped(""); setNote(null); };
+  const pick = (t) => { setTicker(t); setTyped(""); setNote(null); if (t !== ticker) chart.setOpen(null); };
+  const show = (t) => { pick(t); chart.call(t); };
   const trade = async (side) => {
     // The same id is re-sent only when the last try got no answer, so a retry
     // after a timeout can't fill twice.
@@ -235,7 +237,7 @@ export default function PracticeTrading() {
       )}
 
       {d.waiting.map((w) => (
-        <WaitingCard key={w.id} name={w.ticker} what={`buy ${w.shares} share${w.shares === 1 ? "" : "s"}`} w={w} fmt={usd} busy={busy} onCancel={() => cancel(w)}
+        <WaitingCard key={w.id} name={w.ticker} what={`buy ${w.shares} share${w.shares === 1 ? "" : "s"}`} w={w} fmt={usd} busy={busy} onCancel={() => cancel(w)} onChart={() => show(w.ticker)}
                      ends={`the close (${new Date(w.until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" })} ET)`} />
       ))}
       {d.entry_ended && (
@@ -261,14 +263,19 @@ export default function PracticeTrading() {
         </div>
 
         {q && (
-          <TradeChart key={ticker} symbol={ticker} price={d.market_open && q.live ? q.price : null}
+          <div ref={chart.ref} className="mb-3 scroll-mt-28">
+            <ChartButton symbol={ticker} open={chart.open === ticker} onClick={() => chart.setOpen(chart.open === ticker ? null : ticker)} className="w-full" />
+          </div>
+        )}
+        {q && chart.open === ticker && (
+          <TradeChart key={`TradeChart-${ticker}`} symbol={ticker} price={d.market_open && q.live ? q.price : null}
                       levels={held ? [{ label: "You paid", price: held.avg_cost, dash: "6 3" }, { label: "Stop", price: held.stop, dash: "2 3" }, { label: "Target", price: held.target, dash: "2 3" }]
                         : wait ? waitingLevels(wait) : []}
                       onUseExits={wait ? null : useExits}
                       fills={d.trades.filter((t) => t.ticker === ticker)} controls={controls} />
         )}
 
-        {!held && !wait && <EntryPicker key={ticker} value={entries[ticker] ?? null} onChange={setEntry} price={q?.price} />}
+        {!held && !wait && <EntryPicker key={`EntryPicker-${ticker}`} value={entries[ticker] ?? null} onChange={setEntry} price={q?.price} />}
         {!wait && <div className="mb-3 flex flex-wrap items-center gap-2">
           <label className="text-sm text-slate-300">Shares{" "}
             <input type="number" inputMode="numeric" min="1" step="1" value={shares} onChange={(e) => setShares(e.target.value)}
@@ -277,7 +284,7 @@ export default function PracticeTrading() {
           {most > 0 && <button type="button" onClick={() => setShares(String(most))} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-slate-300">Most I can buy: {most}</button>}
           {held && <button type="button" onClick={() => setShares(String(held.shares))} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-slate-300">All I hold: {held.shares}</button>}
         </div>}
-        {held && <HeldExits key={ticker} p={held} draft={drafts[ticker]} onDraft={setDraft} onSaved={reload} />}
+        {held && <HeldExits key={`HeldExits-${ticker}`} p={held} draft={drafts[ticker]} onDraft={setDraft} onSaved={reload} />}
         {!held && !wait && (
           <div className="mb-3 grid grid-cols-2 gap-2">
             <Field label="Stop, $ a share below" value={guard.stop} onChange={setGuard("stop")} note={exitNote("stop", -1)} />
@@ -311,8 +318,9 @@ export default function PracticeTrading() {
 
       <Box title="What you hold">
         {d.positions.length ? d.positions.map((p) => (
-          <button key={p.ticker} type="button" onClick={() => { pick(p.ticker); setShares(String(p.shares)); }}
-                  className="flex w-full items-center justify-between gap-2 border-t border-slate-800 py-2 text-left first:border-t-0">
+          <div key={p.ticker} className="flex items-center gap-2 border-t border-slate-800 first:border-t-0">
+          <button type="button" onClick={() => { pick(p.ticker); setShares(String(p.shares)); }}
+                  className="flex min-w-0 flex-1 items-center justify-between gap-2 py-2 text-left">
             <span>
               <span className="font-bold text-slate-100">{p.ticker}</span>
               <span className="block text-xs tabular-nums text-slate-400">{p.shares} shares · paid {usd(p.avg_cost)} each</span>
@@ -323,6 +331,8 @@ export default function PracticeTrading() {
               <span className={`block text-xs ${tone(p.pnl)}`}>{gain(p.pnl)} ({pctSigned(p.pnl_pct)})</span>
             </span>
           </button>
+          <ChartButton symbol={p.ticker} onClick={() => show(p.ticker)} />
+          </div>
         )) : <p className="text-sm text-slate-400">Nothing yet. Pick a ticker above and buy a few shares.</p>}
       </Box>
 
