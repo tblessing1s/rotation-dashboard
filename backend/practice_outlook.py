@@ -169,5 +169,6 @@ def read(rows: list[dict], signal: dict | None, extras: dict | None, levels: lis
         "ceiling": both["up"], "floor": both["down"],
         "stretched": bool(usual and usual["high"] - usual["low"] >= usual["size"]),
         "room": None if not cap else "tight" if cap["room"] < stop else "some" if cap["room"] < target else "open",
+        "tick": tick,                 # tradeChart.js redoes room and exits as the price moves
         "exits": {"stop": stop, "target": round(short, 4) if before else target, "before_cap": before},
     }
