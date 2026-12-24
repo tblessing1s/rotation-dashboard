@@ -1,7 +1,7 @@
 import React from "react";
 import { api } from "../api.js";
 import { useApi } from "./ui.jsx";
-import { buyShare, candleAt, priceRange, priceTicks, spread, withLivePrice } from "../tradeChart.js";
+import { liveOutlook, buyShare, candleAt, priceRange, priceTicks, spread, withLivePrice } from "../tradeChart.js";
 
 // Candles for the Day Trader game (backend/practice_charts.py), with the player's own
 // entry, stop, target and trades drawn on. Up candles are HOLLOW and down candles
@@ -240,7 +240,7 @@ function Ladder({ levels, now }) {
 const CapLine = ({ word, cap }) => (
   <p className="text-slate-300">
     {word} <b className="tabular-nums text-slate-100">{px(cap.price)}</b>{cap.far !== cap.price ? ` to ${px(cap.far)}` : ""}
-    <span className="text-slate-400"> · {cap.names.join(" + ")} · {px(cap.room)} away</span>
+    <span className="text-slate-400"> · {cap.names.join(" + ")} · {cap.reached ? "price is there now" : `${px(cap.room)} away`}</span>
   </p>
 );
 
@@ -377,7 +377,7 @@ export default function TradeChart({ symbol, price, levels = [], fills = [], sta
     setShown(next);
     try { localStorage.setItem(SHOWN_KEY, JSON.stringify(next)); } catch { /* ignore */ }
   };
-  const outlook = hasRead ? data.outlook : null;
+  const outlook = hasRead ? liveOutlook(data.outlook, data.read, all[all.length - 1].c) : null;
   const way = data?.read?.direction;
   const capLines = !shown.cap || !outlook ? [] : [
     way !== "down" && outlook.ceiling && { label: way === "up" ? "Cap" : "Ceiling", price: outlook.ceiling.price, dash: "10 4" },
@@ -404,7 +404,7 @@ export default function TradeChart({ symbol, price, levels = [], fills = [], sta
         </span>
       </div>
       {!own && <p className="mb-1 text-xs text-amber-200">Showing {sym}, not {symbol}. It moves the same way, but the price levels are different.</p>}
-      {hasRead && <Read read={data.read} outlook={data.outlook} shorts={futures && own} compact={full} onUseExits={own && data.read ? onUseExits : null} />}
+      {hasRead && <Read read={data.read} outlook={outlook} shorts={futures && own} compact={full} onUseExits={own && data.read ? onUseExits : null} />}
 
       <div ref={ref} className={`relative ${full ? "min-h-0 flex-1" : ""}`} style={full ? undefined : { height: `clamp(${MIN_H + INFO_H}px, 56vh, 620px)` }}>
         {rows.length > 0 && width > 0 ? (

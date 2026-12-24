@@ -33,6 +33,30 @@ export function buyShare({ h, l, c }) {
   return h > l ? (c - l) / (h - l) : 0.5;
 }
 
+const cents = (n) => Math.round(n * 1e4) / 1e4;
+
+/** The combined read with its cap distances, room and target worked out from the price
+ *  on screen: the server's are from the last chart refresh. Same rules as
+ *  backend/practice_outlook.py ``read``. A cap price has got to is ``reached``. */
+export function liveOutlook(outlook, read, price) {
+  if (!outlook || !read || !price) return outlook;
+  const move = (cap, way) => {
+    if (!cap) return cap;
+    const room = cents((cap.price - price) * way);
+    return { ...cap, room: Math.max(0, room), reached: room <= 0 };
+  };
+  const ceiling = move(outlook.ceiling, 1), floor = move(outlook.floor, -1);
+  const cap = read.direction === "up" ? ceiling : read.direction === "down" ? floor : null;
+  const { stop, target } = read, { tick } = outlook;
+  const short = cap ? cents((Math.floor(cents(cap.room / tick)) - 1) * tick) : null;
+  const before = short != null && stop <= short && short < target;
+  return {
+    ...outlook, ceiling, floor,
+    room: !cap ? null : cap.room < stop ? "tight" : cap.room < target ? "some" : "open",
+    exits: { stop, target: before ? short : target, before_cap: before },
+  };
+}
+
 /** Label heights kept at least ``gap`` apart, in the order given. */
 export function spread(ys, gap) {
   const order = ys.map((_, i) => i).sort((a, b) => ys[a] - ys[b]);

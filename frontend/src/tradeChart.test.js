@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buyShare, spread, candleAt, priceRange, priceTicks, withLivePrice } from "./tradeChart.js";
+import { liveOutlook, buyShare, spread, candleAt, priceRange, priceTicks, withLivePrice } from "./tradeChart.js";
 
 const c = (t, o, h, l, cl) => ({ t, o, h, l, c: cl, v: 10 });
 const M = 60000;
@@ -46,5 +46,39 @@ describe("buyShare and spread", () => {
   });
   it("keeps labels apart without reordering them", () => {
     expect(spread([50, 10, 12], 11)).toEqual([50, 10, 21]);
+  });
+});
+
+describe("liveOutlook", () => {
+  const cap = (price, room) => ({ price, far: price, room, names: ["Open high"] });
+  const from = (direction, ceiling, floor) => [{ ceiling, floor, room: "tight", tick: 0.25, exits: {}, up: 5 }, { direction, stop: 31.25, target: 62.5 }];
+
+  it("measures the cap from the price on screen, not the last refresh", () => {
+    const o = liveOutlook(...from("up", cap(28342.75, 0.75), cap(28300, 40)), 28330.25);
+    expect([o.ceiling.room, o.floor.room, o.ceiling.reached, o.room, o.up]).toEqual([12.5, 30.25, false, "tight", 5]);
+    expect(o.exits).toEqual({ stop: 31.25, target: 62.5, before_cap: false });
+  });
+  it("pulls the target in front of the cap as the server does, and lets it go again", () => {
+    const args = from("up", cap(28342.75, 0.75), null);
+    const some = liveOutlook(...args, 28300);
+    expect([some.room, some.exits.target, some.exits.before_cap]).toEqual(["some", 42.5, true]);
+    const open = liveOutlook(...args, 28270);
+    expect([open.room, open.exits.target, open.exits.before_cap]).toEqual(["open", 62.5, false]);
+  });
+  it("works downward and says when the cap is reached", () => {
+    const args = from("down", null, cap(28300, 5));
+    expect(liveOutlook(...args, 28310).floor.room).toBe(10);
+    const there = liveOutlook(...args, 28299);
+    expect([there.floor.room, there.floor.reached, there.room]).toEqual([0, true, "tight"]);
+  });
+  it("counts whole ticks despite decimals", () => {
+    const o = liveOutlook({ ceiling: cap(2720.8, 1), floor: null, tick: 0.1 }, { direction: "up", stop: 0.1, target: 5 }, 2720.1);
+    expect([o.ceiling.room, o.exits.target]).toEqual([0.7, 0.6]);
+  });
+  it("leaves a missing read, price or cap alone", () => {
+    expect(liveOutlook(null, null, 1)).toBe(null);
+    const [o, r] = from("mixed", null, null);
+    expect(liveOutlook(o, r, null)).toBe(o);
+    expect(liveOutlook(o, r, 5).room).toBe(null);
   });
 });
